@@ -1,0 +1,74 @@
+# Compiled output & build caches
+/dist
+/build
+/tmp
+*.tsbuildinfo
+
+# Node & package managers
+/node_modules
+.npm/
+.pnp
+.pnp.js
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.crt
+
+# Local SQLite databases & runtime data
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Tests, coverage & temporary reports
+/coverage
+.vitest/
+*.lcov
+
+# Local agent directories, scratch & backups
+/.agents/
+/.claude/
+scratch/
+*.tmp
+*.bak
+*.orig
+
+# IDEs and editors
+.idea/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+*.swp
+*.swo
+*~
+~$*
+
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/mcp.json
+.history/*
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
