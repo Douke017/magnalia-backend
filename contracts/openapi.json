@@ -1,0 +1,449 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/auth/google": {
+      "get": {
+        "description": "Inicia el flujo OpenID Connect generando estado en el servidor y redirige al navegador hacia Google.",
+        "operationId": "AuthController_iniciarGoogle",
+        "parameters": [],
+        "responses": {
+          "302": {
+            "description": "Redireccion al proveedor de identidad institucional.",
+            "headers": {
+              "Location": {
+                "description": "URL de autorizacion del proveedor de identidad.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Cookie temporal HttpOnly para verificar el estado del flujo de ingreso.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Iniciar ingreso institucional con Google",
+        "tags": [
+          "Autenticacion"
+        ]
+      }
+    },
+    "/api/auth/google/callback": {
+      "get": {
+        "description": "Verifica el estado del flujo y la identidad recibida, comprueba el dominio institucional acreditado por Google y la autorizacion docente, crea la sesion y redirige a Mis paralelos.",
+        "operationId": "AuthController_completarGoogle",
+        "parameters": [
+          {
+            "name": "error",
+            "required": false,
+            "in": "query",
+            "description": "Codigo de error devuelto por el proveedor en caso de cancelacion o fallo.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "required": false,
+            "in": "query",
+            "description": "Estado generado por el servidor al iniciar el ingreso.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "required": false,
+            "in": "query",
+            "description": "Codigo de autorizacion emitido por el proveedor de identidad.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Ingreso docente exitoso. Establece la cookie HttpOnly sesion_docente y redirige a /paralelos.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de destino en la PWA (/paralelos).",
+                "schema": {
+                  "type": "string",
+                  "example": "/paralelos"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Cookie sesion_docente con identificador opaco, HttpOnly, SameSite=Lax y Secure en HTTPS.",
+                "schema": {
+                  "type": "string",
+                  "example": "sesion_docente=<opaco>; Path=/; HttpOnly; SameSite=Lax"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Respuesta de identidad invalida, estado inconsistente o correo no verificado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "message": "La respuesta de identidad no es valida."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identidad valida sin dominio institucional acreditado admitido o sin autorizacion docente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 403,
+                  "message": "La cuenta no cuenta con autorizacion docente."
+                }
+              }
+            }
+          }
+        },
+        "summary": "Completar ingreso institucional con Google",
+        "tags": [
+          "Autenticacion"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "description": "Revoca la sesion activa en el servidor y expira la cookie sesion_docente.",
+        "operationId": "AuthController_cerrarSesion",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Sesion revocada correctamente y cookie expirada.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Expiracion de la cookie sesion_docente.",
+                "schema": {
+                  "type": "string",
+                  "example": "sesion_docente=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No existe una sesion docente valida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "message": "Autenticacion docente requerida."
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Cerrar sesion docente",
+        "tags": [
+          "Autenticacion"
+        ]
+      }
+    },
+    "/api/paralelos": {
+      "get": {
+        "description": "Devuelve las asignaciones vigentes del docente determinado por la sesion validada en el servidor, incluyendo la lista vacia cuando no tiene paralelos.",
+        "operationId": "ParalelosController_listarMisParalelos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Lista de paralelos asignados al docente autenticado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ParaleloResumenDto"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "aaaa1111-1111-4111-8111-111111111111",
+                    "designacion": "Paralelo A",
+                    "materia": {
+                      "codigo": "MAT-101",
+                      "nombre": "Cálculo I"
+                    },
+                    "semestre": {
+                      "periodo": "1-2026"
+                    }
+                  },
+                  {
+                    "id": "aaaa2222-2222-4222-8222-222222222222",
+                    "designacion": "Paralelo B",
+                    "materia": {
+                      "codigo": "MAT-101",
+                      "nombre": "Cálculo I"
+                    },
+                    "semestre": {
+                      "periodo": "1-2026"
+                    }
+                  },
+                  {
+                    "id": "bbbb1111-1111-4111-8111-111111111111",
+                    "designacion": "Paralelo A",
+                    "materia": {
+                      "codigo": "MAT-102",
+                      "nombre": "Álgebra Lineal"
+                    },
+                    "semestre": {
+                      "periodo": "1-2026"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "Sesion docente ausente, expirada o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "message": "Autenticacion docente requerida."
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Listar los paralelos asignados al docente autenticado",
+        "tags": [
+          "Paralelos"
+        ]
+      }
+    },
+    "/api/paralelos/{id}": {
+      "get": {
+        "description": "Devuelve el detalle de un paralelo si pertenece al docente autenticado. Un paralelo ajeno o inexistente devuelve el mismo error 404 para preservar la confidencialidad.",
+        "operationId": "ParalelosController_obtenerDetalleParalelo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador UUID del paralelo.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "aaaa1111-1111-4111-8111-111111111111"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detalle del paralelo asignado al docente autenticado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParaleloResumenDto"
+                },
+                "example": {
+                  "id": "aaaa1111-1111-4111-8111-111111111111",
+                  "designacion": "Paralelo A",
+                  "materia": {
+                    "codigo": "MAT-101",
+                    "nombre": "Cálculo I"
+                  },
+                  "semestre": {
+                    "periodo": "1-2026"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El parametro id no tiene formato UUID valido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "message": "El identificador del paralelo debe ser un UUID valido."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesion docente ausente, expirada o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "message": "Autenticacion docente requerida."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Paralelo inexistente o asignado a otro docente (misma respuesta para ambos casos).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                },
+                "example": {
+                  "statusCode": 404,
+                  "message": "Paralelo no encontrado."
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Obtener el detalle de un paralelo asignado",
+        "tags": [
+          "Paralelos"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Plataforma Docente UCB · API Académica",
+    "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "sesion_docente": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sesion_docente",
+        "description": "Cookie HttpOnly de sesion docente con identificador opaco validado en el servidor."
+      }
+    },
+    "schemas": {
+      "ApiErrorDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "description": "Codigo de estado HTTP del error.",
+            "example": 404
+          },
+          "message": {
+            "type": "string",
+            "description": "Mensaje descriptivo del error.",
+            "example": "Paralelo no encontrado."
+          }
+        },
+        "required": [
+          "statusCode",
+          "message"
+        ]
+      },
+      "MateriaResumenDto": {
+        "type": "object",
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "description": "Codigo unico de la materia.",
+            "example": "MAT-101"
+          },
+          "nombre": {
+            "type": "string",
+            "description": "Nombre oficial de la materia.",
+            "example": "Cálculo I"
+          }
+        },
+        "required": [
+          "codigo",
+          "nombre"
+        ]
+      },
+      "SemestreResumenDto": {
+        "type": "object",
+        "properties": {
+          "periodo": {
+            "type": "string",
+            "description": "Periodo academico del semestre.",
+            "example": "1-2026"
+          }
+        },
+        "required": [
+          "periodo"
+        ]
+      },
+      "ParaleloResumenDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identificador interno UUID del paralelo.",
+            "format": "uuid",
+            "example": "aaaa1111-1111-4111-8111-111111111111"
+          },
+          "designacion": {
+            "type": "string",
+            "description": "Designacion del paralelo dentro de la materia y semestre.",
+            "example": "Paralelo A"
+          },
+          "materia": {
+            "description": "Datos de la materia del paralelo.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MateriaResumenDto"
+              }
+            ]
+          },
+          "semestre": {
+            "description": "Semestre academico al que corresponde el paralelo.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SemestreResumenDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "designacion",
+          "materia",
+          "semestre"
+        ]
+      }
+    }
+  }
+}
