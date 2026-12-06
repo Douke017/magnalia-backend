@@ -1,11 +1,15 @@
 import type Database from 'better-sqlite3';
 import {
-  Migration,
+  type Migration,
   migration001OfertaAcademicaYSesiones,
 } from './migrations/001_oferta_academica_y_sesiones.js';
+import { migration002ClavesNoNulasYFormatoUuid } from './migrations/002_claves_no_nulas_y_formato_uuid.js';
+import { migration003NormalizarUuidCanonico } from './migrations/003_normalizar_uuid_canonico.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001OfertaAcademicaYSesiones,
+  migration002ClavesNoNulasYFormatoUuid,
+  migration003NormalizarUuidCanonico,
 ];
 
 export interface MigrationRunResult {
@@ -20,7 +24,7 @@ export function runMigrations(
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS migraciones_aplicadas (
-      version TEXT PRIMARY KEY,
+      version TEXT PRIMARY KEY NOT NULL,
       nombre TEXT NOT NULL,
       aplicada_en TEXT NOT NULL
     );
@@ -44,17 +48,25 @@ export function runMigrations(
       continue;
     }
 
-    const applyTransaction = db.transaction(() => {
-      migration.up(db);
-      insertMigration.run(
-        migration.version,
-        migration.name,
-        new Date().toISOString(),
-      );
-    });
+    if (migration.requiresForeignKeysOff) {
+      db.pragma('foreign_keys = OFF');
+    }
 
-    applyTransaction();
-    applied.push(migration.version);
+    try {
+      const applyTransaction = db.transaction(() => {
+        migration.up(db);
+        insertMigration.run(
+          migration.version,
+          migration.name,
+          new Date().toISOString(),
+        );
+      });
+
+      applyTransaction();
+      applied.push(migration.version);
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
   }
 
   return { applied, skipped };

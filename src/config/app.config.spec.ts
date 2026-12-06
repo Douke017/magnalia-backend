@@ -1,25 +1,55 @@
 import { validateAppEnv } from './app.config.js';
 
 describe('validateAppEnv', () => {
-  it('acepta configuracion valida completa de Google OpenID Connect', () => {
+  const baseValidEnv = {
+    NODE_ENV: 'development',
+    PORT: '3100',
+    DATABASE_PATH: './tmp/test.sqlite',
+    ALLOWED_EMAIL_DOMAIN: 'UCB.EDU.BO',
+    SESSION_SECRET: 'secreto-ficticio-test',
+    GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
+    GOOGLE_REDIRECT_URI: 'http://localhost:3100/api/auth/google/callback',
+  };
+
+  it('acepta configuracion valida en desarrollo HTTP con SESSION_COOKIE_SECURE=false', () => {
     const config = validateAppEnv({
-      NODE_ENV: 'test',
-      PORT: '3100',
-      DATABASE_PATH: './tmp/test.sqlite',
-      ALLOWED_EMAIL_DOMAIN: 'UCB.EDU.BO',
-      SESSION_SECRET: 'secreto-ficticio-test',
-      GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
-      GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
-      GOOGLE_REDIRECT_URI: 'http://localhost:3100/api/auth/google/callback',
+      ...baseValidEnv,
+      SESSION_COOKIE_SECURE: 'false',
     });
 
     expect(config.port).toBe(3100);
     expect(config.databasePath).toBe('./tmp/test.sqlite');
     expect(config.allowedEmailDomain).toBe('ucb.edu.bo');
-    expect(config.googleClientId).toBe(
-      '0000-ficticio.apps.googleusercontent.com',
-    );
+    expect(config.sessionCookieSecure).toBe(false);
     expect(config.swaggerEnabled).toBe(true);
+  });
+
+  it('rechaza SESSION_COOKIE_SECURE=false en produccion o cuando el callback usa HTTPS', () => {
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'production',
+        SESSION_COOKIE_SECURE: 'false',
+      }),
+    ).toThrow(/SESSION_COOKIE_SECURE/);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'development',
+        GOOGLE_REDIRECT_URI:
+          'https://piloto.ucb.edu.bo/api/auth/google/callback',
+        SESSION_COOKIE_SECURE: 'false',
+      }),
+    ).toThrow(/SESSION_COOKIE_SECURE/);
+
+    const httpsDefault = validateAppEnv({
+      ...baseValidEnv,
+      NODE_ENV: 'development',
+      GOOGLE_REDIRECT_URI: 'https://piloto.ucb.edu.bo/api/auth/google/callback',
+    });
+    expect(httpsDefault.sessionCookieSecure).toBe(true);
   });
 
   it('falla en arranque si falta una credencial obligatoria de Google sin exponer otros secretos', () => {
@@ -51,24 +81,15 @@ describe('validateAppEnv', () => {
   it('rechaza valores invalidos para PORT y NODE_ENV', () => {
     expect(() =>
       validateAppEnv({
+        ...baseValidEnv,
         PORT: 'abc',
-        ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
-        SESSION_SECRET: 'secreto',
-        GOOGLE_CLIENT_ID: 'id',
-        GOOGLE_CLIENT_SECRET: 'secret',
-        GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/auth/google/callback',
       }),
     ).toThrow(/PORT/);
 
     expect(() =>
       validateAppEnv({
+        ...baseValidEnv,
         NODE_ENV: 'otro',
-        PORT: '3000',
-        ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
-        SESSION_SECRET: 'secreto',
-        GOOGLE_CLIENT_ID: 'id',
-        GOOGLE_CLIENT_SECRET: 'secret',
-        GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/auth/google/callback',
       }),
     ).toThrow(/NODE_ENV/);
   });

@@ -32,6 +32,7 @@ export interface AuthCallbackSuccess {
 
 export type AuthCallbackFailureKind =
   | 'invalid_identity'
+  | 'provider_unavailable'
   | 'forbidden_domain'
   | 'forbidden_docente';
 

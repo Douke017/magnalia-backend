@@ -5,8 +5,9 @@ import {
 } from '../../../common/constants/app.constants.js';
 import { DatabaseService } from '../../../database/database.service.js';
 import type {
+  ConfirmarIngresoDocenteInput,
+  ConfirmarIngresoDocenteResult,
   IAuthRepository,
-  PersonaRecord,
   SesionActivaRecord,
 } from '../application/ports/auth-repository.port.js';
 
@@ -22,6 +23,18 @@ interface SesionActivaRow {
   sesion_id: string;
   docente_id: string;
   perfil_acceso: PerfilAcceso;
+}
+
+function isGoogleSubUniqueConstraintError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const candidate = error as { code?: unknown; message?: unknown };
+  return (
+    candidate.code === 'SQLITE_CONSTRAINT_UNIQUE' &&
+    typeof candidate.message === 'string' &&
+    candidate.message.includes('persona.google_sub')
+  );
 }
 
 @Injectable()
@@ -76,56 +89,96 @@ export class AuthSqliteRepository implements IAuthRepository {
     return consume();
   }
 
-  buscarPersonaPorCorreo(correoUniversitario: string): PersonaRecord | null {
+  confirmarIngresoDocente(
+    input: ConfirmarIngresoDocenteInput,
+  ): ConfirmarIngresoDocenteResult {
     const db = this.databaseService.getConnection();
-    const row = db
-      .prepare(
-        `
-        SELECT id, correo_universitario, nombre_completo, perfil_acceso, google_sub
-        FROM persona
-        WHERE LOWER(correo_universitario) = LOWER(?)
-        LIMIT 1
-        `,
-      )
-      .get(correoUniversitario) as PersonaRow | undefined;
 
-    if (!row) {
-      return null;
-    }
+    const commitTransaction = db.transaction(
+      (): ConfirmarIngresoDocenteResult => {
+        const persona = db
+          .prepare(
+            `
+            SELECT id, correo_universitario, nombre_completo, perfil_acceso, google_sub
+            FROM persona
+            WHERE correo_universitario = ?
+            LIMIT 1
+            `,
+          )
+          .get(input.correoUniversitario) as PersonaRow | undefined;
 
-    return {
-      id: row.id,
-      correoUniversitario: row.correo_universitario,
-      nombreCompleto: row.nombre_completo,
-      perfilAcceso: row.perfil_acceso,
-      googleSub: row.google_sub,
-    };
-  }
+        if (!persona || persona.perfil_acceso !== PERFILES_ACCESO.DOCENTE) {
+          return { ok: false, reason: 'docente_authorization_missing' };
+        }
 
-  vincularGoogleSub(personaId: string, googleSub: string): void {
-    const db = this.databaseService.getConnection();
-    db.prepare(
-      `
-      UPDATE persona
-      SET google_sub = ?
-      WHERE id = ? AND google_sub IS NULL
-      `,
-    ).run(googleSub, personaId);
-  }
+        if (persona.google_sub === null) {
+          const existingOwner = db
+            .prepare(
+              `
+              SELECT id
+              FROM persona
+              WHERE google_sub = ?
+              LIMIT 1
+              `,
+            )
+            .get(input.googleSub) as { id: string } | undefined;
 
-  crearSesion(
-    id: string,
-    tokenHash: string,
-    docenteId: string,
-    expiraEnIso: string,
-  ): void {
-    const db = this.databaseService.getConnection();
-    db.prepare(
-      `
-      INSERT INTO sesion (id, token_hash, docente_id, creada_en, expira_en, revocada_en)
-      VALUES (?, ?, ?, ?, ?, NULL)
-      `,
-    ).run(id, tokenHash, docenteId, new Date().toISOString(), expiraEnIso);
+          if (existingOwner && existingOwner.id !== persona.id) {
+            return { ok: false, reason: 'identity_subject_mismatch' };
+          }
+
+          try {
+            const bindResult = db
+              .prepare(
+                `
+                UPDATE persona
+                SET google_sub = ?
+                WHERE id = ? AND google_sub IS NULL
+                `,
+              )
+              .run(input.googleSub, persona.id);
+
+            if (bindResult.changes !== 1) {
+              return { ok: false, reason: 'identity_subject_mismatch' };
+            }
+          } catch (error) {
+            if (isGoogleSubUniqueConstraintError(error)) {
+              return { ok: false, reason: 'identity_subject_mismatch' };
+            }
+            throw error;
+          }
+        } else if (persona.google_sub !== input.googleSub) {
+          return { ok: false, reason: 'identity_subject_mismatch' };
+        }
+
+        if (input.existingSessionTokenHash) {
+          db.prepare(
+            `
+            UPDATE sesion
+            SET revocada_en = ?
+            WHERE token_hash = ? AND revocada_en IS NULL
+            `,
+          ).run(input.nowIso, input.existingSessionTokenHash);
+        }
+
+        db.prepare(
+          `
+          INSERT INTO sesion (id, token_hash, docente_id, creada_en, expira_en, revocada_en)
+          VALUES (?, ?, ?, ?, ?, NULL)
+          `,
+        ).run(
+          input.newSessionId,
+          input.newSessionTokenHash,
+          persona.id,
+          input.nowIso,
+          input.expiresAtIso,
+        );
+
+        return { ok: true, docenteId: persona.id };
+      },
+    );
+
+    return commitTransaction();
   }
 
   buscarSesionActivaPorTokenHash(

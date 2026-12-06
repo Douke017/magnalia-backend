@@ -3,6 +3,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   type AuthorizationRequestParams,
+  IdentityProviderUnavailableError,
   type IIdentityProvider,
   InvalidIdentityError,
 } from '../application/ports/identity-provider.port.js';
@@ -12,6 +13,65 @@ const GOOGLE_VALID_ISSUERS = new Set([
   'https://accounts.google.com',
   'accounts.google.com',
 ]);
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+function isTransientProviderError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+
+  const candidate = error as {
+    code?: unknown;
+    status?: unknown;
+    name?: unknown;
+    cause?: unknown;
+    response?: { status?: unknown };
+  };
+
+  if (
+    typeof candidate.code === 'string' &&
+    TRANSIENT_NETWORK_CODES.has(candidate.code)
+  ) {
+    return true;
+  }
+
+  if (candidate.name === 'AbortError' || candidate.name === 'FetchError') {
+    return true;
+  }
+
+  const httpStatus =
+    typeof candidate.response?.status === 'number'
+      ? candidate.response.status
+      : typeof candidate.status === 'number'
+        ? candidate.status
+        : undefined;
+
+  if (
+    httpStatus !== undefined &&
+    (httpStatus === 429 || httpStatus >= 500)
+  ) {
+    return true;
+  }
+
+  if (candidate.cause && candidate.cause !== error) {
+    return isTransientProviderError(candidate.cause);
+  }
+
+  return false;
+}
 
 @Injectable()
 export class GoogleOidcAdapter implements IIdentityProvider {
@@ -86,8 +146,14 @@ export class GoogleOidcAdapter implements IIdentityProvider {
         fullName: payload.name,
       };
     } catch (error) {
-      if (error instanceof InvalidIdentityError) {
+      if (
+        error instanceof InvalidIdentityError ||
+        error instanceof IdentityProviderUnavailableError
+      ) {
         throw error;
+      }
+      if (isTransientProviderError(error)) {
+        throw new IdentityProviderUnavailableError('google_oidc_unavailable');
       }
       throw new InvalidIdentityError('google_oidc_verification_failed');
     }

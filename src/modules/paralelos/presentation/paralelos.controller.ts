@@ -42,7 +42,7 @@ export class ParalelosController {
   @ApiOperation({
     summary: 'Listar los paralelos asignados al docente autenticado',
     description:
-      'Devuelve las asignaciones vigentes del docente determinado por la sesion validada en el servidor, incluyendo la lista vacia cuando no tiene paralelos.',
+      'Devuelve los paralelos asignados del docente determinado por la sesion validada en el servidor, incluyendo la lista vacia cuando no tiene paralelos.',
   })
   @ApiOkResponse({
     description: 'Lista de paralelos asignados al docente autenticado.',

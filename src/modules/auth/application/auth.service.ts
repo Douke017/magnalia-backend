@@ -5,8 +5,6 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { PERFILES_ACCESO } from '../../../common/constants/app.constants.js';
-import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   AUTH_REPOSITORY_PORT,
@@ -14,6 +12,7 @@ import {
 } from './ports/auth-repository.port.js';
 import {
   IDENTITY_PROVIDER_PORT,
+  IdentityProviderUnavailableError,
   type IIdentityProvider,
   InvalidIdentityError,
 } from './ports/identity-provider.port.js';
@@ -57,13 +56,6 @@ export class AuthService {
       allowedDomain: this.config.allowedEmailDomain,
     });
 
-    SafeLogger.info({
-      operacion: 'GET /api/auth/google',
-      evento: 'ingreso_iniciado',
-      statusCode: 302,
-      proveedor: 'google',
-    });
-
     return { redirectUrl, state, stateTtlMs };
   }
 
@@ -71,12 +63,6 @@ export class AuthService {
     input: AuthCallbackInput,
   ): Promise<AuthCallbackOutcome> {
     if (input.providerError) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: 'provider_returned_error',
-      });
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -90,12 +76,6 @@ export class AuthService {
       !input.cookieState ||
       !safeStringEquals(input.state, input.cookieState)
     ) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: 'invalid_or_missing_state',
-      });
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -103,18 +83,12 @@ export class AuthService {
       };
     }
 
-    const nowIso = new Date().toISOString();
+    const stateConsumedAtIso = new Date().toISOString();
     const consumedState = this.authRepository.consumirEstadoOauth(
       input.state,
-      nowIso,
+      stateConsumedAtIso,
     );
     if (!consumedState) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: 'state_expired_or_reused',
-      });
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -129,30 +103,28 @@ export class AuthService {
         consumedState.nonce,
       );
     } catch (error) {
-      const reasonCode =
-        error instanceof InvalidIdentityError
-          ? error.reasonCode
-          : 'identity_provider_error';
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: reasonCode,
-      });
+      if (error instanceof IdentityProviderUnavailableError) {
+        return {
+          ok: false,
+          kind: 'provider_unavailable',
+          reasonCode: error.reasonCode,
+        };
+      }
+      if (error instanceof InvalidIdentityError) {
+        return {
+          ok: false,
+          kind: 'invalid_identity',
+          reasonCode: error.reasonCode,
+        };
+      }
       return {
         ok: false,
-        kind: 'invalid_identity',
-        reasonCode,
+        kind: 'provider_unavailable',
+        reasonCode: 'identity_provider_unexpected_error',
       };
     }
 
     if (!identity.emailVerified) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: 'email_not_verified',
-      });
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -164,12 +136,6 @@ export class AuthService {
     const hostedDomain = identity.hostedDomain?.trim().toLowerCase();
 
     if (!hostedDomain) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'acceso_denegado',
-        statusCode: 403,
-        motivo: 'hosted_domain_missing',
-      });
       return {
         ok: false,
         kind: 'forbidden_domain',
@@ -181,12 +147,6 @@ export class AuthService {
       hostedDomain !== this.config.allowedEmailDomain ||
       emailDomain !== this.config.allowedEmailDomain
     ) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'acceso_denegado',
-        statusCode: 403,
-        motivo: 'domain_not_allowed',
-      });
       return {
         ok: false,
         kind: 'forbidden_domain',
@@ -194,60 +154,39 @@ export class AuthService {
       };
     }
 
-    const persona = this.authRepository.buscarPersonaPorCorreo(identity.email);
-    if (!persona || persona.perfilAcceso !== PERFILES_ACCESO.DOCENTE) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'acceso_denegado',
-        statusCode: 403,
-        motivo: 'docente_authorization_missing',
-      });
-      return {
-        ok: false,
-        kind: 'forbidden_docente',
-        reasonCode: 'docente_authorization_missing',
-      };
-    }
+    const sessionToken = randomBytes(32).toString('base64url');
+    const newSessionTokenHash = this.hashSessionToken(sessionToken);
+    const sessionMaxAgeMs = this.config.sessionTtlHours * 60 * 60 * 1000;
+    const nowIso = new Date().toISOString();
+    const expiresAtIso = new Date(Date.now() + sessionMaxAgeMs).toISOString();
+    const existingSessionTokenHash = input.existingSessionToken
+      ? this.hashSessionToken(input.existingSessionToken)
+      : undefined;
 
-    if (persona.googleSub === null) {
-      this.authRepository.vincularGoogleSub(persona.id, identity.subject);
-    } else if (persona.googleSub !== identity.subject) {
-      SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
-        statusCode: 401,
-        motivo: 'identity_subject_mismatch',
-      });
+    const commitResult = this.authRepository.confirmarIngresoDocente({
+      correoUniversitario: identity.email,
+      googleSub: identity.subject,
+      existingSessionTokenHash,
+      newSessionId: randomUUID(),
+      newSessionTokenHash,
+      nowIso,
+      expiresAtIso,
+    });
+
+    if (!commitResult.ok) {
+      if (commitResult.reason === 'docente_authorization_missing') {
+        return {
+          ok: false,
+          kind: 'forbidden_docente',
+          reasonCode: commitResult.reason,
+        };
+      }
       return {
         ok: false,
         kind: 'invalid_identity',
-        reasonCode: 'identity_subject_mismatch',
+        reasonCode: commitResult.reason,
       };
     }
-
-    if (input.existingSessionToken) {
-      const oldHash = this.hashSessionToken(input.existingSessionToken);
-      this.authRepository.revocarSesionPorTokenHash(oldHash, nowIso);
-    }
-
-    const sessionToken = randomBytes(32).toString('base64url');
-    const tokenHash = this.hashSessionToken(sessionToken);
-    const sessionMaxAgeMs = this.config.sessionTtlHours * 60 * 60 * 1000;
-    const expiraEnIso = new Date(Date.now() + sessionMaxAgeMs).toISOString();
-
-    this.authRepository.crearSesion(
-      randomUUID(),
-      tokenHash,
-      persona.id,
-      expiraEnIso,
-    );
-
-    SafeLogger.info({
-      operacion: 'GET /api/auth/google/callback',
-      evento: 'sesion_docente_creada',
-      statusCode: 302,
-      proveedor: 'google',
-    });
 
     return {
       ok: true,
@@ -282,12 +221,6 @@ export class AuthService {
       sesionTokenHash,
       new Date().toISOString(),
     );
-
-    SafeLogger.info({
-      operacion: 'POST /api/auth/logout',
-      evento: 'sesion_docente_revocada',
-      statusCode: 204,
-    });
   }
 
   private hashSessionToken(rawToken: string): string {

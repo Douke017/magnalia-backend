@@ -1,6 +1,9 @@
 import { vi } from 'vitest';
 import type { AppConfig } from '../../../config/app.config.js';
-import { InvalidIdentityError } from '../application/ports/identity-provider.port.js';
+import {
+  IdentityProviderUnavailableError,
+  InvalidIdentityError,
+} from '../application/ports/identity-provider.port.js';
 import { GoogleOidcAdapter } from './google-oidc.adapter.js';
 
 describe('GoogleOidcAdapter (infraestructura)', () => {
@@ -150,5 +153,34 @@ describe('GoogleOidcAdapter (infraestructura)', () => {
         adapter.exchangeCodeAndVerifyIdentity('codigo-prueba', 'nonce-esperado'),
       ).rejects.toBeInstanceOf(InvalidIdentityError);
     }
+  });
+
+  it('clasifica caidas de red o errores 5xx de Google como IdentityProviderUnavailableError y no como identidad invalida', async () => {
+    const adapter = new GoogleOidcAdapter(googleConfig);
+    const internalClient = (
+      adapter as unknown as {
+        oauthClient: {
+          getToken: (code: string) => Promise<{ tokens: { id_token?: string } }>;
+        };
+      }
+    ).oauthClient;
+
+    const networkErr = Object.assign(new Error('connect ECONNREFUSED'), {
+      code: 'ECONNREFUSED',
+    });
+    vi.spyOn(internalClient, 'getToken').mockRejectedValueOnce(networkErr);
+
+    await expect(
+      adapter.exchangeCodeAndVerifyIdentity('codigo-prueba', 'nonce-esperado'),
+    ).rejects.toBeInstanceOf(IdentityProviderUnavailableError);
+
+    const upstream503 = Object.assign(new Error('Service Unavailable'), {
+      response: { status: 503 },
+    });
+    vi.spyOn(internalClient, 'getToken').mockRejectedValueOnce(upstream503);
+
+    await expect(
+      adapter.exchangeCodeAndVerifyIdentity('codigo-prueba', 'nonce-esperado'),
+    ).rejects.toBeInstanceOf(IdentityProviderUnavailableError);
   });
 });

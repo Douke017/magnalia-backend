@@ -31,11 +31,52 @@ import {
   SESSION_SECURITY_SCHEME_NAME,
 } from '../../../common/constants/app.constants.js';
 import { ApiErrorDto } from '../../../common/dto/api-error.dto.js';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import { AuthService } from '../application/auth.service.js';
-import type { AuthenticatedDocente } from '../application/types/auth.types.js';
+import type {
+  AuthCallbackFailureKind,
+  AuthenticatedDocente,
+} from '../application/types/auth.types.js';
 import { DocenteActual } from './decorators/docente-actual.decorator.js';
 import { DocenteAuthGuard } from './guards/docente-auth.guard.js';
+
+interface CallbackFailureHttpTranslation {
+  readonly statusCode: number;
+  readonly evento: string;
+  readonly createException: () => Error;
+}
+
+const CALLBACK_FAILURE_TRANSLATIONS: Record<
+  AuthCallbackFailureKind,
+  CallbackFailureHttpTranslation
+> = {
+  invalid_identity: {
+    statusCode: HttpStatus.UNAUTHORIZED,
+    evento: 'identidad_rechazada',
+    createException: () =>
+      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA),
+  },
+  provider_unavailable: {
+    // Mantiene 401 mientras el contrato compartido OpenSpec/Angular no incorpore 503.
+    statusCode: HttpStatus.UNAUTHORIZED,
+    evento: 'proveedor_no_disponible',
+    createException: () =>
+      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA),
+  },
+  forbidden_domain: {
+    statusCode: HttpStatus.FORBIDDEN,
+    evento: 'acceso_denegado',
+    createException: () =>
+      new ForbiddenException(HTTP_ERROR_MESSAGES.DOMINIO_NO_ADMITIDO),
+  },
+  forbidden_docente: {
+    statusCode: HttpStatus.FORBIDDEN,
+    evento: 'acceso_denegado',
+    createException: () =>
+      new ForbiddenException(HTTP_ERROR_MESSAGES.ACCESO_DOCENTE_DENEGADO),
+  },
+};
 
 @ApiTags('Autenticacion')
 @Controller('auth')
@@ -74,6 +115,13 @@ export class AuthController {
       secure: this.config.sessionCookieSecure,
       path: '/api/auth/google/callback',
       maxAge: result.stateTtlMs,
+    });
+
+    SafeLogger.info({
+      operacion: 'GET /api/auth/google',
+      evento: 'ingreso_iniciado',
+      statusCode: HttpStatus.FOUND,
+      proveedor: 'google',
     });
 
     response.redirect(HttpStatus.FOUND, result.redirectUrl);
@@ -176,13 +224,14 @@ export class AuthController {
     });
 
     if (!outcome.ok) {
-      if (outcome.kind === 'invalid_identity') {
-        throw new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA);
-      }
-      if (outcome.kind === 'forbidden_domain') {
-        throw new ForbiddenException(HTTP_ERROR_MESSAGES.DOMINIO_NO_ADMITIDO);
-      }
-      throw new ForbiddenException(HTTP_ERROR_MESSAGES.ACCESO_DOCENTE_DENEGADO);
+      const translation = CALLBACK_FAILURE_TRANSLATIONS[outcome.kind];
+      SafeLogger.warn({
+        operacion: 'GET /api/auth/google/callback',
+        evento: translation.evento,
+        statusCode: translation.statusCode,
+        motivo: outcome.reasonCode,
+      });
+      throw translation.createException();
     }
 
     response.cookie(SESSION_COOKIE_NAME, outcome.session.sessionToken, {
@@ -191,6 +240,13 @@ export class AuthController {
       secure: this.config.sessionCookieSecure,
       path: '/',
       maxAge: outcome.session.sessionMaxAgeMs,
+    });
+
+    SafeLogger.info({
+      operacion: 'GET /api/auth/google/callback',
+      evento: 'sesion_docente_creada',
+      statusCode: HttpStatus.FOUND,
+      proveedor: 'google',
     });
 
     response.redirect(
@@ -240,6 +296,12 @@ export class AuthController {
       sameSite: 'lax',
       secure: this.config.sessionCookieSecure,
       path: '/',
+    });
+
+    SafeLogger.info({
+      operacion: 'POST /api/auth/logout',
+      evento: 'sesion_docente_revocada',
+      statusCode: HttpStatus.NO_CONTENT,
     });
   }
 }

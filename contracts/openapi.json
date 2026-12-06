@@ -165,7 +165,7 @@
     },
     "/api/paralelos": {
       "get": {
-        "description": "Devuelve las asignaciones vigentes del docente determinado por la sesion validada en el servidor, incluyendo la lista vacia cuando no tiene paralelos.",
+        "description": "Devuelve los paralelos asignados del docente determinado por la sesion validada en el servidor, incluyendo la lista vacia cuando no tiene paralelos.",
         "operationId": "ParalelosController_listarMisParalelos",
         "parameters": [],
         "responses": {

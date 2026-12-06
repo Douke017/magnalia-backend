@@ -35,7 +35,7 @@ Copiar `.env.example` a `.env` o suministrar las variables por entorno del siste
 | `GOOGLE_CLIENT_ID` | Si | Identificador del cliente OAuth2/OIDC registrado en Google |
 | `GOOGLE_CLIENT_SECRET` | Si | Secreto del cliente OAuth2/OIDC registrado en Google |
 | `GOOGLE_REDIRECT_URI` | Si | URL de callback registrada en Google (`/api/auth/google/callback`) |
-| `SESSION_COOKIE_SECURE` | No (`true` en `production`) | Atributo `Secure` de `sesion_docente` (`true` en HTTPS) |
+| `SESSION_COOKIE_SECURE` | No (`true` en `production` o callback HTTPS) | Atributo `Secure` de `sesion_docente` y `oauth_estado` (se rechaza `false` si `NODE_ENV=production` o `GOOGLE_REDIRECT_URI` usa HTTPS) |
 | `SESSION_TTL_HOURS` | No (defecto `12`) | Vigencia de la sesion docente en horas |
 | `OAUTH_STATE_TTL_SECONDS` | No (defecto `300`) | Vigencia del parametro `state` de OpenID Connect en segundos |
 | `SWAGGER_ENABLED` | No (`true` fuera de `production`) | Publica `/api/docs` y `/api/docs-json` |

@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 export interface Migration {
   readonly version: string;
   readonly name: string;
+  readonly requiresForeignKeysOff?: boolean;
   up(db: Database.Database): void;
 }
 

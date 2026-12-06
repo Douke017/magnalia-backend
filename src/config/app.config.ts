@@ -1,5 +1,6 @@
 import { registerAs } from '@nestjs/config';
 import { DEFAULT_CONFIG_VALUES } from '../common/constants/app.constants.js';
+import { resolveDatabasePathFromEnv } from '../database/resolve-database-path.js';
 
 export const APP_CONFIG_KEY = 'appConfig';
 
@@ -93,9 +94,7 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     65535,
   );
 
-  const databasePath =
-    readTrimmedString(env, 'DATABASE_PATH') ??
-    DEFAULT_CONFIG_VALUES.DATABASE_PATH;
+  const databasePath = resolveDatabasePathFromEnv(env);
 
   const allowedEmailDomain = readTrimmedString(env, 'ALLOWED_EMAIL_DOMAIN');
   const sessionSecret = readTrimmedString(env, 'SESSION_SECRET');
@@ -127,11 +126,22 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     );
   }
 
+  const isHttpsCallback = googleRedirectUri!
+    .toLowerCase()
+    .startsWith('https://');
+  const requiresSecureCookies = nodeEnv === 'production' || isHttpsCallback;
+
   const sessionCookieSecure = parseBoolean(
     readTrimmedString(env, 'SESSION_COOKIE_SECURE'),
     'SESSION_COOKIE_SECURE',
-    nodeEnv === 'production',
+    requiresSecureCookies,
   );
+
+  if (requiresSecureCookies && !sessionCookieSecure) {
+    throw new Error(
+      'Configuracion invalida: SESSION_COOKIE_SECURE no puede ser "false" cuando NODE_ENV=production o GOOGLE_REDIRECT_URI usa HTTPS.',
+    );
+  }
 
   const sessionTtlHours = parsePositiveInteger(
     readTrimmedString(env, 'SESSION_TTL_HOURS'),

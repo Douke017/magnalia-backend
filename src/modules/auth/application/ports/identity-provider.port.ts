@@ -18,6 +18,16 @@ export class InvalidIdentityError extends Error {
   }
 }
 
+export class IdentityProviderUnavailableError extends Error {
+  readonly reasonCode: string;
+
+  constructor(reasonCode: string) {
+    super('Proveedor de identidad temporalmente no disponible');
+    this.name = 'IdentityProviderUnavailableError';
+    this.reasonCode = reasonCode;
+  }
+}
+
 export interface IIdentityProvider {
   buildAuthorizationUrl(params: AuthorizationRequestParams): string;
   exchangeCodeAndVerifyIdentity(

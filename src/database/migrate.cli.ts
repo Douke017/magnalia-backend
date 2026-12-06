@@ -1,47 +1,68 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { DEFAULT_CONFIG_VALUES } from '../common/constants/app.constants.js';
+import type Database from 'better-sqlite3';
 import { openSqliteDatabase } from './database.service.js';
 import { runMigrations } from './migrator.js';
+import { resolveDatabasePath } from './resolve-database-path.js';
 
-function resolveDatabasePath(): string {
-  const fromEnv = process.env['DATABASE_PATH']?.trim();
-  if (fromEnv) {
-    return fromEnv;
-  }
-
-  if (existsSync('.env')) {
-    const content = readFileSync('.env', 'utf8');
-    for (const rawLine of content.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('#')) {
-        continue;
-      }
-      const match = /^DATABASE_PATH\s*=\s*(.+)$/.exec(line);
-      if (match?.[1]) {
-        return match[1].trim().replace(/^["']|["']$/g, '');
-      }
-    }
-  }
-
-  return DEFAULT_CONFIG_VALUES.DATABASE_PATH;
-}
-
-function main(): void {
-  const databasePath = resolveDatabasePath();
-  const db = openSqliteDatabase(databasePath);
+function runMigrateCli(): number {
+  let databasePath: string;
   try {
+    databasePath = resolveDatabasePath();
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Error de configuracion de DATABASE_PATH.';
+    process.stderr.write(
+      `${JSON.stringify({
+        operacion: 'db:migrate',
+        evento: 'configuracion_invalida',
+        motivo: message,
+      })}\n`,
+    );
+    return 1;
+  }
+
+  let db: Database.Database | undefined;
+  try {
+    try {
+      db = openSqliteDatabase(databasePath);
+    } catch {
+      process.stderr.write(
+        `${JSON.stringify({
+          operacion: 'db:migrate',
+          evento: 'base_no_disponible',
+          motivo: 'database_open_failed',
+        })}\n`,
+      );
+      return 1;
+    }
+
     const result = runMigrations(db);
-    console.log(
-      JSON.stringify({
+    process.stdout.write(
+      `${JSON.stringify({
         operacion: 'db:migrate',
         databasePath,
         aplicadas: result.applied,
         omitidas: result.skipped,
-      }),
+      })}\n`,
     );
+    return 0;
+  } catch (error) {
+    const safeReason =
+      error instanceof Error ? error.message : 'unexpected_migrate_error';
+    process.stderr.write(
+      `${JSON.stringify({
+        operacion: 'db:migrate',
+        evento: 'migracion_fallida',
+        motivo: safeReason,
+      })}\n`,
+    );
+    return 1;
   } finally {
-    db.close();
+    if (db?.open) {
+      db.close();
+    }
   }
 }
 
-main();
+process.exitCode = runMigrateCli();
