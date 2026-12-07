@@ -19,6 +19,14 @@ export function openSqliteDatabase(databasePath: string): Database.Database {
   return db;
 }
 
+export function runImmediateTransaction<T>(
+  db: Database.Database,
+  work: () => T,
+): T {
+  const tx = db.transaction(work);
+  return tx.immediate();
+}
+
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly connection: Database.Database;

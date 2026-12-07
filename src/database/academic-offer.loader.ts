@@ -3,6 +3,10 @@ import {
   PERFILES_ACCESO,
   type PerfilAcceso,
 } from '../common/constants/app.constants.js';
+import {
+  normalizeComparisonKey,
+  normalizeMateriaCodigo,
+} from '../common/validation/academic-normalization.js';
 import { assertValidUuid } from '../common/validation/uuid.js';
 
 export type AcademicOfferConflictEntity =
@@ -197,19 +201,24 @@ function reconcileMaterias(
   const findConflict = db.prepare(`
     SELECT id, codigo, nombre
     FROM materia
-    WHERE id = ? OR codigo = ?
+    WHERE id = ? OR codigo = ? OR codigo_norm = ?
   `);
   const insert = db.prepare(`
-    INSERT INTO materia (id, codigo, nombre) VALUES (?, ?, ?)
+    INSERT INTO materia (id, codigo, nombre, codigo_norm) VALUES (?, ?, ?, ?)
   `);
 
   materias.forEach((m, index) => {
     const rowNumber = index + 1;
     const id = m.id.toLowerCase();
-    const matches = findConflict.all(id, m.codigo) as ExistingMateriaRow[];
+    const codigoNorm = normalizeMateriaCodigo(m.codigo);
+    const matches = findConflict.all(
+      id,
+      m.codigo,
+      codigoNorm,
+    ) as ExistingMateriaRow[];
 
     if (matches.length === 0) {
-      insert.run(id, m.codigo, m.nombre);
+      insert.run(id, m.codigo, m.nombre, codigoNorm);
       return;
     }
 
@@ -224,8 +233,9 @@ function reconcileMaterias(
     const existing = matches[0]!;
     const isIdentical =
       existing.id === id &&
-      existing.codigo === m.codigo &&
-      existing.nombre === m.nombre;
+      normalizeMateriaCodigo(existing.codigo) === codigoNorm &&
+      normalizeComparisonKey(existing.nombre) ===
+        normalizeComparisonKey(m.nombre);
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =
@@ -294,11 +304,11 @@ function reconcileParalelos(
   const findConflict = db.prepare(`
     SELECT id, materia_id, semestre_id, docente_id, designacion
     FROM paralelo
-    WHERE id = ? OR (materia_id = ? AND semestre_id = ? AND designacion = ?)
+    WHERE id = ? OR (materia_id = ? AND semestre_id = ? AND (designacion = ? OR designacion_norm = ?))
   `);
   const insert = db.prepare(`
-    INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
   paralelos.forEach((par, index) => {
@@ -326,15 +336,24 @@ function reconcileParalelos(
       );
     }
 
+    const designacionNorm = normalizeComparisonKey(par.designacion);
     const matches = findConflict.all(
       id,
       materiaId,
       semestreId,
       par.designacion,
+      designacionNorm,
     ) as ExistingParaleloRow[];
 
     if (matches.length === 0) {
-      insert.run(id, materiaId, semestreId, docenteId, par.designacion);
+      insert.run(
+        id,
+        materiaId,
+        semestreId,
+        docenteId,
+        par.designacion,
+        designacionNorm,
+      );
       return;
     }
 
@@ -352,7 +371,7 @@ function reconcileParalelos(
       existing.materia_id === materiaId &&
       existing.semestre_id === semestreId &&
       existing.docente_id === docenteId &&
-      existing.designacion === par.designacion;
+      normalizeComparisonKey(existing.designacion) === designacionNorm;
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =

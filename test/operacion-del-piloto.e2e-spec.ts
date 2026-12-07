@@ -230,19 +230,22 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
           '2026-08-01T08:00:00.000Z',
         );
       db2
-        .prepare('INSERT INTO materia (id, codigo, nombre) VALUES (?, ?, ?)')
+        .prepare(
+          'INSERT INTO materia (id, codigo, nombre, codigo_norm) VALUES (?, ?, ?, ?)',
+        )
         .run(
           '77777777-7777-4777-8777-777777777771',
           'IND-201',
           'Investigación Operativa',
+          'IND-201',
         );
       db2
         .prepare('INSERT INTO semestre (id, periodo) VALUES (?, ?)')
         .run('88888888-8888-4888-8888-888888888881', '2-2026');
       db2
         .prepare(
-          `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
+           VALUES (?, ?, ?, ?, ?, ?)`,
         )
         .run(
           'cccc1111-1111-4111-8111-111111111111',
@@ -250,6 +253,7 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
           '88888888-8888-4888-8888-888888888881',
           SEED_IDS.personas.docenteUno,
           'Paralelo U',
+          'paralelo u',
         );
     } finally {
       db2.close();

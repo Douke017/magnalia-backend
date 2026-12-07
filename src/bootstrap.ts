@@ -19,10 +19,11 @@ export function configureApplication(app: INestApplication): AppConfig {
   app.use(cookieParser());
 
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (
-      req.path.startsWith(`/${API_PREFIX}/auth`) ||
-      req.path.startsWith(`/${API_PREFIX}/paralelos`)
-    ) {
+    const isSwaggerDoc =
+      req.path === `/${SWAGGER_UI_PATH}` ||
+      req.path.startsWith(`/${SWAGGER_UI_PATH}/`) ||
+      req.path === `/${SWAGGER_JSON_PATH}`;
+    if (req.path.startsWith(`/${API_PREFIX}/`) && !isSwaggerDoc) {
       res.setHeader(
         'Cache-Control',
         'no-store, no-cache, must-revalidate, private',

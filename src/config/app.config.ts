@@ -1,5 +1,7 @@
-import { registerAs } from '@nestjs/config';
-import { DEFAULT_CONFIG_VALUES } from '../common/constants/app.constants.js';
+import {
+  DEFAULT_CONFIG_VALUES,
+  GOOGLE_OAUTH_CALLBACK_PATH,
+} from '../common/constants/app.constants.js';
 import { resolveDatabasePathFromEnv } from '../database/resolve-database-path.js';
 
 export const APP_CONFIG_KEY = 'appConfig';
@@ -126,9 +128,40 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     );
   }
 
-  const isHttpsCallback = googleRedirectUri!
-    .toLowerCase()
-    .startsWith('https://');
+  let parsedRedirectUri: URL;
+  try {
+    parsedRedirectUri = new URL(googleRedirectUri!);
+  } catch {
+    throw new Error(
+      'Configuracion invalida: GOOGLE_REDIRECT_URI debe ser una URL absoluta valida.',
+    );
+  }
+
+  const isHttpsCallback = parsedRedirectUri.protocol === 'https:';
+  const isLoopbackHttp =
+    parsedRedirectUri.protocol === 'http:' &&
+    (parsedRedirectUri.hostname === 'localhost' ||
+      parsedRedirectUri.hostname === '127.0.0.1' ||
+      parsedRedirectUri.hostname === '[::1]');
+
+  if (nodeEnv === 'production' && !isHttpsCallback) {
+    throw new Error(
+      'Configuracion invalida: GOOGLE_REDIRECT_URI debe usar HTTPS cuando NODE_ENV=production.',
+    );
+  }
+
+  if (!isHttpsCallback && !isLoopbackHttp) {
+    throw new Error(
+      'Configuracion invalida: GOOGLE_REDIRECT_URI solo admite HTTPS o HTTP en loopback local.',
+    );
+  }
+
+  if (parsedRedirectUri.pathname !== GOOGLE_OAUTH_CALLBACK_PATH) {
+    throw new Error(
+      `Configuracion invalida: GOOGLE_REDIRECT_URI debe apuntar a la ruta publica ${GOOGLE_OAUTH_CALLBACK_PATH}.`,
+    );
+  }
+
   const requiresSecureCookies = nodeEnv === 'production' || isHttpsCallback;
 
   const sessionCookieSecure = parseBoolean(
@@ -181,8 +214,3 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     frontendDistPath,
   };
 }
-
-export const appConfig = registerAs(
-  APP_CONFIG_KEY,
-  (): AppConfig => validateAppEnv(process.env),
-);

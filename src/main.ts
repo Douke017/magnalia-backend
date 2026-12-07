@@ -9,6 +9,7 @@ async function bootstrap(): Promise<void> {
       logger: ['error', 'warn'],
     });
     const config = configureApplication(app);
+    app.enableShutdownHooks();
     await app.listen(config.port);
 
     SafeLogger.info({

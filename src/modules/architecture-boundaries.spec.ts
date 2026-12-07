@@ -93,6 +93,19 @@ function extractDependenciesFromSource(
         specifier: node.arguments[0]!.text,
         importedNames: [],
       });
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      const names: string[] = [];
+      if (node.qualifier && ts.isIdentifier(node.qualifier)) {
+        names.push(node.qualifier.text);
+      }
+      dependencies.push({
+        specifier: node.argument.literal.text,
+        importedNames: names,
+      });
     }
 
     ts.forEachChild(node, visit);
@@ -264,6 +277,27 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
       findForbiddenDependencies(commentMentioningExpress, {
         forbidExpress: true,
         forbidSwagger: true,
+      }),
+    ).toEqual([]);
+
+    const importTypeExpress = extractDependenciesFromSource(
+      'sample.ts',
+      'export type HttpRequest = import("express").Request;',
+    );
+    expect(
+      findForbiddenDependencies(importTypeExpress, { forbidExpress: true }),
+    ).toHaveLength(1);
+
+    const importTypeAllowed = extractDependenciesFromSource(
+      'sample.ts',
+      'export type LocalDocente = import("./types/auth.types.js").AuthenticatedDocente;',
+    );
+    expect(
+      findForbiddenDependencies(importTypeAllowed, {
+        forbidExpress: true,
+        forbidSwagger: true,
+        forbidPresentation: true,
+        forbidInfrastructure: true,
       }),
     ).toEqual([]);
   });

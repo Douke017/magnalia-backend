@@ -30,6 +30,8 @@ describe('validateAppEnv', () => {
       validateAppEnv({
         ...baseValidEnv,
         NODE_ENV: 'production',
+        GOOGLE_REDIRECT_URI:
+          'https://piloto.ucb.edu.bo/api/auth/google/callback',
         SESSION_COOKIE_SECURE: 'false',
       }),
     ).toThrow(/SESSION_COOKIE_SECURE/);
@@ -92,5 +94,40 @@ describe('validateAppEnv', () => {
         NODE_ENV: 'otro',
       }),
     ).toThrow(/NODE_ENV/);
+  });
+
+  it('valida GOOGLE_REDIRECT_URI como URL absoluta y exige HTTPS en produccion o loopback en desarrollo', () => {
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        GOOGLE_REDIRECT_URI: 'no-es-una-url',
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI/);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'production',
+        SESSION_COOKIE_SECURE: 'true',
+        GOOGLE_REDIRECT_URI: 'http://piloto.ucb.edu.bo/api/auth/google/callback',
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI/);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'development',
+        GOOGLE_REDIRECT_URI: 'http://externo.ejemplo.com/api/auth/google/callback',
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI/);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'production',
+        SESSION_COOKIE_SECURE: 'true',
+        GOOGLE_REDIRECT_URI: 'https://example.edu/callback',
+      }),
+    ).toThrow(/\/api\/auth\/google\/callback/);
   });
 });

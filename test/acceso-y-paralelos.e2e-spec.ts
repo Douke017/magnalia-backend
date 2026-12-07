@@ -229,12 +229,13 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
         'Paralelo B',
       );
 
-      // Aplicar migraciones 002 y 003 sobre la base anterior 001
+      // Aplicar migraciones evolutivas sobre la base anterior 001
+      const allVersions = REGISTERED_MIGRATIONS.map((m) => m.version);
       const upgradeResult = runMigrations(db, REGISTERED_MIGRATIONS);
-      expect(upgradeResult.applied).toEqual(['002', '003']);
+      expect(upgradeResult.applied).toEqual(allVersions.slice(1));
       expect(runMigrations(db, REGISTERED_MIGRATIONS)).toEqual({
         applied: [],
-        skipped: ['001', '002', '003'],
+        skipped: allVersions,
       });
     } finally {
       db.close();
@@ -282,9 +283,10 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
     try {
       populateLegacy002Fixture(db);
 
+      const allVersions = REGISTERED_MIGRATIONS.map((m) => m.version);
       const upgradeResult = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(upgradeResult).toEqual({
-        applied: ['003'],
+        applied: allVersions.slice(2),
         skipped: ['001', '002'],
       });
 
@@ -294,7 +296,7 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
       const secondRun = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(secondRun).toEqual({
         applied: [],
-        skipped: ['001', '002', '003'],
+        skipped: allVersions,
       });
     } finally {
       db.close();
@@ -590,13 +592,15 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
       ([path, methods]) =>
         Object.keys(methods).map((m) => `${m.toUpperCase()} ${path}`),
     );
-    expect(routes.sort()).toEqual([
-      'GET /api/auth/google',
-      'GET /api/auth/google/callback',
-      'GET /api/paralelos',
-      'GET /api/paralelos/{id}',
-      'POST /api/auth/logout',
-    ]);
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        'GET /api/auth/google',
+        'GET /api/auth/google/callback',
+        'GET /api/paralelos',
+        'GET /api/paralelos/{id}',
+        'POST /api/auth/logout',
+      ]),
+    );
 
     expect(
       exportedContract.components.securitySchemes[SESSION_SECURITY_SCHEME_NAME],

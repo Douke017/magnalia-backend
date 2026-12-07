@@ -3,7 +3,10 @@ import {
   PERFILES_ACCESO,
   type PerfilAcceso,
 } from '../../../common/constants/app.constants.js';
-import { DatabaseService } from '../../../database/database.service.js';
+import {
+  DatabaseService,
+  runImmediateTransaction,
+} from '../../../database/database.service.js';
 import type {
   ConfirmarIngresoDocenteInput,
   ConfirmarIngresoDocenteResult,
@@ -43,12 +46,16 @@ export class AuthSqliteRepository implements IAuthRepository {
 
   crearEstadoOauth(estado: string, nonce: string, expiraEnIso: string): void {
     const db = this.databaseService.getConnection();
-    db.prepare(
-      `
-      INSERT INTO oauth_estado (estado, nonce, creado_en, expira_en, consumido_en)
-      VALUES (?, ?, ?, ?, NULL)
-      `,
-    ).run(estado, nonce, new Date().toISOString(), expiraEnIso);
+    const nowIso = new Date().toISOString();
+    runImmediateTransaction(db, () => {
+      db.prepare('DELETE FROM oauth_estado WHERE expira_en <= ?').run(nowIso);
+      db.prepare(
+        `
+        INSERT INTO oauth_estado (estado, nonce, creado_en, expira_en, consumido_en)
+        VALUES (?, ?, ?, ?, NULL)
+        `,
+      ).run(estado, nonce, nowIso, expiraEnIso);
+    });
   }
 
   consumirEstadoOauth(
@@ -56,37 +63,20 @@ export class AuthSqliteRepository implements IAuthRepository {
     ahoraIso: string,
   ): { nonce: string } | null {
     const db = this.databaseService.getConnection();
-
-    const consume = db.transaction((): { nonce: string } | null => {
-      const row = db
-        .prepare(
-          `
-          SELECT nonce
-          FROM oauth_estado
-          WHERE estado = ?
-            AND consumido_en IS NULL
-            AND expira_en > ?
-          LIMIT 1
-          `,
-        )
-        .get(estado, ahoraIso) as { nonce: string } | undefined;
-
-      if (!row) {
-        return null;
-      }
-
-      db.prepare(
+    const row = db
+      .prepare(
         `
         UPDATE oauth_estado
         SET consumido_en = ?
         WHERE estado = ?
+          AND consumido_en IS NULL
+          AND expira_en > ?
+        RETURNING nonce
         `,
-      ).run(ahoraIso, estado);
+      )
+      .get(ahoraIso, estado, ahoraIso) as { nonce: string } | undefined;
 
-      return { nonce: row.nonce };
-    });
-
-    return consume();
+    return row ? { nonce: row.nonce } : null;
   }
 
   confirmarIngresoDocente(
@@ -94,8 +84,7 @@ export class AuthSqliteRepository implements IAuthRepository {
   ): ConfirmarIngresoDocenteResult {
     const db = this.databaseService.getConnection();
 
-    const commitTransaction = db.transaction(
-      (): ConfirmarIngresoDocenteResult => {
+    return runImmediateTransaction(db, (): ConfirmarIngresoDocenteResult => {
         const persona = db
           .prepare(
             `
@@ -177,8 +166,6 @@ export class AuthSqliteRepository implements IAuthRepository {
         return { ok: true, docenteId: persona.id };
       },
     );
-
-    return commitTransaction();
   }
 
   buscarSesionActivaPorTokenHash(

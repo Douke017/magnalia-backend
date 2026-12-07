@@ -37,18 +37,25 @@ function runSeedCli(): number {
       return 1;
     }
 
-    const hasSchema = db
+    const hasMigrationsTable = db
       .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'paralelo'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migraciones_aplicadas'",
       )
       .get();
-    if (!hasSchema) {
+    const hasRequiredMigration = hasMigrationsTable
+      ? db
+          .prepare(
+            "SELECT 1 FROM migraciones_aplicadas WHERE version = '004' LIMIT 1",
+          )
+          .get()
+      : undefined;
+    if (!hasRequiredMigration) {
       process.stderr.write(
         `${JSON.stringify({
           operacion: 'db:seed',
           evento: 'esquema_no_migrado',
           motivo:
-            'La base de datos no esta migrada. Ejecute primero: npm run db:migrate',
+            'La base de datos no tiene aplicadas las migraciones requeridas (minimo 004). Ejecute primero: npm run db:migrate',
         })}\n`,
       );
       return 1;

@@ -68,7 +68,8 @@ async function main(): Promise<void> {
         console.error(
           `Contrato desactualizado: no existe ${DEFAULT_CONTRACT_PATH}. Ejecute: npm run openapi:export`,
         );
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
 
       const current = readFileSync(DEFAULT_CONTRACT_PATH, 'utf8').replaceAll(
@@ -80,7 +81,8 @@ async function main(): Promise<void> {
           `Contrato OpenAPI desactualizado respecto al codigo actual (${DEFAULT_CONTRACT_PATH}). Ejecute: npm run openapi:export`,
         );
         console.error(summarizeDiff(serialized, current));
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
 
       console.log(

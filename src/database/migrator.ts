@@ -1,15 +1,18 @@
 import type Database from 'better-sqlite3';
+import { runImmediateTransaction } from './database.service.js';
 import {
   type Migration,
   migration001OfertaAcademicaYSesiones,
 } from './migrations/001_oferta_academica_y_sesiones.js';
 import { migration002ClavesNoNulasYFormatoUuid } from './migrations/002_claves_no_nulas_y_formato_uuid.js';
 import { migration003NormalizarUuidCanonico } from './migrations/003_normalizar_uuid_canonico.js';
+import { migration004BaseAcademicaYNomina } from './migrations/004_base_academica_y_nomina.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001OfertaAcademicaYSesiones,
   migration002ClavesNoNulasYFormatoUuid,
   migration003NormalizarUuidCanonico,
+  migration004BaseAcademicaYNomina,
 ];
 
 export interface MigrationRunResult {
@@ -30,40 +33,40 @@ export function runMigrations(
     );
   `);
 
-  const appliedRows = db
-    .prepare('SELECT version FROM migraciones_aplicadas')
-    .all() as Array<{ version: string }>;
-  const appliedSet = new Set(appliedRows.map((row) => row.version));
-
   const applied: string[] = [];
   const skipped: string[] = [];
 
+  const checkMigration = db.prepare(
+    'SELECT 1 FROM migraciones_aplicadas WHERE version = ? LIMIT 1',
+  );
   const insertMigration = db.prepare(
     'INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en) VALUES (?, ?, ?)',
   );
 
   for (const migration of migrations) {
-    if (appliedSet.has(migration.version)) {
-      skipped.push(migration.version);
-      continue;
-    }
-
     if (migration.requiresForeignKeysOff) {
       db.pragma('foreign_keys = OFF');
     }
 
     try {
-      const applyTransaction = db.transaction(() => {
+      const wasApplied = runImmediateTransaction(db, (): boolean => {
+        if (checkMigration.get(migration.version)) {
+          return false;
+        }
         migration.up(db);
         insertMigration.run(
           migration.version,
           migration.name,
           new Date().toISOString(),
         );
+        return true;
       });
 
-      applyTransaction();
-      applied.push(migration.version);
+      if (wasApplied) {
+        applied.push(migration.version);
+      } else {
+        skipped.push(migration.version);
+      }
     } finally {
       db.pragma('foreign_keys = ON');
     }

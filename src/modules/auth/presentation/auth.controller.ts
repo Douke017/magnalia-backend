@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Inject,
   Post,
-  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -24,6 +23,7 @@ import {
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import {
+  GOOGLE_OAUTH_CALLBACK_PATH,
   HTTP_ERROR_MESSAGES,
   OAUTH_STATE_COOKIE_NAME,
   ROUTES_PUBLIC_REDIRECT,
@@ -78,6 +78,29 @@ const CALLBACK_FAILURE_TRANSLATIONS: Record<
   },
 };
 
+const OAUTH_STATE_QUERY_REGEX = /^[A-Za-z0-9_-]{16,128}$/;
+const MAX_OAUTH_CODE_LENGTH = 2048;
+const MAX_OAUTH_ERROR_LENGTH = 128;
+
+function extractOptionalScalarQuery(
+  query: Record<string, unknown>,
+  key: string,
+  maxLength: number,
+  pattern?: RegExp,
+): { readonly valid: true; readonly value: string | undefined } | { readonly valid: false } {
+  const raw = query[key];
+  if (raw === undefined) {
+    return { valid: true, value: undefined };
+  }
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > maxLength) {
+    return { valid: false };
+  }
+  if (pattern && !pattern.test(raw)) {
+    return { valid: false };
+  }
+  return { valid: true, value: raw };
+}
+
 @ApiTags('Autenticacion')
 @Controller('auth')
 export class AuthController {
@@ -113,7 +136,7 @@ export class AuthController {
       httpOnly: true,
       sameSite: 'lax',
       secure: this.config.sessionCookieSecure,
-      path: '/api/auth/google/callback',
+      path: GOOGLE_OAUTH_CALLBACK_PATH,
       maxAge: result.stateTtlMs,
     });
 
@@ -192,9 +215,6 @@ export class AuthController {
     },
   })
   async completarGoogle(
-    @Query('code') code: string | undefined,
-    @Query('state') state: string | undefined,
-    @Query('error') providerError: string | undefined,
     @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
@@ -212,14 +232,42 @@ export class AuthController {
       httpOnly: true,
       sameSite: 'lax',
       secure: this.config.sessionCookieSecure,
-      path: '/api/auth/google/callback',
+      path: GOOGLE_OAUTH_CALLBACK_PATH,
     });
 
+    const rawQuery = request.query as Record<string, unknown>;
+    const parsedCode = extractOptionalScalarQuery(
+      rawQuery,
+      'code',
+      MAX_OAUTH_CODE_LENGTH,
+    );
+    const parsedState = extractOptionalScalarQuery(
+      rawQuery,
+      'state',
+      128,
+      OAUTH_STATE_QUERY_REGEX,
+    );
+    const parsedError = extractOptionalScalarQuery(
+      rawQuery,
+      'error',
+      MAX_OAUTH_ERROR_LENGTH,
+    );
+
+    if (!parsedCode.valid || !parsedState.valid || !parsedError.valid) {
+      SafeLogger.warn({
+        operacion: 'GET /api/auth/google/callback',
+        evento: 'identidad_rechazada',
+        statusCode: HttpStatus.UNAUTHORIZED,
+        motivo: 'invalid_callback_query',
+      });
+      throw new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA);
+    }
+
     const outcome = await this.authService.completarIngreso({
-      code,
-      state,
+      code: parsedCode.value,
+      state: parsedState.value,
       cookieState,
-      providerError,
+      providerError: parsedError.value,
       existingSessionToken,
     });
 

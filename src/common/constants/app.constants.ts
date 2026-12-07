@@ -1,4 +1,5 @@
 export const API_PREFIX = 'api';
+export const GOOGLE_OAUTH_CALLBACK_PATH = `/${API_PREFIX}/auth/google/callback`;
 export const SWAGGER_UI_PATH = 'api/docs';
 export const SWAGGER_JSON_PATH = 'api/docs-json';
 
@@ -14,6 +15,16 @@ export const PERFILES_ACCESO = {
 
 export type PerfilAcceso =
   (typeof PERFILES_ACCESO)[keyof typeof PERFILES_ACCESO];
+
+export const ERROR_FILA_NOMINA_CODIGOS = [
+  'CABECERA_INVALIDA',
+  'NOMINA_VACIA',
+  'NOMBRE_REQUERIDO',
+  'CORREO_INVALIDO',
+  'IDENTIDAD_EN_CONFLICTO',
+] as const;
+
+export type ErrorFilaNominaCodigo = (typeof ERROR_FILA_NOMINA_CODIGOS)[number];
 
 export const HTTP_ERROR_MESSAGES = {
   SESION_REQUERIDA: 'Autenticacion docente requerida.',

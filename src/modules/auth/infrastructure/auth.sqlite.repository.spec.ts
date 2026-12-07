@@ -102,4 +102,24 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
       docenteId: SEED_IDS.personas.docenteUno,
     });
   });
+
+  it('depura estados OAuth vencidos al crear uno nuevo y consume atomicamente una sola vez con UPDATE RETURNING', () => {
+    const expiredIso = new Date(Date.now() - 60_000).toISOString();
+    const futureIso = new Date(Date.now() + 300_000).toISOString();
+    const nowIso = new Date().toISOString();
+
+    repository.crearEstadoOauth('estado-expirado', 'nonce-exp', expiredIso);
+    repository.crearEstadoOauth('estado-vigente', 'nonce-ok', futureIso);
+
+    const remaining = databaseService
+      .getConnection()
+      .prepare('SELECT estado FROM oauth_estado ORDER BY estado')
+      .all() as Array<{ estado: string }>;
+    expect(remaining).toEqual([{ estado: 'estado-vigente' }]);
+
+    expect(repository.consumirEstadoOauth('estado-vigente', nowIso)).toEqual({
+      nonce: 'nonce-ok',
+    });
+    expect(repository.consumirEstadoOauth('estado-vigente', nowIso)).toBeNull();
+  });
 });

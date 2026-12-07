@@ -31,8 +31,13 @@ export class DocenteAuthGuard implements CanActivate {
 
     const docente = this.authService.validarSesion(rawToken);
     if (!docente) {
+      const routeObj = request.route as { path?: unknown } | undefined;
+      const routeTemplate =
+        typeof routeObj?.path === 'string'
+          ? `${request.baseUrl}${routeObj.path}`
+          : 'sesion_docente';
       SafeLogger.warn({
-        operacion: `${request.method} ${request.path}`,
+        operacion: `${request.method} ${routeTemplate}`,
         evento: 'sesion_no_valida',
         statusCode: 401,
         motivo: 'missing_or_invalid_session',
