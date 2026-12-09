@@ -37,7 +37,7 @@ export class ParaleloResumenDto implements ParaleloLectura {
 
   @ApiProperty({
     description: 'Designacion del paralelo dentro de la materia y semestre.',
-    example: 'Paralelo A',
+    example: 'Paralelo 1',
   })
   designacion: string;
 
@@ -57,7 +57,7 @@ export class ParaleloResumenDto implements ParaleloLectura {
 export const PARALELO_LISTA_EJEMPLO: ParaleloResumenDto[] = [
   {
     id: 'aaaa1111-1111-4111-8111-111111111111',
-    designacion: 'Paralelo A',
+    designacion: 'Paralelo 1',
     materia: {
       codigo: 'MAT-101',
       nombre: 'Cálculo I',
@@ -68,7 +68,7 @@ export const PARALELO_LISTA_EJEMPLO: ParaleloResumenDto[] = [
   },
   {
     id: 'aaaa2222-2222-4222-8222-222222222222',
-    designacion: 'Paralelo B',
+    designacion: 'Paralelo 2',
     materia: {
       codigo: 'MAT-101',
       nombre: 'Cálculo I',
@@ -79,7 +79,7 @@ export const PARALELO_LISTA_EJEMPLO: ParaleloResumenDto[] = [
   },
   {
     id: 'bbbb1111-1111-4111-8111-111111111111',
-    designacion: 'Paralelo A',
+    designacion: 'Paralelo 1',
     materia: {
       codigo: 'MAT-102',
       nombre: 'Álgebra Lineal',

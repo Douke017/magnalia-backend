@@ -63,6 +63,10 @@ async function createConfiguredTestApp(
   process.env['SESSION_COOKIE_SECURE'] =
     overrides['SESSION_COOKIE_SECURE'] ?? 'false';
   process.env['SWAGGER_ENABLED'] = overrides['SWAGGER_ENABLED'] ?? 'true';
+  process.env['S3_ENDPOINT'] = 'http://localhost:9000';
+  process.env['S3_BUCKET'] = 'magnalia-privado';
+  process.env['S3_ACCESS_KEY_ID'] = 'minio-test';
+  process.env['S3_SECRET_ACCESS_KEY'] = 'minio-test';
 
   const moduleFixture = await Test.createTestingModule({
     imports: [AppModule],
@@ -496,19 +500,19 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
     expect(listaRes.body).toEqual([
       {
         id: SEED_IDS.paralelos.calculoA,
-        designacion: 'Paralelo A',
+        designacion: 'Paralelo 1',
         materia: { codigo: 'MAT-101', nombre: 'Cálculo I' },
         semestre: { periodo: '1-2026' },
       },
       {
         id: SEED_IDS.paralelos.calculoB,
-        designacion: 'Paralelo B',
+        designacion: 'Paralelo 2',
         materia: { codigo: 'MAT-101', nombre: 'Cálculo I' },
         semestre: { periodo: '1-2026' },
       },
       {
         id: SEED_IDS.paralelos.algebraA,
-        designacion: 'Paralelo A',
+        designacion: 'Paralelo 1',
         materia: { codigo: 'MAT-102', nombre: 'Álgebra Lineal' },
         semestre: { periodo: '1-2026' },
       },
@@ -519,7 +523,7 @@ describe('Plataforma docente · Escenarios HTTP y contrato OpenAPI (e2e)', () =>
       .expect(200);
     expect(detallePropio.body).toEqual({
       id: SEED_IDS.paralelos.calculoB,
-      designacion: 'Paralelo B',
+      designacion: 'Paralelo 2',
       materia: { codigo: 'MAT-101', nombre: 'Cálculo I' },
       semestre: { periodo: '1-2026' },
     });

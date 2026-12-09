@@ -171,13 +171,14 @@ function validateValue(
 
 export function validateResponseAgainstOpenApi(params: {
   doc: OpenApiDocumentSpec;
-  method: 'get' | 'post';
+  method: 'get' | 'post' | 'delete';
   routePath: string;
   statusCode: number;
   body: unknown;
   rawText?: string;
   headers?: Record<string, unknown>;
-  expectBody?: 'json' | 'empty';
+  expectBody?: 'json' | 'empty' | 'binary';
+  contentType?: string;
 }): string[] {
   const { doc, method, routePath, statusCode, body, rawText, headers } = params;
   const expectBody =
@@ -211,6 +212,16 @@ export function validateResponseAgainstOpenApi(params: {
         );
       }
     }
+  }
+
+  if (expectBody === 'binary') {
+    const normalizedType = params.contentType?.split(';')[0]?.trim().toLowerCase();
+    if (!normalizedType || !responseSpec.content?.[normalizedType]) {
+      errors.push(
+        `${method.toUpperCase()} ${routePath} (${statusCode}): tipo binario "${normalizedType ?? ''}" no declarado en OpenAPI.`,
+      );
+    }
+    return errors;
   }
 
   const jsonSchema = responseSpec.content?.['application/json']?.schema;

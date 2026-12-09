@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { APP_CONFIG_KEY } from '../config/app.config.js';
 import type { AppConfig } from '../config/app.config.js';
 
@@ -27,8 +27,19 @@ export function runImmediateTransaction<T>(
   return tx.immediate();
 }
 
+export function isSqliteBusyError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return false;
+  }
+  const code = (error as { code?: unknown }).code;
+  return (
+    typeof code === 'string' &&
+    (code === 'SQLITE_BUSY' || code.startsWith('SQLITE_BUSY_'))
+  );
+}
+
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
+export class DatabaseService implements OnApplicationShutdown {
   private readonly connection: Database.Database;
 
   constructor(@Inject(APP_CONFIG_KEY) config: AppConfig) {
@@ -39,7 +50,7 @@ export class DatabaseService implements OnModuleDestroy {
     return this.connection;
   }
 
-  onModuleDestroy(): void {
+  onApplicationShutdown(): void {
     if (this.connection.open) {
       this.connection.close();
     }

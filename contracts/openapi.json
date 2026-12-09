@@ -182,7 +182,7 @@
                 "example": [
                   {
                     "id": "aaaa1111-1111-4111-8111-111111111111",
-                    "designacion": "Paralelo A",
+                    "designacion": "Paralelo 1",
                     "materia": {
                       "codigo": "MAT-101",
                       "nombre": "Cálculo I"
@@ -193,7 +193,7 @@
                   },
                   {
                     "id": "aaaa2222-2222-4222-8222-222222222222",
-                    "designacion": "Paralelo B",
+                    "designacion": "Paralelo 2",
                     "materia": {
                       "codigo": "MAT-101",
                       "nombre": "Cálculo I"
@@ -204,7 +204,7 @@
                   },
                   {
                     "id": "bbbb1111-1111-4111-8111-111111111111",
-                    "designacion": "Paralelo A",
+                    "designacion": "Paralelo 1",
                     "materia": {
                       "codigo": "MAT-102",
                       "nombre": "Álgebra Lineal"
@@ -345,7 +345,7 @@
                 },
                 "example": {
                   "id": "aaaa1111-1111-4111-8111-111111111111",
-                  "designacion": "Paralelo A",
+                  "designacion": "Paralelo 1",
                   "materia": {
                     "codigo": "MAT-101",
                     "nombre": "Cálculo I"
@@ -583,6 +583,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "El paralelo ya alcanzo el maximo de 4 elementos de competencia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -591,6 +601,85 @@
           }
         ],
         "summary": "Registrar o recuperar un elemento del paralelo",
+        "tags": [
+          "Base académica"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/elementos/{elementoId}": {
+      "delete": {
+        "operationId": "eliminarElementoFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "elementoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Elemento eliminado correctamente."
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "El elemento tiene exámenes registrados y no puede eliminarse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Eliminar un elemento de competencia sin exámenes registrados",
         "tags": [
           "Base académica"
         ]
@@ -772,6 +861,1057 @@
           "Base académica"
         ]
       }
+    },
+    "/api/paralelos/{id}/examenes": {
+      "get": {
+        "operationId": "listarExamenesFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExamenFase1"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Consultar exámenes del paralelo",
+        "tags": [
+          "Examen"
+        ]
+      },
+      "post": {
+        "operationId": "registrarExamenFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID generado por el cliente y reutilizado para el mismo intento.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CargaEnunciado"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Archivo y trabajo confirmados, o estado del examen ya aceptado.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de consulta del recurso aceptado.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExamenFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Archivo o lote supera el límite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Tipo de contenido incompatible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Guardar el enunciado y aceptar su preparación",
+        "tags": [
+          "Examen"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}": {
+      "get": {
+        "operationId": "obtenerExamenFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetalleExamenFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Consultar el examen y su referencia",
+        "tags": [
+          "Examen"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/enunciado": {
+      "get": {
+        "operationId": "descargarEnunciadoFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Visualizacion en linea con nombre seguro generado por el servidor.",
+                "schema": {
+                  "type": "string",
+                  "example": "inline; filename=\"enunciado-examen.pdf\""
+                }
+              },
+              "Cache-Control": {
+                "description": "Prohibe almacenar binarios academicos en caches del navegador o intermediarios.",
+                "schema": {
+                  "type": "string",
+                  "example": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "Desactiva MIME sniffing sobre archivos cargados por usuarios.",
+                "schema": {
+                  "type": "string",
+                  "example": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Leer el enunciado original",
+        "tags": [
+          "Examen"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/reintentos": {
+      "post": {
+        "operationId": "reintentarReferenciaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Respuesta exitosa.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de consulta del recurso aceptado.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExamenFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Retomar la etapa de referencia pendiente",
+        "tags": [
+          "Examen"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos": {
+      "get": {
+        "operationId": "listarCuadernillosFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CuadernilloFase1"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Listar versiones de cuadernillos recibidos",
+        "tags": [
+          "Cuadernillo"
+        ]
+      },
+      "post": {
+        "operationId": "recibirCuadernilloFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID generado por el cliente y reutilizado para el mismo intento.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CargaCuadernillo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Recepción durable, nueva o recuperada.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de consulta del recurso aceptado.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CuadernilloFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Archivo o lote supera el límite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Tipo de contenido incompatible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Guardar las páginas y aceptar su procesamiento",
+        "tags": [
+          "Cuadernillo"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}": {
+      "get": {
+        "operationId": "obtenerCuadernilloFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetalleCuadernilloFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Consultar estado y resultados del cuadernillo",
+        "tags": [
+          "Cuadernillo"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/paginas/{numero}": {
+      "get": {
+        "operationId": "leerPaginaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "numero",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Prohibe almacenar binarios academicos en caches del navegador o intermediarios.",
+                "schema": {
+                  "type": "string",
+                  "example": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "Desactiva MIME sniffing sobre archivos cargados por usuarios.",
+                "schema": {
+                  "type": "string",
+                  "example": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Leer una página original autorizada",
+        "tags": [
+          "Cuadernillo"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/reintentos": {
+      "post": {
+        "operationId": "reintentarCuadernilloFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Respuesta exitosa.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de consulta del recurso aceptado.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CuadernilloFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Retomar la etapa recuperable del cuadernillo",
+        "tags": [
+          "Cuadernillo"
+        ]
+      }
     }
   },
   "info": {
@@ -855,7 +1995,7 @@
           "designacion": {
             "type": "string",
             "description": "Designacion del paralelo dentro de la materia y semestre.",
-            "example": "Paralelo A"
+            "example": "Paralelo 1"
           },
           "materia": {
             "description": "Datos de la materia del paralelo.",
@@ -892,11 +2032,16 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 32
+          },
+          "vigente": {
+            "type": "boolean",
+            "description": "Indica si el semestre corresponde al periodo academico vigente."
           }
         },
         "required": [
           "id",
-          "periodo"
+          "periodo",
+          "vigente"
         ]
       },
       "ErrorFilaNomina": {
@@ -971,13 +2116,18 @@
         "properties": {
           "codigo": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 32
+            "minLength": 7,
+            "maxLength": 7,
+            "pattern": "^[A-Z]{3}-\\d{3}$",
+            "example": "MAT-101",
+            "description": "Codigo institucional SIGLA-NNN (ej. MAT-101, FIS-202)."
           },
           "nombre": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "example": "Cálculo II",
+            "description": "Nombre oficial solo con letras y espacios, opcionalmente seguido de nivel romano I-V."
           }
         },
         "required": [
@@ -997,8 +2147,11 @@
           },
           "designacion": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 60
+            "minLength": 10,
+            "maxLength": 10,
+            "pattern": "^Paralelo [1-7]$",
+            "example": "Paralelo 1",
+            "description": "Designacion numerica cerrada entre Paralelo 1 y Paralelo 7."
           }
         },
         "required": [
@@ -1089,6 +2242,469 @@
         "required": [
           "creadas",
           "existentes"
+        ]
+      },
+      "EstadoReferencia": {
+        "type": "string",
+        "enum": [
+          "EN_COLA",
+          "PROCESANDO",
+          "LISTA",
+          "REQUIERE_REVISION",
+          "FALLIDA"
+        ]
+      },
+      "ExamenFase1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "elementoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titulo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "puntajeMaximo": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000,
+            "nullable": true
+          },
+          "estadoReferencia": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoReferencia"
+              }
+            ]
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "elementoId",
+          "titulo",
+          "puntajeMaximo",
+          "estadoReferencia",
+          "actualizadoEn"
+        ]
+      },
+      "CargaEnunciado": {
+        "type": "object",
+        "properties": {
+          "elementoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titulo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "archivo": {
+            "type": "string",
+            "format": "binary"
+          },
+          "puntajeMaximo": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "elementoId",
+          "titulo",
+          "archivo"
+        ]
+      },
+      "PasoReferencia": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "latex": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 9000
+          }
+        },
+        "required": [
+          "numero",
+          "latex"
+        ]
+      },
+      "EjercicioReferencia": {
+        "type": "object",
+        "properties": {
+          "ejercicio": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "pasos": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasoReferencia"
+            }
+          }
+        },
+        "required": [
+          "ejercicio",
+          "pasos"
+        ]
+      },
+      "IncidenciaProceso": {
+        "type": "object",
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "DEPENDENCIA_TEMPORAL",
+              "LECTURA_DUDOSA",
+              "REFERENCIA_INCOMPLETA",
+              "RESULTADO_INVALIDO",
+              "COMPILACION_FALLIDA"
+            ]
+          },
+          "mensaje": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "reintentable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensaje",
+          "reintentable"
+        ]
+      },
+      "DetalleExamenFase1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "elementoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titulo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "puntajeMaximo": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000,
+            "nullable": true
+          },
+          "estadoReferencia": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoReferencia"
+              }
+            ]
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "referenciaVersion": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "referencia": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EjercicioReferencia"
+            }
+          },
+          "incidencia": {
+            "maxItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidenciaProceso"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "elementoId",
+          "titulo",
+          "puntajeMaximo",
+          "estadoReferencia",
+          "actualizadoEn",
+          "referenciaVersion",
+          "referencia",
+          "incidencia"
+        ]
+      },
+      "EstadoCuadernillo": {
+        "type": "string",
+        "enum": [
+          "EN_COLA",
+          "TRANSCRIBIENDO",
+          "ESPERA_REFERENCIA",
+          "REQUIERE_REVISION",
+          "COMPARANDO",
+          "GENERANDO_PDF",
+          "LISTO",
+          "FALLIDO"
+        ]
+      },
+      "CuadernilloFase1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inscripcionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "estado": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoCuadernillo"
+              }
+            ]
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "inscripcionId",
+          "version",
+          "estado",
+          "actualizadoEn"
+        ]
+      },
+      "CargaCuadernillo": {
+        "type": "object",
+        "properties": {
+          "inscripcionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paginas": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "minItems": 1,
+            "maxItems": 10
+          }
+        },
+        "required": [
+          "inscripcionId",
+          "paginas"
+        ]
+      },
+      "PaginaRecibida": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          }
+        },
+        "required": [
+          "numero",
+          "tipo"
+        ]
+      },
+      "PasoTranscrito": {
+        "type": "object",
+        "properties": {
+          "ejercicio": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "paso": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "latex": {
+            "type": "string",
+            "nullable": true
+          },
+          "lectura": {
+            "type": "string",
+            "enum": [
+              "LEGIBLE",
+              "DUDOSA"
+            ]
+          }
+        },
+        "required": [
+          "ejercicio",
+          "pagina",
+          "paso",
+          "latex",
+          "lectura"
+        ]
+      },
+      "ObservacionFase1": {
+        "type": "object",
+        "properties": {
+          "ejercicio": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "pagina": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "paso": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "categoria": {
+            "type": "string",
+            "enum": [
+              "ERROR_SUSTENTADO",
+              "DUDA_DE_LECTURA",
+              "PROCEDIMIENTO_POR_REVISAR"
+            ]
+          },
+          "detalle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "ejercicio",
+          "pagina",
+          "paso",
+          "categoria",
+          "detalle"
+        ]
+      },
+      "DetalleCuadernilloFase1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inscripcionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "estado": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoCuadernillo"
+              }
+            ]
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "paginas": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaginaRecibida"
+            }
+          },
+          "transcripcion": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasoTranscrito"
+            }
+          },
+          "observaciones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservacionFase1"
+            }
+          },
+          "puntajeEstimado": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "nullable": true
+          },
+          "puntajeMaximo": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000,
+            "nullable": true
+          },
+          "incidencia": {
+            "maxItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidenciaProceso"
+            }
+          },
+          "informeDisponible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "inscripcionId",
+          "version",
+          "estado",
+          "actualizadoEn",
+          "paginas",
+          "transcripcion",
+          "observaciones",
+          "puntajeEstimado",
+          "puntajeMaximo",
+          "incidencia",
+          "informeDisponible"
         ]
       }
     }

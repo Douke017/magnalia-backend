@@ -10,6 +10,7 @@ export interface ErrorFilaNominaItem {
 export interface SemestreLecturaCatalogo {
   readonly id: string;
   readonly periodo: string;
+  readonly vigente: boolean;
 }
 
 export interface ElementoLectura {

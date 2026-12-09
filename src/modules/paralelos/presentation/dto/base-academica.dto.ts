@@ -25,13 +25,23 @@ export class SemestreDto {
     maxLength: 32,
   })
   periodo: string;
+
+  @ApiProperty({
+    type: 'boolean',
+    description:
+      'Indica si el semestre corresponde al periodo academico vigente.',
+  })
+  vigente: boolean;
 }
 
 export class AltaMateriaParaleloDto {
   @ApiProperty({
     type: 'string',
-    minLength: 1,
-    maxLength: 32,
+    minLength: 7,
+    maxLength: 7,
+    pattern: '^[A-Z]{3}-\\d{3}$',
+    example: 'MAT-101',
+    description: 'Codigo institucional SIGLA-NNN (ej. MAT-101, FIS-202).',
   })
   @IsString()
   @MinLength(1)
@@ -42,6 +52,9 @@ export class AltaMateriaParaleloDto {
     type: 'string',
     minLength: 1,
     maxLength: 200,
+    example: 'Cálculo II',
+    description:
+      'Nombre oficial solo con letras y espacios, opcionalmente seguido de nivel romano I-V.',
   })
   @IsString()
   @MinLength(1)
@@ -71,8 +84,11 @@ export class AltaParalelo {
 
   @ApiProperty({
     type: 'string',
-    minLength: 1,
-    maxLength: 60,
+    minLength: 10,
+    maxLength: 10,
+    pattern: '^Paralelo [1-7]$',
+    example: 'Paralelo 1',
+    description: 'Designacion numerica cerrada entre Paralelo 1 y Paralelo 7.',
   })
   @IsString()
   @MinLength(1)

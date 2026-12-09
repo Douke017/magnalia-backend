@@ -56,6 +56,10 @@ describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
         'GOOGLE_CLIENT_ID=id-ficticio',
         'GOOGLE_CLIENT_SECRET=secreto-google-ficticio',
         'GOOGLE_REDIRECT_URI=http://localhost:3000/api/auth/google/callback',
+        'S3_ENDPOINT=http://localhost:9000',
+        'S3_BUCKET=magnalia-privado',
+        'S3_ACCESS_KEY_ID=minio-test',
+        'S3_SECRET_ACCESS_KEY=minio-test',
       ].join('\n'),
       'utf8',
     );
@@ -92,6 +96,10 @@ describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
       delete process.env['GOOGLE_CLIENT_ID'];
       delete process.env['GOOGLE_CLIENT_SECRET'];
       delete process.env['GOOGLE_REDIRECT_URI'];
+      delete process.env['S3_ENDPOINT'];
+      delete process.env['S3_BUCKET'];
+      delete process.env['S3_ACCESS_KEY_ID'];
+      delete process.env['S3_SECRET_ACCESS_KEY'];
     }
   });
 

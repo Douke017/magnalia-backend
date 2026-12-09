@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { isEmail, maxLength, minLength } from 'class-validator';
 import {
+  canonicalizeParaleloDesignacion,
   cleanDisplayText,
+  isValidMateriaCodigo,
+  isValidMateriaNombre,
   normalizeComparisonKey,
   normalizeEmail,
   normalizeMateriaCodigo,
@@ -30,6 +33,7 @@ import type { ParaleloLectura } from './types/paralelo-lectura.js';
 
 export const NOMINA_MAX_FILAS_UTILES = 1000;
 export const NOMINA_MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_ELEMENTOS_POR_PARALELO = 4;
 const MAX_NOMBRE_LENGTH = 180;
 const MAX_CORREO_LENGTH = 254;
 
@@ -49,18 +53,29 @@ export class BaseAcademicaService {
   crearORecuperarParalelo(command: AltaParaleloCommand): ParaleloLectura {
     const materiaCodigoNorm = normalizeMateriaCodigo(command.materiaCodigo);
     const materiaNombreLimpio = cleanDisplayText(command.materiaNombre);
-    const designacionLimpia = cleanDisplayText(command.designacion);
+    const designacionLimpia = canonicalizeParaleloDesignacion(
+      command.designacion,
+    );
+
+    if (!isValidMateriaCodigo(materiaCodigoNorm)) {
+      throw new SolicitudAcademicaInvalidaError(
+        'El codigo de materia debe tener el formato SIGLA-NNN (3 letras en mayuscula, guion y 3 digitos, ej. MAT-101).',
+      );
+    }
 
     if (
-      !minLength(materiaCodigoNorm, 1) ||
-      !maxLength(materiaCodigoNorm, 32) ||
       !minLength(materiaNombreLimpio, 1) ||
       !maxLength(materiaNombreLimpio, 200) ||
-      !minLength(designacionLimpia, 1) ||
-      !maxLength(designacionLimpia, 60)
+      !isValidMateriaNombre(materiaNombreLimpio)
     ) {
       throw new SolicitudAcademicaInvalidaError(
-        'Los datos de materia o designacion no cumplen los limites requeridos.',
+        'El nombre oficial de la materia solo admite letras, espacios y nivel romano opcional I-V (sin digitos arabigos).',
+      );
+    }
+
+    if (!designacionLimpia) {
+      throw new SolicitudAcademicaInvalidaError(
+        'La designacion del paralelo debe estar en el rango "Paralelo 1" a "Paralelo 7".',
       );
     }
 
@@ -96,7 +111,16 @@ export class BaseAcademicaService {
       paraleloId,
       nombreLimpio,
       normalizeComparisonKey(nombreLimpio),
+      MAX_ELEMENTOS_POR_PARALELO,
     );
+  }
+
+  eliminarElemento(
+    docenteId: string,
+    paraleloId: string,
+    elementoId: string,
+  ): void {
+    this.repository.eliminarElemento(docenteId, paraleloId, elementoId);
   }
 
   listarNomina(docenteId: string, paraleloId: string): InscripcionLectura[] {

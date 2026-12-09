@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpException,
@@ -25,6 +26,7 @@ import {
   ApiConsumes,
   ApiCookieAuth,
   ApiCreatedResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -36,14 +38,20 @@ import {
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { SESSION_SECURITY_SCHEME_NAME } from '../../../common/constants/app.constants.js';
+import {
+  HTTP_ERROR_MESSAGES,
+  SESSION_SECURITY_SCHEME_NAME,
+} from '../../../common/constants/app.constants.js';
 import {
   ApiErrorConCodigoDto,
   type ErrorApiCodigo,
   type ErrorFilaNominaDto,
 } from '../../../common/dto/api-error-con-codigo.dto.js';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
-import { UuidParamPipe } from '../../../common/pipes/uuid-param.pipe.js';
+import {
+  createUuidParamPipe,
+  UuidParamPipe,
+} from '../../../common/pipes/uuid-param.pipe.js';
 import type { AuthenticatedDocente } from '../../auth/application/types/auth.types.js';
 import { DocenteActual } from '../../auth/presentation/decorators/docente-actual.decorator.js';
 import { DocenteAuthGuard } from '../../auth/presentation/guards/docente-auth.guard.js';
@@ -175,6 +183,10 @@ function translateBaseAcademicaError(error: unknown): never {
   throw error;
 }
 
+const elementoIdPipe = createUuidParamPipe(
+  HTTP_ERROR_MESSAGES.ELEMENTO_UUID_INVALIDO,
+);
+
 @ApiTags('Base académica')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
 @UseGuards(DocenteAuthGuard)
@@ -292,6 +304,11 @@ export class BaseAcademicaController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: ApiErrorConCodigoDto,
   })
+  @ApiConflictResponse({
+    description:
+      'El paralelo ya alcanzo el maximo de 4 elementos de competencia.',
+    type: ApiErrorConCodigoDto,
+  })
   crearElemento(
     @DocenteActual() docente: AuthenticatedDocente,
     @Param('id', UuidParamPipe) paraleloId: string,
@@ -302,6 +319,56 @@ export class BaseAcademicaController implements OnApplicationShutdown {
         docente.id,
         paraleloId,
         body.nombre,
+      );
+    } catch (error) {
+      translateBaseAcademicaError(error);
+    }
+  }
+
+  @Delete(':id/elementos/:elementoId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    operationId: 'eliminarElementoFase1',
+    summary: 'Eliminar un elemento de competencia sin exámenes registrados',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'elementoId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiNoContentResponse({
+    description: 'Elemento eliminado correctamente.',
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: ApiErrorConCodigoDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: ApiErrorConCodigoDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: ApiErrorConCodigoDto,
+  })
+  @ApiConflictResponse({
+    description:
+      'El elemento tiene exámenes registrados y no puede eliminarse.',
+    type: ApiErrorConCodigoDto,
+  })
+  eliminarElemento(
+    @DocenteActual() docente: AuthenticatedDocente,
+    @Param('id', UuidParamPipe) paraleloId: string,
+    @Param('elementoId', elementoIdPipe) elementoId: string,
+  ): void {
+    try {
+      this.baseAcademicaService.eliminarElemento(
+        docente.id,
+        paraleloId,
+        elementoId,
       );
     } catch (error) {
       translateBaseAcademicaError(error);

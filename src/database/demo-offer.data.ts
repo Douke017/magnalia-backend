@@ -5,6 +5,7 @@ import {
   type OfertaAcademicaDataset,
   type SeedSummary,
 } from './academic-offer.loader.js';
+import { runImmediateTransaction } from './database.service.js';
 
 export const SEED_IDS = {
   personas: {
@@ -78,39 +79,124 @@ export const DEMO_ACADEMIC_OFFER: OfertaAcademicaDataset = {
       nombre: 'Álgebra Lineal',
     },
   ],
-  semestres: [{ id: SEED_IDS.semestres.actual, periodo: '1-2026' }],
+  semestres: [
+    { id: SEED_IDS.semestres.actual, periodo: '1-2026', vigente: true },
+  ],
   paralelos: [
     {
       id: SEED_IDS.paralelos.calculoA,
       materiaId: SEED_IDS.materias.calculoI,
       semestreId: SEED_IDS.semestres.actual,
       docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo A',
+      designacion: 'Paralelo 1',
     },
     {
       id: SEED_IDS.paralelos.calculoB,
       materiaId: SEED_IDS.materias.calculoI,
       semestreId: SEED_IDS.semestres.actual,
       docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo B',
+      designacion: 'Paralelo 2',
     },
     {
       id: SEED_IDS.paralelos.algebraA,
       materiaId: SEED_IDS.materias.algebraLineal,
       semestreId: SEED_IDS.semestres.actual,
       docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo A',
+      designacion: 'Paralelo 1',
     },
     {
       id: SEED_IDS.paralelos.calculoC,
       materiaId: SEED_IDS.materias.calculoI,
       semestreId: SEED_IDS.semestres.actual,
       docenteId: SEED_IDS.personas.docenteDos,
-      designacion: 'Paralelo C',
+      designacion: 'Paralelo 3',
     },
   ],
 };
 
+const LEGACY_DEMO_PARALELO_TRANSITIONS: ReadonlyArray<{
+  readonly id: string;
+  readonly legacyNorm: string;
+  readonly nextDesignacion: string;
+  readonly nextNorm: string;
+}> = [
+  {
+    id: SEED_IDS.paralelos.calculoA,
+    legacyNorm: 'paralelo a',
+    nextDesignacion: 'Paralelo 1',
+    nextNorm: 'paralelo 1',
+  },
+  {
+    id: SEED_IDS.paralelos.calculoB,
+    legacyNorm: 'paralelo b',
+    nextDesignacion: 'Paralelo 2',
+    nextNorm: 'paralelo 2',
+  },
+  {
+    id: SEED_IDS.paralelos.algebraA,
+    legacyNorm: 'paralelo a',
+    nextDesignacion: 'Paralelo 1',
+    nextNorm: 'paralelo 1',
+  },
+  {
+    id: SEED_IDS.paralelos.calculoC,
+    legacyNorm: 'paralelo c',
+    nextDesignacion: 'Paralelo 3',
+    nextNorm: 'paralelo 3',
+  },
+];
+
+function migrateLegacyDemoParaleloDesignations(db: Database.Database): void {
+  const selectRow = db.prepare(
+    `SELECT materia_id, semestre_id, designacion_norm
+     FROM paralelo
+     WHERE id = ?
+     LIMIT 1`,
+  );
+  const checkCollision = db.prepare(
+    `SELECT 1
+     FROM paralelo
+     WHERE materia_id = ? AND semestre_id = ? AND designacion_norm = ? AND id != ?
+     LIMIT 1`,
+  );
+  const updateRow = db.prepare(
+    `UPDATE paralelo
+     SET designacion = ?, designacion_norm = ?
+     WHERE id = ? AND designacion_norm = ?`,
+  );
+
+  for (const item of LEGACY_DEMO_PARALELO_TRANSITIONS) {
+    const existing = selectRow.get(item.id) as
+      | {
+          materia_id: string;
+          semestre_id: string;
+          designacion_norm: string;
+        }
+      | undefined;
+    if (!existing || existing.designacion_norm !== item.legacyNorm) {
+      continue;
+    }
+    const collision = checkCollision.get(
+      existing.materia_id,
+      existing.semestre_id,
+      item.nextNorm,
+      item.id,
+    );
+    if (collision) {
+      continue;
+    }
+    updateRow.run(
+      item.nextDesignacion,
+      item.nextNorm,
+      item.id,
+      item.legacyNorm,
+    );
+  }
+}
+
 export function seedDemoData(db: Database.Database): SeedSummary {
-  return loadAcademicOffer(db, DEMO_ACADEMIC_OFFER);
+  return runImmediateTransaction(db, () => {
+    migrateLegacyDemoParaleloDesignations(db);
+    return loadAcademicOffer(db, DEMO_ACADEMIC_OFFER);
+  });
 }

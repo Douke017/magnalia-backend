@@ -160,6 +160,10 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
       GOOGLE_REDIRECT_URI: 'http://127.0.0.1:3311/api/auth/google/callback',
       SESSION_COOKIE_SECURE: 'false',
       SWAGGER_ENABLED: 'true',
+      S3_ENDPOINT: 'http://127.0.0.1:9000',
+      S3_BUCKET: 'magnalia-privado',
+      S3_ACCESS_KEY_ID: 'minio-operacion-ficticio',
+      S3_SECRET_ACCESS_KEY: 'minio-operacion-ficticio',
     };
 
     const cookieAna = createDirectTestSession(
@@ -209,7 +213,7 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
         })
       ).json()) as Array<{ designacion: string }>;
       expect(list2).toHaveLength(1);
-      expect(list2[0]?.designacion).toBe('Paralelo C');
+      expect(list2[0]?.designacion).toBe('Paralelo 3');
     } finally {
       await stopChild(srv.child);
     }
@@ -309,6 +313,10 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
         'GOOGLE_REDIRECT_URI=http://127.0.0.1:3314/api/auth/google/callback',
         'SESSION_COOKIE_SECURE=false',
         'SWAGGER_ENABLED=true',
+        'S3_ENDPOINT=http://127.0.0.1:9000',
+        'S3_BUCKET=magnalia-privado',
+        'S3_ACCESS_KEY_ID=minio-dotenv',
+        'S3_SECRET_ACCESS_KEY=minio-dotenv',
       ].join('\n'),
       'utf8',
     );
@@ -358,6 +366,10 @@ describe('Operacion del piloto · Artefacto compilado solo con Google OIDC (e2e)
         'GOOGLE_CLIENT_SECRET=GOCSPX-ficticio',
         'GOOGLE_REDIRECT_URI=http://127.0.0.1:3315/api/auth/google/callback',
         'SESSION_COOKIE_SECURE=false',
+        'S3_ENDPOINT=http://127.0.0.1:9000',
+        'S3_BUCKET=magnalia-privado',
+        'S3_ACCESS_KEY_ID=minio-ficticio',
+        'S3_SECRET_ACCESS_KEY=minio-ficticio',
       ].join('\n'),
       'utf8',
     );

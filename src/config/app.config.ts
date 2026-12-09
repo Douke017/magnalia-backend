@@ -20,6 +20,19 @@ export interface AppConfig {
   oauthStateTtlSeconds: number;
   swaggerEnabled: boolean;
   frontendDistPath?: string;
+  s3Endpoint: string;
+  s3Bucket: string;
+  s3Region: string;
+  s3AccessKeyId: string;
+  s3SecretAccessKey: string;
+  s3ForcePathStyle: boolean;
+  s3PutTimeoutMs: number;
+  geminiApiKey?: string;
+  referenceSolverModel: string;
+  referenceMaxAttempts: number;
+  workerLeaseSeconds: number;
+  workerPollIntervalMs: number;
+  pendingObjectReconcileAgeSeconds: number;
 }
 
 const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
@@ -198,6 +211,99 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
 
   const frontendDistPath = readTrimmedString(env, 'FRONTEND_DIST_PATH');
 
+  const s3Endpoint = readTrimmedString(env, 'S3_ENDPOINT');
+  const s3Bucket = readTrimmedString(env, 'S3_BUCKET');
+  const s3Region =
+    readTrimmedString(env, 'S3_REGION') ?? DEFAULT_CONFIG_VALUES.S3_REGION;
+  const s3AccessKeyId = readTrimmedString(env, 'S3_ACCESS_KEY_ID');
+  const s3SecretAccessKey = readTrimmedString(env, 'S3_SECRET_ACCESS_KEY');
+  const s3ForcePathStyle = parseBoolean(
+    readTrimmedString(env, 'S3_FORCE_PATH_STYLE'),
+    'S3_FORCE_PATH_STYLE',
+    DEFAULT_CONFIG_VALUES.S3_FORCE_PATH_STYLE,
+  );
+  const s3PutTimeoutMs = parsePositiveInteger(
+    readTrimmedString(env, 'S3_PUT_TIMEOUT_MS'),
+    'S3_PUT_TIMEOUT_MS',
+    DEFAULT_CONFIG_VALUES.S3_PUT_TIMEOUT_MS,
+    300_000,
+  );
+
+  const missingS3Vars: string[] = [];
+  if (!s3Endpoint) {
+    missingS3Vars.push('S3_ENDPOINT');
+  }
+  if (!s3Bucket) {
+    missingS3Vars.push('S3_BUCKET');
+  }
+  if (!s3AccessKeyId) {
+    missingS3Vars.push('S3_ACCESS_KEY_ID');
+  }
+  if (!s3SecretAccessKey) {
+    missingS3Vars.push('S3_SECRET_ACCESS_KEY');
+  }
+  if (missingS3Vars.length > 0) {
+    throw new Error(
+      `Configuracion invalida: faltan variables obligatorias de almacenamiento S3/MinIO: ${missingS3Vars.join(', ')}.`,
+    );
+  }
+
+  let parsedEndpoint: URL;
+  try {
+    parsedEndpoint = new URL(s3Endpoint!);
+  } catch {
+    throw new Error(
+      'Configuracion invalida: S3_ENDPOINT debe ser una URL absoluta valida.',
+    );
+  }
+  if (
+    parsedEndpoint.protocol !== 'http:' &&
+    parsedEndpoint.protocol !== 'https:'
+  ) {
+    throw new Error(
+      'Configuracion invalida: S3_ENDPOINT solo admite HTTP o HTTPS.',
+    );
+  }
+
+  const geminiApiKey = readTrimmedString(env, 'GEMINI_API_KEY');
+  const referenceSolverModel =
+    readTrimmedString(env, 'REFERENCE_SOLVER_MODEL') ??
+    DEFAULT_CONFIG_VALUES.REFERENCE_SOLVER_MODEL;
+
+  const referenceMaxAttempts = parsePositiveInteger(
+    readTrimmedString(env, 'REFERENCE_MAX_ATTEMPTS'),
+    'REFERENCE_MAX_ATTEMPTS',
+    DEFAULT_CONFIG_VALUES.REFERENCE_MAX_ATTEMPTS,
+    10,
+  );
+
+  const workerLeaseSeconds = parsePositiveInteger(
+    readTrimmedString(env, 'WORKER_LEASE_SECONDS'),
+    'WORKER_LEASE_SECONDS',
+    DEFAULT_CONFIG_VALUES.WORKER_LEASE_SECONDS,
+    3600,
+  );
+
+  const workerPollIntervalMs = parsePositiveInteger(
+    readTrimmedString(env, 'WORKER_POLL_INTERVAL_MS'),
+    'WORKER_POLL_INTERVAL_MS',
+    DEFAULT_CONFIG_VALUES.WORKER_POLL_INTERVAL_MS,
+    60000,
+  );
+
+  const pendingObjectReconcileAgeSeconds = parsePositiveInteger(
+    readTrimmedString(env, 'PENDING_OBJECT_RECONCILE_AGE_SECONDS'),
+    'PENDING_OBJECT_RECONCILE_AGE_SECONDS',
+    DEFAULT_CONFIG_VALUES.PENDING_OBJECT_RECONCILE_AGE_SECONDS,
+    86400,
+  );
+
+  if (s3PutTimeoutMs > pendingObjectReconcileAgeSeconds * 1000) {
+    throw new Error(
+      'Configuracion invalida: S3_PUT_TIMEOUT_MS no puede superar PENDING_OBJECT_RECONCILE_AGE_SECONDS * 1000.',
+    );
+  }
+
   return {
     nodeEnv,
     port,
@@ -212,5 +318,18 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     oauthStateTtlSeconds,
     swaggerEnabled,
     frontendDistPath,
+    s3Endpoint: s3Endpoint!,
+    s3Bucket: s3Bucket!,
+    s3Region,
+    s3AccessKeyId: s3AccessKeyId!,
+    s3SecretAccessKey: s3SecretAccessKey!,
+    s3ForcePathStyle,
+    s3PutTimeoutMs,
+    geminiApiKey,
+    referenceSolverModel,
+    referenceMaxAttempts,
+    workerLeaseSeconds,
+    workerPollIntervalMs,
+    pendingObjectReconcileAgeSeconds,
   };
 }

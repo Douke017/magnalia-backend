@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -6,10 +7,18 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { configureApplication } from '../src/bootstrap.js';
-import { openSqliteDatabase } from '../src/database/database.service.js';
+import { createOpenApiDocument } from '../src/openapi/openapi-document.js';
+import {
+  DatabaseService,
+  openSqliteDatabase,
+} from '../src/database/database.service.js';
 import { runMigrations } from '../src/database/migrator.js';
 import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../src/database/seed.js';
 import { IDENTITY_PROVIDER_PORT } from '../src/modules/auth/application/ports/identity-provider.port.js';
+import {
+  NOMINA_PARSER_PORT,
+  type INominaFileParser,
+} from '../src/modules/paralelos/application/ports/base-academica.port.js';
 import { ControlledIdentityProvider } from './doubles/controlled-identity-provider.js';
 import {
   type OpenApiDocumentSpec,
@@ -37,6 +46,10 @@ async function createConfiguredTestApp(
     'http://localhost:3000/api/auth/google/callback';
   process.env['SESSION_COOKIE_SECURE'] = 'false';
   process.env['SWAGGER_ENABLED'] = 'true';
+  process.env['S3_ENDPOINT'] = 'http://localhost:9000';
+  process.env['S3_BUCKET'] = 'magnalia-privado';
+  process.env['S3_ACCESS_KEY_ID'] = 'minio-test';
+  process.env['S3_SECRET_ACCESS_KEY'] = 'minio-test';
 
   const moduleFixture = await Test.createTestingModule({
     imports: [AppModule],
@@ -145,7 +158,8 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     );
   });
 
-  it('HU-E1-02: lista semestres ordenados por ano/periodo, crea y reutiliza materia/paralelo con normalizacion y rechaza conflictos ajenos sin datos de terceros', async () => {
+  it('HU-E1-02: lista semestres con vigente y orden cronologico, valida formatos UCB en alta de paralelo y rechaza conflictos ajenos sin datos de terceros', async () => {
+    const publishedDoc = createOpenApiDocument(app) as unknown as OpenApiDocumentSpec;
     const docente1 = request.agent(app.getHttpServer());
     const docente2 = request.agent(app.getHttpServer());
     await loginAs(docente1, `test:${SEED_EMAILS.docenteUno}`);
@@ -154,25 +168,29 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     const semRes = await docente1.get('/api/semestres').expect(200);
     expect(
       validateResponseAgainstOpenApi({
-        doc: candidateDoc,
+        doc: publishedDoc,
         method: 'get',
         routePath: '/api/semestres',
         statusCode: 200,
         body: semRes.body,
       }),
     ).toEqual([]);
-    expect((semRes.body as Array<{ periodo: string }>).map((s) => s.periodo)).toEqual([
-      '1-2026',
-      '2-2025',
+    expect(semRes.body).toEqual([
+      { id: SEED_IDS.semestres.actual, periodo: '1-2026', vigente: true },
+      {
+        id: '66666666-6666-4666-8666-666666666600',
+        periodo: '2-2025',
+        vigente: false,
+      },
     ]);
 
-    // Crear materia nueva y paralelo nuevo
+    // Crear materia nueva y paralelo nuevo con formato UCB valido
     const createRes = await docente1
       .post('/api/paralelos')
       .send({
-        materia: { codigo: '  fis-101 ', nombre: 'Física   General' },
+        materia: { codigo: '  fis-101 ', nombre: 'Física   II' },
         semestreId: SEED_IDS.semestres.actual,
-        designacion: '  Paralelo   C ',
+        designacion: '  Paralelo   4 ',
       })
       .expect(201);
     expect(
@@ -186,8 +204,8 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     ).toEqual([]);
     const createdId = (createRes.body as { id: string }).id;
     expect(createRes.body).toMatchObject({
-      designacion: 'Paralelo C',
-      materia: { codigo: 'FIS-101', nombre: 'Física General' },
+      designacion: 'Paralelo 4',
+      materia: { codigo: 'FIS-101', nombre: 'Física II' },
       semestre: { periodo: '1-2026' },
     });
 
@@ -195,9 +213,9 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     const replayRes = await docente1
       .post('/api/paralelos')
       .send({
-        materia: { codigo: 'FIS-101', nombre: 'física general' },
+        materia: { codigo: 'FIS-101', nombre: 'física ii' },
         semestreId: SEED_IDS.semestres.actual,
-        designacion: 'paralelo c',
+        designacion: 'paralelo 4',
       })
       .expect(201);
     expect((replayRes.body as { id: string }).id).toBe(createdId);
@@ -210,9 +228,9 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     const conflictAjeno = await docente2
       .post('/api/paralelos')
       .send({
-        materia: { codigo: 'fis-101', nombre: 'Física General' },
+        materia: { codigo: 'fis-101', nombre: 'Física II' },
         semestreId: SEED_IDS.semestres.actual,
-        designacion: 'Paralelo C',
+        designacion: 'Paralelo 4',
       })
       .expect(409);
     expect(
@@ -237,7 +255,7 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
       .send({
         materia: { codigo: 'mat-101', nombre: 'Química Orgánica' },
         semestreId: SEED_IDS.semestres.actual,
-        designacion: 'Paralelo D',
+        designacion: 'Paralelo 5',
       })
       .expect(409);
     expect((conflictMateria.body as { codigo: string }).codigo).toBe(
@@ -250,27 +268,73 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
       .send({
         materia: { codigo: 'MAT-101', nombre: 'Cálculo I' },
         semestreId: '99999999-9999-4999-8999-999999999999',
-        designacion: 'Paralelo E',
+        designacion: 'Paralelo 6',
       })
       .expect(404);
     expect((sem404.body as { codigo: string }).codigo).toBe(
       'RECURSO_NO_ENCONTRADO',
     );
 
-    // Cuerpo invalido -> 400 SOLICITUD_INVALIDA
-    const bad400 = await docente1
+    // Nombres validos con palabra CIVIL en mayusculas o capitalizada deben aceptarse (no es numeral romano)
+    const civilUpper = await docente1
       .post('/api/paralelos')
       .send({
+        materia: { codigo: 'CIV-101', nombre: 'Ingeniería CIVIL' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 1',
+      })
+      .expect(201);
+    expect(civilUpper.body.materia.nombre).toBe('Ingeniería CIVIL');
+
+    // Rechazos 400 por formatos fuera de regla UCB (incluye romano > V en minusculas)
+    for (const badPayload of [
+      {
+        materia: { codigo: 'MAT101', nombre: 'Cálculo I' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 1',
+      },
+      {
+        materia: { codigo: 'MAT-201', nombre: 'Cálculo 2' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 1',
+      },
+      {
+        materia: { codigo: 'MAT-201', nombre: 'Cálculo VI' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 1',
+      },
+      {
+        materia: { codigo: 'MAT-201', nombre: 'Cálculo vi' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 1',
+      },
+      {
+        materia: { codigo: 'MAT-201', nombre: 'Cálculo II' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo A',
+      },
+      {
+        materia: { codigo: 'MAT-201', nombre: 'Cálculo II' },
+        semestreId: SEED_IDS.semestres.actual,
+        designacion: 'Paralelo 8',
+      },
+      {
         semestreId: 'no-uuid',
         designacion: 'A',
-      })
-      .expect(400);
-    expect((bad400.body as { codigo: string }).codigo).toBe(
-      'SOLICITUD_INVALIDA',
-    );
+      },
+    ]) {
+      const badRes = await docente1
+        .post('/api/paralelos')
+        .send(badPayload)
+        .expect(400);
+      expect((badRes.body as { codigo: string }).codigo).toBe(
+        'SOLICITUD_INVALIDA',
+      );
+    }
   });
 
-  it('HU-E1-03: crea, recupera idempotentemente y lista elementos solo del paralelo titular', async () => {
+  it('HU-E1-03: crea hasta 4 elementos, rechaza el 5to con 409, y permite DELETE solo sin examenes vinculados', async () => {
+    const publishedDoc = createOpenApiDocument(app) as unknown as OpenApiDocumentSpec;
     const docente1 = request.agent(app.getHttpServer());
     const docente2 = request.agent(app.getHttpServer());
     await loginAs(docente1, `test:${SEED_EMAILS.docenteUno}`);
@@ -309,9 +373,111 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
       .post(`/api/paralelos/${paraleloId}/elementos`)
       .send({ nombre: mathUnicodeName })
       .expect(201);
+    const elem2Id = (unicodeElem.body as { id: string }).id;
     expect((unicodeElem.body as { nombre: string }).nombre).toBe(
       mathUnicodeName,
     );
+
+    const elem3 = await docente1
+      .post(`/api/paralelos/${paraleloId}/elementos`)
+      .send({ nombre: 'Derivadas' })
+      .expect(201);
+    const elem4 = await docente1
+      .post(`/api/paralelos/${paraleloId}/elementos`)
+      .send({ nombre: 'Integrales' })
+      .expect(201);
+
+    // Replay de un elemento existente cuando ya hay 4 sigue devolviendo 201 idempotente
+    const replayAtMax = await docente1
+      .post(`/api/paralelos/${paraleloId}/elementos`)
+      .send({ nombre: 'derivadas' })
+      .expect(201);
+    expect((replayAtMax.body as { id: string }).id).toBe(
+      (elem3.body as { id: string }).id,
+    );
+
+    // 5to elemento distinto -> 409 CONFLICTO_ACADEMICO
+    const fifthElem = await docente1
+      .post(`/api/paralelos/${paraleloId}/elementos`)
+      .send({ nombre: 'Series' })
+      .expect(409);
+    expect(
+      validateResponseAgainstOpenApi({
+        doc: publishedDoc,
+        method: 'post',
+        routePath: '/api/paralelos/{id}/elementos',
+        statusCode: 409,
+        body: fifthElem.body,
+      }),
+    ).toEqual([]);
+    expect((fifthElem.body as { codigo: string }).codigo).toBe(
+      'CONFLICTO_ACADEMICO',
+    );
+
+    // DELETE de elemento ajeno o inexistente -> mismo 404 RECURSO_NO_ENCONTRADO
+    const deleteAjeno = await docente2
+      .delete(`/api/paralelos/${paraleloId}/elementos/${elemId}`)
+      .expect(404);
+    const deleteMissing = await docente1
+      .delete(
+        `/api/paralelos/${paraleloId}/elementos/99999999-9999-4999-8999-999999999999`,
+      )
+      .expect(404);
+    expect(deleteAjeno.body).toEqual(deleteMissing.body);
+
+    // DELETE con UUID invalido -> 400 SOLICITUD_INVALIDA
+    const deleteBadUuid = await docente1
+      .delete(`/api/paralelos/${paraleloId}/elementos/no-uuid`)
+      .expect(400);
+    expect((deleteBadUuid.body as { codigo: string }).codigo).toBe(
+      'SOLICITUD_INVALIDA',
+    );
+
+    // Vincular un examen al elemento 1 en SQLite y verificar que DELETE devuelve 409 CONFLICTO_ACADEMICO
+    const db = app.get(DatabaseService).getConnection();
+    const objId = randomUUID();
+    const examId = randomUUID();
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO objeto_privado (id, clave_almacenamiento, mime_type, tamano_bytes, sha256, estado, creado_en, confirmado_en)
+       VALUES (?, ?, 'application/pdf', 100, ?, 'CONFIRMADO', ?, ?)`,
+    ).run(objId, `enunciados/${paraleloId}/${examId}/${objId}.pdf`, 'a'.repeat(64), nowIso, nowIso);
+    db.prepare(
+      `INSERT INTO examen (id, paralelo_id, elemento_id, objeto_enunciado_id, titulo, puntaje_maximo, estado_referencia, creado_en, actualizado_en)
+       VALUES (?, ?, ?, ?, 'Parcial 1', 100, 'EN_COLA', ?, ?)`,
+    ).run(examId, paraleloId, elemId, objId, nowIso, nowIso);
+
+    const deleteWithExam = await docente1
+      .delete(`/api/paralelos/${paraleloId}/elementos/${elemId}`)
+      .expect(409);
+    expect(
+      validateResponseAgainstOpenApi({
+        doc: publishedDoc,
+        method: 'delete',
+        routePath: '/api/paralelos/{id}/elementos/{elementoId}',
+        statusCode: 409,
+        body: deleteWithExam.body,
+      }),
+    ).toEqual([]);
+    expect((deleteWithExam.body as { codigo: string }).codigo).toBe(
+      'CONFLICTO_ACADEMICO',
+    );
+
+    // DELETE de elemento sin examenes -> 204 No Content y libera cupo
+    const deleteFree = await docente1
+      .delete(`/api/paralelos/${paraleloId}/elementos/${(elem4.body as { id: string }).id}`)
+      .expect(204);
+    expect(
+      validateResponseAgainstOpenApi({
+        doc: publishedDoc,
+        method: 'delete',
+        routePath: '/api/paralelos/{id}/elementos/{elementoId}',
+        statusCode: 204,
+        body: deleteFree.body,
+        rawText: deleteFree.text,
+        expectBody: 'empty',
+      }),
+    ).toEqual([]);
 
     const listRes = await docente1
       .get(`/api/paralelos/${paraleloId}/elementos`)
@@ -327,7 +493,8 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
     ).toEqual([]);
     expect(listRes.body).toEqual([
       { id: elemId, nombre: 'Límites y Continuidad' },
-      { id: (unicodeElem.body as { id: string }).id, nombre: mathUnicodeName },
+      { id: elem2Id, nombre: mathUnicodeName },
+      { id: (elem3.body as { id: string }).id, nombre: 'Derivadas' },
     ]);
 
     // Acceso ajeno e inexistente devuelven el mismo 404 RECURSO_NO_ENCONTRADO
@@ -667,5 +834,87 @@ describe('Fase 1 · Tramo 1: Base academica y nomina CSV/XLSX (HU-E1-02 a HU-E1-
       filas: [{ fila: 3, codigo: 'CORREO_INVALIDO' }],
     });
     expect(countDbState()).toEqual(initialCounts);
+  });
+
+  it('cierre ordenado: mantiene SQLite abierto hasta drenar una importacion en curso y cierra la conexion en onApplicationShutdown', async () => {
+    let signalParserEntered!: () => void;
+    const parserEntered = new Promise<void>((resolve) => {
+      signalParserEntered = resolve;
+    });
+    let releaseParser!: () => void;
+    const parserGate = new Promise<void>((resolve) => {
+      releaseParser = resolve;
+    });
+
+    const pausedParser: INominaFileParser = {
+      async parse() {
+        signalParserEntered();
+        await parserGate;
+        return [
+          {
+            fila: 2,
+            nombre: 'Estudiante Cierre',
+            correo: 'cierre.ordenado@ucb.edu.bo',
+          },
+        ];
+      },
+    };
+
+    const shutdownModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(IDENTITY_PROVIDER_PORT)
+      .useClass(ControlledIdentityProvider)
+      .overrideProvider(NOMINA_PARSER_PORT)
+      .useValue(pausedParser)
+      .compile();
+
+    const shutdownApp = shutdownModule.createNestApplication({ logger: false });
+    configureApplication(shutdownApp);
+    await shutdownApp.listen(0);
+
+    const dbService = shutdownApp.get(DatabaseService);
+    const agent = request.agent(shutdownApp.getHttpServer());
+    await loginAs(agent, `test:${SEED_EMAILS.docenteUno}`);
+
+    const importPromise = agent
+      .post(`/api/paralelos/${SEED_IDS.paralelos.calculoA}/nomina/importaciones`)
+      .set('Connection', 'close')
+      .attach('archivo', Buffer.from('nombre,correo\n', 'utf8'), {
+        filename: 'nomina.csv',
+        contentType: 'text/csv',
+      })
+      .then((res) => res);
+
+    await parserEntered;
+    const closePromise = shutdownApp.close();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Durante el drenaje HTTP (tras onModuleDestroy), SQLite sigue abierto
+    expect(dbService.getConnection().open).toBe(true);
+    releaseParser();
+
+    const importRes = await importPromise;
+    await closePromise;
+
+    expect(importRes.status).toBe(200);
+    expect(importRes.body).toEqual({ creadas: 1, existentes: 0 });
+    expect(dbService.getConnection().open).toBe(false);
+
+    const verifyDb = openSqliteDatabase(databasePath);
+    try {
+      const persisted = verifyDb
+        .prepare(
+          'SELECT correo_universitario FROM persona WHERE correo_universitario = ?',
+        )
+        .get('cierre.ordenado@ucb.edu.bo') as
+        | { correo_universitario: string }
+        | undefined;
+      expect(persisted?.correo_universitario).toBe(
+        'cierre.ordenado@ucb.edu.bo',
+      );
+    } finally {
+      verifyDb.close();
+    }
   });
 });

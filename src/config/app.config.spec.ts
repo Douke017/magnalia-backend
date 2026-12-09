@@ -10,6 +10,10 @@ describe('validateAppEnv', () => {
     GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
     GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
     GOOGLE_REDIRECT_URI: 'http://localhost:3100/api/auth/google/callback',
+    S3_ENDPOINT: 'http://localhost:9000',
+    S3_BUCKET: 'magnalia-privado',
+    S3_ACCESS_KEY_ID: 'minio-user-test',
+    S3_SECRET_ACCESS_KEY: 'minio-secret-test',
   };
 
   it('acepta configuracion valida en desarrollo HTTP con SESSION_COOKIE_SECURE=false', () => {
@@ -129,5 +133,49 @@ describe('validateAppEnv', () => {
         GOOGLE_REDIRECT_URI: 'https://example.edu/callback',
       }),
     ).toThrow(/\/api\/auth\/google\/callback/);
+  });
+
+  it('valida variables S3/MinIO obligatorias de forma fail-fast sin exponer secretos', () => {
+    const valid = validateAppEnv(baseValidEnv);
+    expect(valid.s3Endpoint).toBe('http://localhost:9000');
+    expect(valid.s3Bucket).toBe('magnalia-privado');
+    expect(valid.s3ForcePathStyle).toBe(true);
+    expect(valid.referenceSolverModel).toBe('gemini-4-hydrogen');
+    expect(valid.referenceMaxAttempts).toBe(3);
+    expect(valid.workerLeaseSeconds).toBe(120);
+    expect(valid.s3PutTimeoutMs).toBe(60_000);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        S3_PUT_TIMEOUT_MS: '120000',
+        PENDING_OBJECT_RECONCILE_AGE_SECONDS: '60',
+      }),
+    ).toThrow(/S3_PUT_TIMEOUT_MS/);
+
+    const s3Secret = 'S3_SECRET_CONFIDENCIAL_12345';
+    let s3Error: Error | undefined;
+    try {
+      validateAppEnv({
+        ...baseValidEnv,
+        S3_ENDPOINT: undefined,
+        S3_BUCKET: undefined,
+        S3_ACCESS_KEY_ID: undefined,
+        S3_SECRET_ACCESS_KEY: s3Secret,
+      });
+    } catch (error) {
+      s3Error = error as Error;
+    }
+    expect(s3Error?.message).toContain('S3_ENDPOINT');
+    expect(s3Error?.message).toContain('S3_BUCKET');
+    expect(s3Error?.message).toContain('S3_ACCESS_KEY_ID');
+    expect(s3Error?.message).not.toContain(s3Secret);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        S3_ENDPOINT: 'ftp://invalido.local',
+      }),
+    ).toThrow(/S3_ENDPOINT/);
   });
 });

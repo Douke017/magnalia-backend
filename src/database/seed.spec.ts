@@ -389,13 +389,121 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
               materiaId: SEED_IDS.materias.calculoI,
               semestreId: SEED_IDS.semestres.actual,
               docenteId: SEED_IDS.personas.docenteUno,
-              designacion: 'Paralelo A',
+              designacion: 'Paralelo 1',
             },
           ],
         }),
       ).toThrow(
         /entidad=paralelo, fila=1, motivo=designacion_en_conflicto_con_otro_id/,
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('transiciona una base demo previa (Paralelo A/B/C) a Paralelo 1/2/3 preservando UUIDs y vinculos al reejecutar seedDemoData', () => {
+    const db = openSqliteDatabase(':memory:');
+    try {
+      runMigrations(db);
+      seedDemoData(db);
+
+      // Simular estado historico con Paralelo A/B/C y un elemento vinculado
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.calculoA);
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo B', designacion_norm = 'paralelo b' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.calculoB);
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.algebraA);
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo C', designacion_norm = 'paralelo c' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.calculoC);
+
+      const elemId = '99991111-1111-4111-8111-111111111111';
+      db.prepare(
+        `INSERT INTO elemento_competencia (id, paralelo_id, nombre, nombre_norm, creado_en)
+         VALUES (?, ?, 'Derivadas', 'derivadas', '2026-02-01T08:00:00.000Z')`,
+      ).run(elemId, SEED_IDS.paralelos.calculoA);
+
+      // Reejecutar seedDemoData debe transicionar limpiamente sin fallar
+      seedDemoData(db);
+      seedDemoData(db);
+
+      const rows = db
+        .prepare('SELECT id, designacion, designacion_norm FROM paralelo ORDER BY id')
+        .all() as Array<{ id: string; designacion: string; designacion_norm: string }>;
+      expect(rows).toEqual([
+        {
+          id: SEED_IDS.paralelos.calculoA,
+          designacion: 'Paralelo 1',
+          designacion_norm: 'paralelo 1',
+        },
+        {
+          id: SEED_IDS.paralelos.calculoB,
+          designacion: 'Paralelo 2',
+          designacion_norm: 'paralelo 2',
+        },
+        {
+          id: SEED_IDS.paralelos.calculoC,
+          designacion: 'Paralelo 3',
+          designacion_norm: 'paralelo 3',
+        },
+        {
+          id: SEED_IDS.paralelos.algebraA,
+          designacion: 'Paralelo 1',
+          designacion_norm: 'paralelo 1',
+        },
+      ]);
+
+      const elemStillLinked = db
+        .prepare('SELECT paralelo_id FROM elemento_competencia WHERE id = ?')
+        .get(elemId) as { paralelo_id: string };
+      expect(elemStillLinked.paralelo_id).toBe(SEED_IDS.paralelos.calculoA);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('revierte todos los renombres demo si loadAcademicOffer detecta una colision en otro paralelo (atomicidad total)', () => {
+    const db = openSqliteDatabase(':memory:');
+    try {
+      runMigrations(db);
+      seedDemoData(db);
+
+      // Restaurar nombres historicos A/B/C en los UUIDs demo
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.calculoA);
+      db.prepare(
+        "UPDATE paralelo SET designacion = 'Paralelo B', designacion_norm = 'paralelo b' WHERE id = ?",
+      ).run(SEED_IDS.paralelos.calculoB);
+
+      // Insertar un paralelo ajeno ocupando Paralelo 2 en MAT-101 / 1-2026 para provocar colision
+      db.prepare(
+        `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
+         VALUES (?, ?, ?, ?, 'Paralelo 2', 'paralelo 2')`,
+      ).run(
+        'dddd9999-9999-4999-8999-999999999999',
+        SEED_IDS.materias.calculoI,
+        SEED_IDS.semestres.actual,
+        SEED_IDS.personas.docenteDos,
+      );
+
+      expect(() => seedDemoData(db)).toThrow(AcademicOfferConflictError);
+
+      // Verificar que NO quedo ningun renombre parcial (calculoA sigue siendo 'Paralelo A')
+      const calculoA = db
+        .prepare('SELECT designacion, designacion_norm FROM paralelo WHERE id = ?')
+        .get(SEED_IDS.paralelos.calculoA) as {
+        designacion: string;
+        designacion_norm: string;
+      };
+      expect(calculoA).toEqual({
+        designacion: 'Paralelo A',
+        designacion_norm: 'paralelo a',
+      });
     } finally {
       db.close();
     }

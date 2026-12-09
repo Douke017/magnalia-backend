@@ -29,6 +29,7 @@ import type { ParaleloLectura } from '../application/types/paralelo-lectura.js';
 interface SemestreRow {
   id: string;
   periodo: string;
+  vigente?: number;
 }
 
 interface MateriaExistingRow {
@@ -92,15 +93,21 @@ export class BaseAcademicaSqliteRepository implements IBaseAcademicaRepository {
   listarSemestres(): SemestreLecturaCatalogo[] {
     const db = this.databaseService.getConnection();
     const rows = db
-      .prepare('SELECT id, periodo FROM semestre')
-      .all() as SemestreRow[];
+      .prepare('SELECT id, periodo, vigente FROM semestre')
+      .all() as Array<{ id: string; periodo: string; vigente: number }>;
 
     return rows
       .slice()
-      .sort((a, b) => comparePeriodoDesc(a.periodo, b.periodo))
+      .sort((a, b) => {
+        if (a.vigente !== b.vigente) {
+          return b.vigente - a.vigente;
+        }
+        return comparePeriodoDesc(a.periodo, b.periodo);
+      })
       .map((row) => ({
         id: row.id,
         periodo: row.periodo,
+        vigente: row.vigente === 1,
       }));
   }
 
@@ -242,6 +249,7 @@ export class BaseAcademicaSqliteRepository implements IBaseAcademicaRepository {
     paraleloId: string,
     nombreLimpio: string,
     nombreNorm: string,
+    maxElementos: number,
   ): ElementoLectura {
     const db = this.databaseService.getConnection();
 
@@ -266,6 +274,17 @@ export class BaseAcademicaSqliteRepository implements IBaseAcademicaRepository {
         };
       }
 
+      const countRow = db
+        .prepare(
+          'SELECT COUNT(*) AS total FROM elemento_competencia WHERE paralelo_id = ?',
+        )
+        .get(paraleloId) as { total: number };
+      if (countRow.total >= maxElementos) {
+        throw new ConflictoAcademicoError(
+          `Un paralelo admite como maximo ${maxElementos} elementos de competencia.`,
+        );
+      }
+
       const id = randomUUID();
       db.prepare(
         `
@@ -278,6 +297,48 @@ export class BaseAcademicaSqliteRepository implements IBaseAcademicaRepository {
         id,
         nombre: nombreLimpio,
       };
+    });
+  }
+
+  eliminarElemento(
+    docenteId: string,
+    paraleloId: string,
+    elementoId: string,
+  ): void {
+    const db = this.databaseService.getConnection();
+
+    runImmediateTransaction(db, () => {
+      const owned = db
+        .prepare(
+          `
+          SELECT e.id
+          FROM elemento_competencia e
+          INNER JOIN paralelo p ON p.id = e.paralelo_id
+          WHERE e.id = ? AND e.paralelo_id = ? AND p.docente_id = ?
+          LIMIT 1
+          `,
+        )
+        .get(elementoId, paraleloId, docenteId);
+
+      if (!owned) {
+        throw new RecursoAcademicoNoEncontradoError(
+          'Elemento de competencia no encontrado.',
+        );
+      }
+
+      const hasExamen = db
+        .prepare('SELECT 1 FROM examen WHERE elemento_id = ? LIMIT 1')
+        .get(elementoId);
+
+      if (hasExamen) {
+        throw new ConflictoAcademicoError(
+          'No se puede eliminar el elemento de competencia porque tiene examenes registrados.',
+        );
+      }
+
+      db.prepare(
+        'DELETE FROM elemento_competencia WHERE id = ? AND paralelo_id = ?',
+      ).run(elementoId, paraleloId);
     });
   }
 

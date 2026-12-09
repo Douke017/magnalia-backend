@@ -45,7 +45,7 @@ function runSeedCli(): number {
     const hasRequiredMigration = hasMigrationsTable
       ? db
           .prepare(
-            "SELECT 1 FROM migraciones_aplicadas WHERE version = '004' LIMIT 1",
+            "SELECT 1 FROM migraciones_aplicadas WHERE version = '007' LIMIT 1",
           )
           .get()
       : undefined;
@@ -55,7 +55,7 @@ function runSeedCli(): number {
           operacion: 'db:seed',
           evento: 'esquema_no_migrado',
           motivo:
-            'La base de datos no tiene aplicadas las migraciones requeridas (minimo 004). Ejecute primero: npm run db:migrate',
+            'La base de datos no tiene aplicadas las migraciones requeridas (minimo 007). Ejecute primero: npm run db:migrate',
         })}\n`,
       );
       return 1;

@@ -1,0 +1,25 @@
+services:
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: magnalia-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin-local-cambiar-en-piloto}
+    volumes:
+      - magnalia_minio_data:/data
+
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest
+    depends_on:
+      - minio
+    environment:
+      MC_HOST_local: "http://${S3_ACCESS_KEY_ID:-minioadmin}:${S3_SECRET_ACCESS_KEY:-minioadmin-local-cambiar-en-piloto}@minio:9000"
+    command: ["mb", "--ignore-existing", "local/${S3_BUCKET:-magnalia-privado}"]
+    restart: on-failure
+
+volumes:
+  magnalia_minio_data:

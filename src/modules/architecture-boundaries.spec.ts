@@ -252,6 +252,88 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
+  it('examenes/application no importa ni reexporta Swagger, Express, excepciones HTTP, presentacion ni infraestructura', () => {
+    const files = collectTsFiles(
+      join(SRC_ROOT, 'modules', 'examenes', 'application'),
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const deps = extractDependenciesFromSource(
+        file,
+        readFileSync(file, 'utf8'),
+      );
+      const violations = findForbiddenDependencies(deps, {
+        forbidSwagger: true,
+        forbidExpress: true,
+        forbidHttpExceptions: true,
+        forbidPresentation: true,
+        forbidInfrastructure: true,
+      });
+      expect(violations, file).toEqual([]);
+    }
+  });
+
+  it('examenes/infrastructure no importa ni reexporta Swagger ni presentacion', () => {
+    const files = collectTsFiles(
+      join(SRC_ROOT, 'modules', 'examenes', 'infrastructure'),
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const deps = extractDependenciesFromSource(
+        file,
+        readFileSync(file, 'utf8'),
+      );
+      const violations = findForbiddenDependencies(deps, {
+        forbidSwagger: true,
+        forbidPresentation: true,
+      });
+      expect(violations, file).toEqual([]);
+    }
+  });
+
+  it('cuadernillos/application no importa ni reexporta Swagger, Express, excepciones HTTP, presentacion ni infraestructura', () => {
+    const files = collectTsFiles(
+      join(SRC_ROOT, 'modules', 'cuadernillos', 'application'),
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const deps = extractDependenciesFromSource(
+        file,
+        readFileSync(file, 'utf8'),
+      );
+      const violations = findForbiddenDependencies(deps, {
+        forbidSwagger: true,
+        forbidExpress: true,
+        forbidHttpExceptions: true,
+        forbidPresentation: true,
+        forbidInfrastructure: true,
+      });
+      expect(violations, file).toEqual([]);
+    }
+  });
+
+  it('cuadernillos/infrastructure no importa ni reexporta Swagger ni presentacion', () => {
+    const files = collectTsFiles(
+      join(SRC_ROOT, 'modules', 'cuadernillos', 'infrastructure'),
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const deps = extractDependenciesFromSource(
+        file,
+        readFileSync(file, 'utf8'),
+      );
+      const violations = findForbiddenDependencies(deps, {
+        forbidSwagger: true,
+        forbidPresentation: true,
+      });
+      expect(violations, file).toEqual([]);
+    }
+  });
+
   it('el analizador AST detecta reexportaciones de tipo con comillas dobles o simples e ignora comentarios', () => {
     const doubleQuoteReexport = extractDependenciesFromSource(
       'sample.ts',
@@ -302,7 +384,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     ).toEqual([]);
   });
 
-  it('src/ desplegable no contiene proveedores simulados ni selector mock-idp', () => {
+  it('src/ desplegable no contiene proveedores simulados ni selectores de entorno de prueba', () => {
     const allSrcFiles = collectTsFiles(SRC_ROOT);
     expect(allSrcFiles.length).toBeGreaterThan(0);
 
@@ -311,6 +393,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
       expect(content).not.toMatch(/mock-idp/i);
       expect(content).not.toMatch(/MockIdentityProvider/);
       expect(content).not.toMatch(/AUTH_PROVIDER/);
+      expect(content).not.toMatch(/STORAGE_DRIVER/);
+      expect(content).not.toMatch(/STORAGE_LOCAL_DIR/);
+      expect(content).not.toMatch(/LocalFsObjectStorageAdapter/);
     }
   });
 });

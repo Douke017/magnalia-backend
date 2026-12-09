@@ -9,10 +9,15 @@ import {
 import { migration001OfertaAcademicaYSesiones } from './migrations/001_oferta_academica_y_sesiones.js';
 import { migration002ClavesNoNulasYFormatoUuid } from './migrations/002_claves_no_nulas_y_formato_uuid.js';
 import { migration003NormalizarUuidCanonico } from './migrations/003_normalizar_uuid_canonico.js';
+import { migration004BaseAcademicaYNomina } from './migrations/004_base_academica_y_nomina.js';
+import { migration005EnunciadosYReferencias } from './migrations/005_enunciados_y_referencias.js';
+import { migration006SemestreVigente } from './migrations/006_semestre_vigente.js';
+import { migration007ReconciliacionAtomica } from './migrations/007_reconciliacion_atomica.js';
+import { migration008CuadernillosYPaginas } from './migrations/008_cuadernillos_y_paginas.js';
 import { REGISTERED_MIGRATIONS, runMigrations } from './migrator.js';
-import { loadAcademicOffer, SEED_IDS } from './seed.js';
+import { loadAcademicOffer, SEED_IDS, seedDemoData } from './seed.js';
 
-describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004)', () => {
+describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 -> 007 -> 008 -> 009)', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -138,16 +143,34 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004)', () => {
         'Paralelo Colision',
       );
 
-      // Aplicar 003 y 004 (001 y 002 ya asentadas tras el intento previo donde 002 paso y 003 aborto)
+      // Aplicar 003 a 009 (001 y 002 ya asentadas tras el intento previo donde 002 paso y 003 aborto)
       const upgradeRun = runMigrations(db, REGISTERED_MIGRATIONS);
-      expect(upgradeRun.applied).toEqual(['003', '004']);
+      expect(upgradeRun.applied).toEqual([
+        '003',
+        '004',
+        '005',
+        '006',
+        '007',
+        '008',
+        '009',
+      ]);
       expect(upgradeRun.skipped).toEqual(['001', '002']);
 
       // Repeticion idempotente
       const repeatRun = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(repeatRun).toEqual({
         applied: [],
-        skipped: ['001', '002', '003', '004'],
+        skipped: [
+          '001',
+          '002',
+          '003',
+          '004',
+          '005',
+          '006',
+          '007',
+          '008',
+          '009',
+        ],
       });
 
       const migratedParalelo = db
@@ -298,10 +321,10 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004)', () => {
         'Paralelo Colision 002',
       );
 
-      // Aplicar migraciones evolutivas 003 y 004 sobre 001 + 002 previas
+      // Aplicar migraciones evolutivas 003 a 009 sobre 001 + 002 previas
       const applied = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(applied).toEqual({
-        applied: ['003', '004'],
+        applied: ['003', '004', '005', '006', '007', '008', '009'],
         skipped: ['001', '002'],
       });
 
@@ -361,8 +384,66 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004)', () => {
       // Segundo arranque idempotente
       expect(runMigrations(db, REGISTERED_MIGRATIONS)).toEqual({
         applied: [],
-        skipped: ['001', '002', '003', '004'],
+        skipped: [
+          '001',
+          '002',
+          '003',
+          '004',
+          '005',
+          '006',
+          '007',
+          '008',
+          '009',
+        ],
       });
+
+      // Verificar que 006 NO marca automaticamente un semestre historico/futuro como vigente
+      // y que el indice parcial impide activar dos semestres vigentes a la vez
+      const semVigentes = db
+        .prepare('SELECT id, periodo, vigente FROM semestre')
+        .all() as Array<{ id: string; periodo: string; vigente: number }>;
+      expect(semVigentes.every((s) => s.vigente === 0)).toBe(true);
+
+      db.prepare(
+        'INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, 1)',
+      ).run('66666666-6666-4666-8666-666666666698', '1-2027');
+      expect(() =>
+        db
+          .prepare(
+            'INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, 1)',
+          )
+          .run('66666666-6666-4666-8666-666666666699', '2-2027'),
+      ).toThrow(/UNIQUE constraint failed/);
+
+      // Verificar columna reconciliacion_en de 007
+      const objCols = db
+        .prepare('PRAGMA table_info(objeto_privado)')
+        .all() as Array<{ name: string }>;
+      expect(objCols.map((c) => c.name)).toContain('reconciliacion_en');
+
+      // Verificar tablas e indices creados en 005 (incluyendo idx_oauth_estado_expira_en)
+      const fase31Tables = db
+        .prepare(
+          `SELECT name FROM sqlite_master
+           WHERE type = 'table'
+             AND name IN ('objeto_privado', 'clave_idempotencia', 'examen', 'referencia_examen', 'trabajo_cola')
+           ORDER BY name`,
+        )
+        .all() as Array<{ name: string }>;
+      expect(fase31Tables.map((r) => r.name)).toEqual([
+        'clave_idempotencia',
+        'examen',
+        'objeto_privado',
+        'referencia_examen',
+        'trabajo_cola',
+      ]);
+
+      const oauthIndex = db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_oauth_estado_expira_en'",
+        )
+        .get() as { name: string } | undefined;
+      expect(oauthIndex?.name).toBe('idx_oauth_estado_expira_en');
     } finally {
       db.close();
     }
@@ -413,6 +494,237 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004)', () => {
       ).toThrow(/materia\[fila=1\]\.id/);
     } finally {
       db.close();
+    }
+  });
+
+  it('migra 008 y 009 desde base vacia, desde 007 con datos de 3.1 y desde ambas variantes de 008 preservando trabajos e invariantes', () => {
+    // 1. Base vacia directamente hasta 009
+    const emptyDbPath = join(tempDir, 'fresh-009.sqlite');
+    const emptyDb = openSqliteDatabase(emptyDbPath);
+    try {
+      const freshRun = runMigrations(emptyDb, REGISTERED_MIGRATIONS);
+      expect(freshRun.applied).toEqual([
+        '001',
+        '002',
+        '003',
+        '004',
+        '005',
+        '006',
+        '007',
+        '008',
+        '009',
+      ]);
+      const tables = emptyDb
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('cuadernillo', 'cuadernillo_pagina') ORDER BY name",
+        )
+        .all() as Array<{ name: string }>;
+      expect(tables.map((t) => t.name)).toEqual([
+        'cuadernillo',
+        'cuadernillo_pagina',
+      ]);
+      const objCols008 = emptyDb
+        .prepare('PRAGMA table_info(objeto_privado)')
+        .all() as Array<{ name: string }>;
+      expect(objCols008.map((c) => c.name)).toContain('reserva_expira_en');
+      expect(emptyDb.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      emptyDb.close();
+    }
+
+    // 2. Actualizacion desde base 007 poblada con datos y trabajos de 3.1
+    const upgradeDbPath = join(tempDir, 'upgrade-from-007.sqlite');
+    const db = openSqliteDatabase(upgradeDbPath);
+    try {
+      const upTo007 = runMigrations(db, [
+        migration001OfertaAcademicaYSesiones,
+        migration002ClavesNoNulasYFormatoUuid,
+        migration003NormalizarUuidCanonico,
+        migration004BaseAcademicaYNomina,
+        migration005EnunciadosYReferencias,
+        migration006SemestreVigente,
+        migration007ReconciliacionAtomica,
+      ]);
+      expect(upTo007.applied).toEqual([
+        '001',
+        '002',
+        '003',
+        '004',
+        '005',
+        '006',
+        '007',
+      ]);
+      seedDemoData(db);
+
+      const nowIso = '2026-03-01T10:00:00.000Z';
+      const elemId = 'eeee1111-1111-4111-8111-111111111111';
+      const inscId = 'cccc1111-1111-4111-8111-111111111111';
+      const objId = 'dddd1111-1111-4111-8111-111111111111';
+      const examId = 'ffff1111-1111-4111-8111-111111111111';
+      const refId = '99991111-1111-4111-8111-111111111111';
+      const jobId = '88881111-1111-4111-8111-111111111111';
+
+      db.prepare(
+        `INSERT INTO elemento_competencia (id, paralelo_id, nombre, nombre_norm, creado_en)
+         VALUES (?, ?, 'Derivadas', 'derivadas', ?)`,
+      ).run(elemId, SEED_IDS.paralelos.calculoA, nowIso);
+      db.prepare(
+        `INSERT INTO inscripcion (id, paralelo_id, persona_id, creado_en)
+         VALUES (?, ?, ?, ?)`,
+      ).run(
+        inscId,
+        SEED_IDS.paralelos.calculoA,
+        SEED_IDS.personas.estudianteSinAcceso,
+        nowIso,
+      );
+      db.prepare(
+        `INSERT INTO objeto_privado (id, clave_almacenamiento, mime_type, tamano_bytes, sha256, estado, creado_en, confirmado_en, reconciliacion_en)
+         VALUES (?, 'enunciados/demo/enunciado.pdf', 'application/pdf', 120, ?, 'CONFIRMADO', ?, ?, NULL)`,
+      ).run(objId, 'a'.repeat(64), nowIso, nowIso);
+      db.prepare(
+        `INSERT INTO examen (id, paralelo_id, elemento_id, objeto_enunciado_id, titulo, puntaje_maximo, estado_referencia, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, 'Parcial 1', 100, 'LISTA', ?, ?)`,
+      ).run(examId, SEED_IDS.paralelos.calculoA, elemId, objId, nowIso, nowIso);
+      db.prepare(
+        `INSERT INTO referencia_examen (id, examen_id, objeto_enunciado_id, enunciado_sha256, modelo, ejercicios_json, creado_en)
+         VALUES (?, ?, ?, ?, 'gemini-4-hydrogen', '[{"ejercicio":"1","pasos":[{"numero":1,"latex":"1=1"}]}]', ?)`,
+      ).run(refId, examId, objId, 'a'.repeat(64), nowIso);
+      db.prepare(
+        `INSERT INTO trabajo_cola (id, tipo, recurso_id, estado, intentos, max_intentos, disponible_en, creado_en, actualizado_en)
+         VALUES (?, 'REFERENCIA_EXAMEN', ?, 'COMPLETADO', 1, 3, ?, ?, ?)`,
+      ).run(jobId, examId, nowIso, nowIso, nowIso);
+
+      // Aplicar 008 y 009 sobre la base 007 poblada
+      const apply008And009 = runMigrations(db, REGISTERED_MIGRATIONS);
+      expect(apply008And009).toEqual({
+        applied: ['008', '009'],
+        skipped: ['001', '002', '003', '004', '005', '006', '007'],
+      });
+
+      // Repeticion idempotente
+      expect(runMigrations(db, REGISTERED_MIGRATIONS)).toEqual({
+        applied: [],
+        skipped: [
+          '001',
+          '002',
+          '003',
+          '004',
+          '005',
+          '006',
+          '007',
+          '008',
+          '009',
+        ],
+      });
+
+      // Todos los datos y trabajos de 3.1 siguen intactos
+      const examAfter = db
+        .prepare('SELECT id, estado_referencia FROM examen WHERE id = ?')
+        .get(examId) as { id: string; estado_referencia: string };
+      expect(examAfter).toEqual({ id: examId, estado_referencia: 'LISTA' });
+      const jobAfter = db
+        .prepare('SELECT id, tipo, estado FROM trabajo_cola WHERE id = ?')
+        .get(jobId) as { id: string; tipo: string; estado: string };
+      expect(jobAfter).toEqual({
+        id: jobId,
+        tipo: 'REFERENCIA_EXAMEN',
+        estado: 'COMPLETADO',
+      });
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+
+      // Verificar invariante CHECK(informe_disponible = 0 OR estado = 'LISTO')
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO cuadernillo (
+               id, examen_id, inscripcion_id, version, huella_paginas,
+               estado, puntaje_estimado, transcripcion_json, observaciones_json,
+               incidencia_reintentable, informe_disponible, creado_en, actualizado_en
+             ) VALUES (?, ?, ?, 1, ?, 'EN_COLA', NULL, '[]', '[]', 0, 1, ?, ?)`,
+          )
+          .run(
+            '77771111-1111-4111-8111-111111111111',
+            examId,
+            inscId,
+            'b'.repeat(64),
+            nowIso,
+            nowIso,
+          ),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      db.close();
+    }
+
+    // 3. Base que ya aplico la primera 008 (sin reserva_expira_en) -> 009 la actualiza sin perder datos
+    const first008DbPath = join(tempDir, 'upgrade-from-first-008.sqlite');
+    const first008Db = openSqliteDatabase(first008DbPath);
+    try {
+      const upTo008 = runMigrations(first008Db, [
+        migration001OfertaAcademicaYSesiones,
+        migration002ClavesNoNulasYFormatoUuid,
+        migration003NormalizarUuidCanonico,
+        migration004BaseAcademicaYNomina,
+        migration005EnunciadosYReferencias,
+        migration006SemestreVigente,
+        migration007ReconciliacionAtomica,
+        migration008CuadernillosYPaginas,
+      ]);
+      expect(upTo008.applied).toEqual([
+        '001',
+        '002',
+        '003',
+        '004',
+        '005',
+        '006',
+        '007',
+        '008',
+      ]);
+      const colsBefore009 = first008Db
+        .prepare('PRAGMA table_info(objeto_privado)')
+        .all() as Array<{ name: string }>;
+      expect(colsBefore009.map((c) => c.name)).not.toContain(
+        'reserva_expira_en',
+      );
+
+      const apply009 = runMigrations(first008Db, REGISTERED_MIGRATIONS);
+      expect(apply009).toEqual({
+        applied: ['009'],
+        skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
+      });
+      const colsAfter009 = first008Db
+        .prepare('PRAGMA table_info(objeto_privado)')
+        .all() as Array<{ name: string }>;
+      expect(colsAfter009.map((c) => c.name)).toContain('reserva_expira_en');
+      expect(first008Db.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      first008Db.close();
+    }
+
+    // 4. Base que ya tenia reserva_expira_en de la segunda variante de 008 -> 009 es compatible e idempotente
+    const second008DbPath = join(tempDir, 'upgrade-from-second-008.sqlite');
+    const second008Db = openSqliteDatabase(second008DbPath);
+    try {
+      runMigrations(second008Db, [
+        migration001OfertaAcademicaYSesiones,
+        migration002ClavesNoNulasYFormatoUuid,
+        migration003NormalizarUuidCanonico,
+        migration004BaseAcademicaYNomina,
+        migration005EnunciadosYReferencias,
+        migration006SemestreVigente,
+        migration007ReconciliacionAtomica,
+        migration008CuadernillosYPaginas,
+      ]);
+      second008Db.exec(
+        'ALTER TABLE objeto_privado ADD COLUMN reserva_expira_en TEXT NULL;',
+      );
+      const apply009Compat = runMigrations(second008Db, REGISTERED_MIGRATIONS);
+      expect(apply009Compat).toEqual({
+        applied: ['009'],
+        skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
+      });
+      expect(second008Db.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      second008Db.close();
     }
   });
 });

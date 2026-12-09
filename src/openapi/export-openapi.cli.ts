@@ -23,6 +23,10 @@ function ensureEphemeralContractEnv(): void {
   process.env['GOOGLE_REDIRECT_URI'] =
     'http://localhost:3000/api/auth/google/callback';
   process.env['SWAGGER_ENABLED'] = 'true';
+  process.env['S3_ENDPOINT'] = 'http://localhost:9000';
+  process.env['S3_BUCKET'] = 'magnalia-privado';
+  process.env['S3_ACCESS_KEY_ID'] = 'openapi-export-placeholder';
+  process.env['S3_SECRET_ACCESS_KEY'] = 'openapi-export-placeholder';
 }
 
 function summarizeDiff(expectedJson: string, actualJson: string): string {
@@ -110,4 +114,7 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

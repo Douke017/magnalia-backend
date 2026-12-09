@@ -64,6 +64,14 @@ npm run start:dev
 
 - **Base de pruebas local:** ejecutar `npm run db:seed` de forma explicita apuntando `DATABASE_PATH` a una base de pruebas migrada. Carga identidades sinteticas (`ana.martinez@ucb.edu.bo`, `carlos.rojas@ucb.edu.bo`, `lucia.vargas@ucb.edu.bo` y `diego.paredes@ucb.edu.bo`) para los escenarios de asignaciones multiples, ajenas, vacias y sin acceso docente.
 - **Base del piloto:** ejecutar unicamente `npm run db:migrate` sobre una ruta SQLite persistente y cargar la nomina real de docentes autorizados (`persona` con `perfil_acceso = 'DOCENTE'` y correo institucional real), `materia`, `semestre` y `paralelo`. No ejecutar `npm run db:seed` ni reutilizar identidades ficticias en la base del piloto.
+- **Designacion explicita de semestre vigente (incluye bases que ya aplicaron la migracion `006` anterior):**
+  ```bash
+  # Designar explicitamente el periodo vigente
+  npm run db:semestre-vigente -- --periodo 1-2026
+
+  # Desactivar cualquier semestre marcado como vigente (deja la seleccion sin prellenar)
+  npm run db:semestre-vigente -- --ninguno
+  ```
 
 ## Contrato OpenAPI
 

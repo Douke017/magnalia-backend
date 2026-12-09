@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { AppConfig } from '../../../config/app.config.js';
+import { validateAppEnv } from '../../../config/app.config.js';
 import {
   IdentityProviderUnavailableError,
   InvalidIdentityError,
@@ -7,20 +7,22 @@ import {
 import { GoogleOidcAdapter } from './google-oidc.adapter.js';
 
 describe('GoogleOidcAdapter (infraestructura)', () => {
-  const googleConfig: AppConfig = {
-    nodeEnv: 'test',
-    port: 3000,
-    databasePath: ':memory:',
-    allowedEmailDomain: 'ucb.edu.bo',
-    googleClientId: '0000-ficticio.apps.googleusercontent.com',
-    googleClientSecret: 'GOCSPX-ficticio',
-    googleRedirectUri: 'http://localhost:3000/api/auth/google/callback',
-    sessionSecret: 'secreto-ficticio',
-    sessionCookieSecure: false,
-    sessionTtlHours: 12,
-    oauthStateTtlSeconds: 300,
-    swaggerEnabled: false,
-  };
+  const googleConfig = validateAppEnv({
+    NODE_ENV: 'test',
+    PORT: '3000',
+    DATABASE_PATH: ':memory:',
+    ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
+    GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
+    GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/auth/google/callback',
+    SESSION_SECRET: 'secreto-ficticio',
+    SESSION_COOKIE_SECURE: 'false',
+    SWAGGER_ENABLED: 'false',
+    S3_ENDPOINT: 'http://localhost:9000',
+    S3_BUCKET: 'magnalia-privado',
+    S3_ACCESS_KEY_ID: 'minio-test',
+    S3_SECRET_ACCESS_KEY: 'minio-test',
+  });
 
   const futureExp = (): number => Math.floor(Date.now() / 1000) + 3600;
 

@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test, TestingModule } from '@nestjs/testing';
-import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
+import {
+  APP_CONFIG_KEY,
+  validateAppEnv,
+} from '../../../config/app.config.js';
 import { DatabaseService } from '../../../database/database.service.js';
 import { runMigrations } from '../../../database/migrator.js';
 import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../../../database/seed.js';
@@ -19,20 +22,22 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
     tempDir = mkdtempSync(join(tmpdir(), 'ucb-auth-repo-'));
     const databasePath = join(tempDir, 'auth-repo.sqlite');
 
-    const testConfig: AppConfig = {
-      nodeEnv: 'test',
-      port: 3000,
-      databasePath,
-      allowedEmailDomain: 'ucb.edu.bo',
-      googleClientId: '0000-test.apps.googleusercontent.com',
-      googleClientSecret: 'GOCSPX-test',
-      googleRedirectUri: 'http://localhost:3000/api/auth/google/callback',
-      sessionSecret: 'secreto-repo-test',
-      sessionCookieSecure: false,
-      sessionTtlHours: 12,
-      oauthStateTtlSeconds: 300,
-      swaggerEnabled: false,
-    };
+    const testConfig = validateAppEnv({
+      NODE_ENV: 'test',
+      PORT: '3000',
+      DATABASE_PATH: databasePath,
+      ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
+      GOOGLE_CLIENT_ID: '0000-test.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'GOCSPX-test',
+      GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/auth/google/callback',
+      SESSION_SECRET: 'secreto-repo-test',
+      SESSION_COOKIE_SECURE: 'false',
+      SWAGGER_ENABLED: 'false',
+      S3_ENDPOINT: 'http://localhost:9000',
+      S3_BUCKET: 'magnalia-privado',
+      S3_ACCESS_KEY_ID: 'minio-test',
+      S3_SECRET_ACCESS_KEY: 'minio-test',
+    });
 
     moduleRef = await Test.createTestingModule({
       providers: [

@@ -36,7 +36,13 @@ export interface IBaseAcademicaRepository {
     paraleloId: string,
     nombreLimpio: string,
     nombreNorm: string,
+    maxElementos: number,
   ): ElementoLectura;
+  eliminarElemento(
+    docenteId: string,
+    paraleloId: string,
+    elementoId: string,
+  ): void;
   listarNomina(docenteId: string, paraleloId: string): InscripcionLectura[];
   aplicarImportacionNomina(
     docenteId: string,

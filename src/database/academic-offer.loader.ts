@@ -63,6 +63,7 @@ export interface MateriaOfertaInput {
 export interface SemestreOfertaInput {
   readonly id: string;
   readonly periodo: string;
+  readonly vigente?: boolean;
 }
 
 export interface ParaleloOfertaInput {
@@ -104,6 +105,7 @@ interface ExistingMateriaRow {
 interface ExistingSemestreRow {
   id: string;
   periodo: string;
+  vigente: number;
 }
 
 interface ExistingParaleloRow {
@@ -252,13 +254,16 @@ function reconcileSemestres(
   semestres: readonly SemestreOfertaInput[],
 ): void {
   const findConflict = db.prepare(`
-    SELECT id, periodo
+    SELECT id, periodo, vigente
     FROM semestre
     WHERE id = ? OR periodo = ?
   `);
   const insert = db.prepare(`
-    INSERT INTO semestre (id, periodo) VALUES (?, ?)
+    INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, ?)
   `);
+  const hasAnyVigente = db.prepare(
+    'SELECT 1 FROM semestre WHERE vigente = 1 LIMIT 1',
+  );
 
   semestres.forEach((s, index) => {
     const rowNumber = index + 1;
@@ -266,7 +271,15 @@ function reconcileSemestres(
     const matches = findConflict.all(id, s.periodo) as ExistingSemestreRow[];
 
     if (matches.length === 0) {
-      insert.run(id, s.periodo);
+      const wantsVigente =
+        s.vigente === true ||
+        (s.vigente === undefined &&
+          semestres.length === 1 &&
+          hasAnyVigente.get() === undefined);
+      if (wantsVigente) {
+        db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
+      }
+      insert.run(id, s.periodo, wantsVigente ? 1 : 0);
       return;
     }
 
@@ -287,6 +300,11 @@ function reconcileSemestres(
           ? 'periodo_en_conflicto_con_otro_id'
           : 'id_existente_con_datos_distintos';
       throw new AcademicOfferConflictError('semestre', rowNumber, reason);
+    }
+
+    if (s.vigente === true && existing.vigente !== 1) {
+      db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
+      db.prepare('UPDATE semestre SET vigente = 1 WHERE id = ?').run(id);
     }
   });
 }

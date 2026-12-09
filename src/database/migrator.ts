@@ -7,12 +7,22 @@ import {
 import { migration002ClavesNoNulasYFormatoUuid } from './migrations/002_claves_no_nulas_y_formato_uuid.js';
 import { migration003NormalizarUuidCanonico } from './migrations/003_normalizar_uuid_canonico.js';
 import { migration004BaseAcademicaYNomina } from './migrations/004_base_academica_y_nomina.js';
+import { migration005EnunciadosYReferencias } from './migrations/005_enunciados_y_referencias.js';
+import { migration006SemestreVigente } from './migrations/006_semestre_vigente.js';
+import { migration007ReconciliacionAtomica } from './migrations/007_reconciliacion_atomica.js';
+import { migration008CuadernillosYPaginas } from './migrations/008_cuadernillos_y_paginas.js';
+import { migration009ReservaLoteObjetos } from './migrations/009_reserva_lote_objetos.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001OfertaAcademicaYSesiones,
   migration002ClavesNoNulasYFormatoUuid,
   migration003NormalizarUuidCanonico,
   migration004BaseAcademicaYNomina,
+  migration005EnunciadosYReferencias,
+  migration006SemestreVigente,
+  migration007ReconciliacionAtomica,
+  migration008CuadernillosYPaginas,
+  migration009ReservaLoteObjetos,
 ];
 
 export interface MigrationRunResult {
