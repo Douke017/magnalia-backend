@@ -37,7 +37,7 @@ import {
   RecursoInformeNoEncontradoError,
 } from '../application/informes.service.js';
 
-const DISPOSITION = 'attachment; filename="informe-cuadernillo.pdf"';
+const DISPOSITION_EXAMPLE = 'attachment; filename="informe-cuadernillo.pdf"';
 
 function errorHttp(
   statusCode: HttpStatus,
@@ -75,7 +75,7 @@ export class InformesController {
     headers: {
       'Content-Disposition': {
         description: 'Descarga con nombre seguro generado por el servidor.',
-        schema: { type: 'string', example: DISPOSITION },
+        schema: { type: 'string', example: DISPOSITION_EXAMPLE },
       },
       'Cache-Control': {
         description:
@@ -126,7 +126,7 @@ export class InformesController {
       response.setHeader('X-Content-Type-Options', 'nosniff');
       return new StreamableFile(pdf.stream, {
         type: 'application/pdf',
-        disposition: DISPOSITION,
+        disposition: `attachment; filename="informe-cuadernillo-${cuadernilloId}-v${pdf.version}.pdf"`,
         length: pdf.contentLength,
       });
     } catch (error) {

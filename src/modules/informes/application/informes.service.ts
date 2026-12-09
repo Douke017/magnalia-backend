@@ -25,7 +25,9 @@ export class InformesService {
     private readonly storage: ObjectStoragePort,
   ) {}
 
-  async descargar(ids: IdentificarInforme): Promise<StoredObjectStream> {
+  async descargar(
+    ids: IdentificarInforme,
+  ): Promise<StoredObjectStream & { version: number }> {
     const informe = this.repository.buscarInforme(ids);
     if (!informe) throw new RecursoInformeNoEncontradoError();
     if (informe.estado === 'PENDIENTE') throw new InformePendienteError();
@@ -41,7 +43,11 @@ export class InformesService {
         objeto.stream.destroy();
         throw new InformeNoDisponibleError();
       }
-      return { stream: objeto.stream, contentLength: informe.tamanoBytes };
+      return {
+        stream: objeto.stream,
+        contentLength: informe.tamanoBytes,
+        version: informe.version,
+      };
     } catch (error) {
       if (
         error instanceof ObjectNotFoundError ||

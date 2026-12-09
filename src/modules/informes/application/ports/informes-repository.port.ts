@@ -19,7 +19,7 @@ export interface ReservaInforme {
 export type EstadoInforme =
   | { estado: 'PENDIENTE' }
   | { estado: 'INCONSISTENTE' }
-  | { estado: 'DISPONIBLE'; clave: string; tamanoBytes: number };
+  | { estado: 'DISPONIBLE'; clave: string; tamanoBytes: number; version: number };
 
 export interface InformesRepositoryPort {
   reservarObjeto(reserva: ReservaInforme): void;

@@ -10,6 +10,7 @@ import type {
 
 interface FilaInforme {
   estado: string;
+  version: number;
   informeDisponible: 0 | 1;
   clave: string | null;
   tamanoBytes: number | null;
@@ -37,7 +38,7 @@ export class InformesSqliteRepository implements InformesRepositoryPort {
       .getConnection()
       .prepare<[IdentificarInforme], FilaInforme>(
         `
-      SELECT c.estado, c.informe_disponible AS informeDisponible,
+      SELECT c.estado, c.version, c.informe_disponible AS informeDisponible,
              o.clave_almacenamiento AS clave, o.tamano_bytes AS tamanoBytes
       FROM cuadernillo c
       JOIN examen e ON e.id = c.examen_id
@@ -57,7 +58,9 @@ export class InformesSqliteRepository implements InformesRepositoryPort {
     if (
       !row.informeDisponible ||
       row.clave === null ||
-      row.tamanoBytes === null
+      row.tamanoBytes === null ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1
     ) {
       return { estado: 'INCONSISTENTE' };
     }
@@ -65,6 +68,7 @@ export class InformesSqliteRepository implements InformesRepositoryPort {
       estado: 'DISPONIBLE',
       clave: row.clave,
       tamanoBytes: row.tamanoBytes,
+      version: row.version,
     };
   }
 }

@@ -313,10 +313,14 @@ describe('4.2 · Informe privado de cuadernillo', () => {
     verificarRespuesta(pendiente);
   });
 
-  it('guarda antes de publicar, confirma con la fila y descarga los mismos bytes con las cabeceras pactadas', async () => {
+  it.each([1, 2])('confirma y descarga los bytes con las cabeceras de la versión %i', async (version) => {
+    db.prepare('UPDATE cuadernillo SET version = ? WHERE id = ?').run(
+      version,
+      cuadernilloId,
+    );
     const salida = await app!
       .get<InformePdfGeneratorPort>(INFORME_PDF_GENERATOR_PORT)
-      .generar(generarEntrada());
+      .generar({ ...generarEntrada(), version });
     const objetoId = await guardar(salida);
     expect(storage.size()).toBe(1);
     await propietario.get(ruta()).expect(409);
@@ -345,7 +349,7 @@ describe('4.2 · Informe privado de cuadernillo', () => {
       .expect('Content-Type', 'application/pdf')
       .expect(
         'Content-Disposition',
-        'attachment; filename="informe-cuadernillo.pdf"',
+        `attachment; filename="informe-cuadernillo-${cuadernilloId}-v${version}.pdf"`,
       )
       .expect('Cache-Control', 'no-store')
       .expect('X-Content-Type-Options', 'nosniff')
