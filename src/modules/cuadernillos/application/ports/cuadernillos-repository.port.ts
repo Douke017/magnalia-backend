@@ -1,4 +1,5 @@
 import type { CodigoIncidenciaProceso } from '../../../../common/constants/app.constants.js';
+import type { EtapaCuadernillo } from './cuadernillo-pipeline.port.js';
 import type { PaginaMimeType } from '../../../../common/validation/file-magic.js';
 import type {
   CuadernilloDetalle,
@@ -88,6 +89,7 @@ export interface TrabajoCuadernilloReclamado {
   readonly intentos: number;
   readonly maxIntentos: number;
   readonly leaseToken: string;
+  readonly etapa: EtapaCuadernillo;
   readonly paginas: readonly PaginaTrabajoCuadernillo[];
 }
 
@@ -154,6 +156,7 @@ export interface CuadernillosRepositoryPort {
   reclamarSiguienteTrabajoCuadernillo(
     ahoraIso: string,
     leaseSeconds: number,
+    continuarPipeline?: boolean,
   ): TrabajoCuadernilloReclamado | null;
   renovarLeaseTrabajoCuadernillo(
     trabajoId: string,
@@ -167,6 +170,7 @@ export interface CuadernillosRepositoryPort {
     readonly cuadernilloId: string;
     readonly examenId: string;
     readonly transcripcion: readonly PasoTranscrito[];
+    readonly continuarPipeline?: boolean;
     readonly ahoraIso: string;
   }): boolean;
   marcarTrabajoCuadernilloRequiereRevision(input: {

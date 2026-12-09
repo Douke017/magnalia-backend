@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { despertarCuadernillosPorReferencia } from '../../cuadernillos/infrastructure/despertar-cuadernillos.js';
 import { Injectable } from '@nestjs/common';
 import type Database from 'better-sqlite3';
 import type {
@@ -916,6 +917,8 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
          WHERE id = ?`,
       ).run(input.ahoraIso, input.examenId);
 
+      despertarCuadernillosPorReferencia(db, input.examenId, 'LISTA', input.ahoraIso);
+
       return true;
     });
   }
@@ -949,7 +952,7 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
         return false;
       }
 
-      db.prepare(
+      const updatedExam = db.prepare(
         `UPDATE examen
          SET estado_referencia = 'REQUIERE_REVISION',
              incidencia_codigo = 'REFERENCIA_INCOMPLETA',
@@ -958,6 +961,10 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
              actualizado_en = ?
          WHERE id = ? AND estado_referencia != 'LISTA'`,
       ).run(input.mensaje, input.ahoraIso, input.examenId);
+
+      if (updatedExam.changes === 1) {
+        despertarCuadernillosPorReferencia(db, input.examenId, 'REQUIERE_REVISION', input.ahoraIso);
+      }
 
       return true;
     });

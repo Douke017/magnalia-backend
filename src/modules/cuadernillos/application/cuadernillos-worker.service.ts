@@ -5,6 +5,9 @@ import {
   ObjectNotFoundError,
   type ObjectStoragePort,
 } from '../../../storage/object-storage.port.js';
+import { CompilacionInformeError } from '../../informes/application/ports/informe-pdf-generator.port.js';
+import { CuadernilloPipelineService } from './cuadernillo-pipeline.service.js';
+import { ResultadoCuadernilloInvalidoError } from './ports/cuadernillo-pipeline.port.js';
 import {
   CUADERNILLO_STAGE_EXECUTOR_PORT,
   type CuadernilloStageExecutorPort,
@@ -22,10 +25,7 @@ export type CuadernilloJobOutcome =
       readonly trabajoId: string;
       readonly cuadernilloId: string;
       readonly estadoFinal:
-        | 'CONSOLIDADO'
-        | 'REQUIERE_REVISION'
-        | 'FALLIDO'
-        | 'DESCARTADO';
+        'CONSOLIDADO' | 'REQUIERE_REVISION' | 'FALLIDO' | 'DESCARTADO';
     };
 
 function sanitizeMensaje(raw: string, fallback: string): string {
@@ -48,18 +48,21 @@ export class CuadernillosWorkerService {
     @Optional()
     @Inject(CUADERNILLO_STAGE_EXECUTOR_PORT)
     private readonly executor: CuadernilloStageExecutorPort | null = null,
+    @Optional() private readonly pipeline?: CuadernilloPipelineService,
   ) {}
 
   async procesarSiguienteTrabajo(
     now: Date = new Date(),
   ): Promise<CuadernilloJobOutcome> {
-    if (!this.executor) {
+    const usarPipeline = !this.executor && this.pipeline?.habilitado === true;
+    if (!this.executor && !usarPipeline) {
       return { procesado: false };
     }
 
     const claimed = this.repository.reclamarSiguienteTrabajoCuadernillo(
       now.toISOString(),
       this.config.workerLeaseSeconds,
+      usarPipeline,
     );
     if (!claimed) {
       return { procesado: false };
@@ -89,6 +92,18 @@ export class CuadernillosWorkerService {
     heartbeatTimer.unref();
 
     try {
+      if (usarPipeline) {
+        const estadoFinal = await this.pipeline!.procesar(
+          claimed,
+          () => leaseLost,
+        );
+        return {
+          procesado: true,
+          trabajoId: claimed.trabajoId,
+          cuadernilloId: claimed.cuadernilloId,
+          estadoFinal,
+        };
+      }
       const paginasCargadas: PaginaParaEjecutor[] = [];
       for (const pagina of claimed.paginas) {
         const bytes = await this.objectStorage.getObjectBytes(
@@ -101,7 +116,7 @@ export class CuadernillosWorkerService {
         });
       }
 
-      const stageResult = await this.executor.ejecutarEtapa({
+      const stageResult = await this.executor!.ejecutarEtapa({
         version: claimed.version,
         paginas: paginasCargadas,
       });
@@ -135,8 +150,8 @@ export class CuadernillosWorkerService {
       }
 
       if (stageResult.resultado === 'REQUIERE_REVISION') {
-        const applied = this.repository.marcarTrabajoCuadernilloRequiereRevision(
-          {
+        const applied =
+          this.repository.marcarTrabajoCuadernilloRequiereRevision({
             trabajoId: claimed.trabajoId,
             leaseToken: claimed.leaseToken,
             cuadernilloId: claimed.cuadernilloId,
@@ -149,8 +164,7 @@ export class CuadernillosWorkerService {
             transcripcion: stageResult.transcripcion,
             observaciones: stageResult.observaciones,
             ahoraIso: finishIso,
-          },
-        );
+          });
         return {
           procesado: true,
           trabajoId: claimed.trabajoId,
@@ -189,16 +203,26 @@ export class CuadernillosWorkerService {
         };
       }
 
+      const codigo =
+        error instanceof CompilacionInformeError
+          ? 'COMPILACION_FALLIDA'
+          : error instanceof ResultadoCuadernilloInvalidoError
+            ? 'RESULTADO_INVALIDO'
+            : 'DEPENDENCIA_TEMPORAL';
       const mensaje =
-        error instanceof ObjectNotFoundError
-          ? 'No fue posible leer una pagina original del cuadernillo desde almacenamiento.'
-          : 'Ocurrio un fallo temporal al procesar el cuadernillo.';
+        codigo === 'COMPILACION_FALLIDA'
+          ? 'No se pudo compilar el informe de revisión docente.'
+          : codigo === 'RESULTADO_INVALIDO'
+            ? 'El resultado de la etapa no tiene un formato válido.'
+            : error instanceof ObjectNotFoundError
+              ? 'No fue posible leer una pagina original del cuadernillo desde almacenamiento.'
+              : 'Ocurrio un fallo temporal al procesar el cuadernillo.';
 
       const applied = this.repository.marcarTrabajoCuadernilloFallido({
         trabajoId: claimed.trabajoId,
         leaseToken: claimed.leaseToken,
         cuadernilloId: claimed.cuadernilloId,
-        codigo: 'DEPENDENCIA_TEMPORAL',
+        codigo,
         mensaje,
         intentos: claimed.intentos,
         maxIntentos: claimed.maxIntentos,

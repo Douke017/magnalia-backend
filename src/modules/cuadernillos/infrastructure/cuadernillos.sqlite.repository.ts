@@ -58,6 +58,7 @@ interface CuadernilloDetalleRow extends CuadernilloRow {
 }
 
 interface TrabajoCandidatoRow {
+  etapa?: TrabajoCuadernilloReclamado['etapa'];
   id: string;
   recurso_id: string;
   intentos: number;
@@ -852,7 +853,8 @@ export class CuadernillosSqliteRepository
                  c.incidencia_reintentable,
                  tc.id AS trabajo_id,
                  tc.intentos AS trabajo_intentos,
-                 tc.max_intentos AS trabajo_max_intentos
+                 tc.max_intentos AS trabajo_max_intentos,
+                 tc.ultimo_error_codigo AS trabajo_ultimo_error
                FROM cuadernillo c
                INNER JOIN examen ex ON ex.id = c.examen_id
                INNER JOIN paralelo p ON p.id = ex.paralelo_id
@@ -876,6 +878,7 @@ export class CuadernillosSqliteRepository
                 trabajo_id: string | null;
                 trabajo_intentos: number | null;
                 trabajo_max_intentos: number | null;
+                trabajo_ultimo_error: CodigoIncidenciaProceso | null;
               })
             | undefined;
 
@@ -912,15 +915,16 @@ export class CuadernillosSqliteRepository
              WHERE id = ? AND estado IN ('FALLIDO', 'REQUIERE_REVISION')`,
           ).run(ahoraIso, ahoraIso, row.trabajo_id);
 
+          const estado = row.trabajo_ultimo_error === 'COMPILACION_FALLIDA' ? 'GENERANDO_PDF' : 'EN_COLA';
           db.prepare(
             `UPDATE cuadernillo
-             SET estado = 'EN_COLA',
+             SET estado = ?,
                  incidencia_codigo = NULL,
                  incidencia_mensaje = NULL,
                  incidencia_reintentable = 0,
                  actualizado_en = ?
              WHERE id = ?`,
-          ).run(ahoraIso, cuadernilloId);
+          ).run(estado, ahoraIso, cuadernilloId);
 
           return {
             resultado: 'ACEPTADO',
@@ -928,7 +932,7 @@ export class CuadernillosSqliteRepository
               id: row.id,
               inscripcionId: row.inscripcion_id,
               version: row.version,
-              estado: 'EN_COLA',
+              estado,
               actualizadoEn: ahoraIso,
             },
           };
@@ -947,6 +951,7 @@ export class CuadernillosSqliteRepository
   reclamarSiguienteTrabajoCuadernillo(
     ahoraIso: string,
     leaseSeconds: number,
+    continuarPipeline = false,
   ): TrabajoCuadernilloReclamado | null {
     const db = this.databaseService.getConnection();
     return runImmediateTransaction(db, (): TrabajoCuadernilloReclamado | null => {
@@ -1006,6 +1011,7 @@ export class CuadernillosSqliteRepository
       const candidate = db
         .prepare(
           `SELECT id, recurso_id, intentos, max_intentos
+             ${continuarPipeline ? ", COALESCE(etapa_cuadernillo, 'TRANSCRIBIENDO') AS etapa" : ''}
            FROM trabajo_cola
            WHERE tipo = ?
              AND intentos < max_intentos
@@ -1032,6 +1038,7 @@ export class CuadernillosSqliteRepository
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'PROCESANDO',
+               ${continuarPipeline ? "etapa_cuadernillo = COALESCE(etapa_cuadernillo, 'TRANSCRIBIENDO')," : ''}
                intentos = ?,
                lease_token = ?,
                lease_expira_en = ?,
@@ -1057,15 +1064,16 @@ export class CuadernillosSqliteRepository
         return null;
       }
 
+      const etapa = candidate.etapa ?? 'TRANSCRIBIENDO';
       db.prepare(
         `UPDATE cuadernillo
-         SET estado = 'TRANSCRIBIENDO',
+         SET estado = ?,
              incidencia_codigo = NULL,
              incidencia_mensaje = NULL,
              incidencia_reintentable = 0,
              actualizado_en = ?
          WHERE id = ? AND estado != 'LISTO'`,
-      ).run(ahoraIso, candidate.recurso_id);
+      ).run(etapa, ahoraIso, candidate.recurso_id);
 
       const cuadernilloRow = db
         .prepare(
@@ -1113,6 +1121,7 @@ export class CuadernillosSqliteRepository
         intentos: nextIntentos,
         maxIntentos: candidate.max_intentos,
         leaseToken,
+        etapa,
         paginas,
       };
     });
@@ -1154,37 +1163,11 @@ export class CuadernillosSqliteRepository
     readonly cuadernilloId: string;
     readonly examenId: string;
     readonly transcripcion: readonly PasoTranscrito[];
+    readonly continuarPipeline?: boolean;
     readonly ahoraIso: string;
   }): boolean {
     const db = this.databaseService.getConnection();
     return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
-        .prepare(
-          `UPDATE trabajo_cola
-           SET estado = 'COMPLETADO',
-               lease_token = NULL,
-               lease_expira_en = NULL,
-               ultimo_error_codigo = NULL,
-               actualizado_en = ?
-           WHERE id = ?
-             AND tipo = ?
-             AND estado = 'PROCESANDO'
-             AND lease_token = ?
-             AND lease_expira_en IS NOT NULL
-             AND lease_expira_en > ?`,
-        )
-        .run(
-          input.ahoraIso,
-          input.trabajoId,
-          TIPO_TRABAJO_PROCESAR_CUADERNILLO,
-          input.leaseToken,
-          input.ahoraIso,
-        );
-
-      if (updatedJob.changes !== 1) {
-        return false;
-      }
-
       const examenRow = db
         .prepare('SELECT estado_referencia FROM examen WHERE id = ? LIMIT 1')
         .get(input.examenId) as
@@ -1205,6 +1188,18 @@ export class CuadernillosSqliteRepository
         incidenciaMensaje =
           'La solucion de referencia del examen requiere revision docente.';
       }
+
+      const estadoTrabajo = input.continuarPipeline && nextEstado === 'COMPARANDO' ? 'EN_COLA' :
+        input.continuarPipeline && nextEstado === 'REQUIERE_REVISION' ? 'REQUIERE_REVISION' : 'COMPLETADO';
+      const updatedJob = db.prepare(`
+        UPDATE trabajo_cola SET estado = ?, lease_token = NULL, lease_expira_en = NULL,
+          ultimo_error_codigo = ?, disponible_en = ?, actualizado_en = ?
+          ${input.continuarPipeline ? ", etapa_cuadernillo = 'COMPARANDO', intentos = 0" : ''}
+        WHERE id = ? AND recurso_id = ? AND tipo = ? AND estado = 'PROCESANDO'
+          AND lease_token = ? AND lease_expira_en > ?
+      `).run(estadoTrabajo, incidenciaCodigo, input.ahoraIso, input.ahoraIso,
+        input.trabajoId, input.cuadernilloId, TIPO_TRABAJO_PROCESAR_CUADERNILLO, input.leaseToken, input.ahoraIso);
+      if (updatedJob.changes !== 1) return false;
 
       db.prepare(
         `UPDATE cuadernillo
