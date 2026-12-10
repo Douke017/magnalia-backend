@@ -8,7 +8,7 @@ import { HTTP_ERROR_MESSAGES } from '../constants/app.constants.js';
 const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
 
 export function createPositiveIntParamPipe(
-  errorMessage: string = HTTP_ERROR_MESSAGES.NUMERO_PAGINA_INVALIDO,
+  errorMessage: string = HTTP_ERROR_MESSAGES.INVALID_PAGE_NUMBER,
 ): PipeTransform<string | number, number> {
   return {
     transform(value: string | number): number {

@@ -8,13 +8,13 @@ import {
 import type { Request, Response } from 'express';
 import { API_PREFIX } from '../constants/app.constants.js';
 import type {
-  ApiErrorConCodigoDto,
-  ErrorApiCodigo,
-  ErrorFilaNominaDto,
-} from '../dto/api-error-con-codigo.dto.js';
+  CodedApiErrorDto,
+  ApiErrorCode,
+  RosterRowErrorDto,
+} from '../dto/coded-api-error.dto.js';
 import { SafeLogger } from '../logging/safe-logger.js';
 
-const LEGACY_PARALELO_DETAIL_PATTERN = new RegExp(
+const LEGACY_SECTION_DETAIL_PATTERN = new RegExp(
   `^/${API_PREFIX}/paralelos/[^/]+/?$`,
 );
 
@@ -43,7 +43,7 @@ function isLegacyV01Route(method: string, rawPath: string): boolean {
     (path === `/${API_PREFIX}/auth/google` ||
       path === `/${API_PREFIX}/auth/google/callback` ||
       path === `/${API_PREFIX}/paralelos` ||
-      LEGACY_PARALELO_DETAIL_PATTERN.test(path))
+      LEGACY_SECTION_DETAIL_PATTERN.test(path))
   ) {
     return true;
   }
@@ -52,12 +52,12 @@ function isLegacyV01Route(method: string, rawPath: string): boolean {
 }
 
 /**
- * Codigos por defecto restringidos a fallos de infraestructura HTTP previos
- * al controlador (guard de sesion, pipes de validacion y limite de Multer).
+ * Fallback error codes apply to HTTP infrastructure failures before the
+ * controller, including the session guard, validation pipes, and Multer limits.
  */
 function defaultInfraCodeForStatus(
   statusCode: number,
-): ErrorApiCodigo | undefined {
+): ApiErrorCode | undefined {
   switch (statusCode) {
     case HttpStatus.BAD_REQUEST:
       return 'SOLICITUD_INVALIDA';
@@ -116,21 +116,21 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
       const rawObject =
         typeof rawResponse === 'object' && rawResponse !== null
-          ? (rawResponse as Partial<ApiErrorConCodigoDto>)
+          ? (rawResponse as Partial<CodedApiErrorDto>)
           : undefined;
-      const codigo = rawObject?.codigo ?? defaultInfraCodeForStatus(statusCode);
-      const filas: ErrorFilaNominaDto[] | undefined = Array.isArray(
+      const code = rawObject?.codigo ?? defaultInfraCodeForStatus(statusCode);
+      const rows: RosterRowErrorDto[] | undefined = Array.isArray(
         rawObject?.filas,
       )
         ? rawObject.filas
         : undefined;
 
       const body: Record<string, unknown> = { statusCode, message };
-      if (codigo) {
-        body['codigo'] = codigo;
+      if (code) {
+        body['codigo'] = code;
       }
-      if (filas) {
-        body['filas'] = filas;
+      if (rows) {
+        body['filas'] = rows;
       }
 
       response.status(statusCode).json(body);
@@ -138,10 +138,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
     }
 
     SafeLogger.error({
-      operacion: `${request.method} ${resolveRouteTemplate(request)}`,
-      evento: 'error_interno_no_controlado',
+      operation: `${request.method} ${resolveRouteTemplate(request)}`,
+      event: 'unhandled_internal_error',
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-      motivo: 'unexpected_error',
+      reason: 'unexpected_error',
     });
 
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({

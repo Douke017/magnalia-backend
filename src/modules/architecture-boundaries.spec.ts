@@ -141,15 +141,15 @@ function findForbiddenDependencies(
     const spec = dep.specifier;
 
     if (rules.forbidSwagger && (spec === '@nestjs/swagger' || spec.startsWith('@nestjs/swagger/'))) {
-      violations.push(`importacion prohibida de Swagger: ${spec}`);
+      violations.push(`Forbidden Swagger import: ${spec}`);
     }
     if (rules.forbidExpress && (spec === 'express' || spec.startsWith('express/'))) {
-      violations.push(`importacion prohibida de Express: ${spec}`);
+      violations.push(`Forbidden Express import: ${spec}`);
     }
     if (rules.forbidHttpExceptions && spec === '@nestjs/common') {
       for (const name of dep.importedNames) {
         if (HTTP_EXCEPTION_NAMES.has(name)) {
-          violations.push(`excepcion HTTP prohibida desde @nestjs/common: ${name}`);
+          violations.push(`Forbidden HTTP exception from @nestjs/common: ${name}`);
         }
       }
     }
@@ -157,23 +157,23 @@ function findForbiddenDependencies(
       rules.forbidSafeLogger &&
       (spec.includes('safe-logger') || dep.importedNames.includes('SafeLogger'))
     ) {
-      violations.push(`importacion prohibida de SafeLogger: ${spec}`);
+      violations.push(`Forbidden SafeLogger import: ${spec}`);
     }
     if (rules.forbidPresentation && /(^|\/)presentation(\/|$)/.test(spec)) {
-      violations.push(`dependencia prohibida hacia presentation/: ${spec}`);
+      violations.push(`Forbidden presentation dependency: ${spec}`);
     }
     if (rules.forbidInfrastructure && /(^|\/)infrastructure(\/|$)/.test(spec)) {
-      violations.push(`dependencia prohibida hacia infrastructure/: ${spec}`);
+      violations.push(`Forbidden infrastructure dependency: ${spec}`);
     }
   }
 
   return violations;
 }
 
-describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', () => {
-  it('paralelos/application no importa ni reexporta Swagger, excepciones HTTP, presentacion ni infraestructura', () => {
+describe('Backend module boundaries checked with the TypeScript AST', () => {
+  it('sections/application does not import or re-export Swagger, HTTP exceptions, presentation, or infrastructure', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'paralelos', 'application'),
+      join(SRC_ROOT, 'modules', 'sections', 'application'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -192,9 +192,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('paralelos/infrastructure no importa ni reexporta Swagger ni presentacion', () => {
+  it('sections/infrastructure does not import or re-export Swagger or presentation', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'paralelos', 'infrastructure'),
+      join(SRC_ROOT, 'modules', 'sections', 'infrastructure'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -211,7 +211,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('auth/application no importa ni reexporta Swagger, Express, excepciones HTTP, SafeLogger, presentacion ni infraestructura', () => {
+  it('auth/application does not import or re-export Swagger, Express, HTTP exceptions, SafeLogger, presentation, or infrastructure', () => {
     const files = collectTsFiles(
       join(SRC_ROOT, 'modules', 'auth', 'application'),
     );
@@ -234,7 +234,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('auth/infrastructure no importa ni reexporta presentacion', () => {
+  it('auth/infrastructure does not import or re-export presentation', () => {
     const files = collectTsFiles(
       join(SRC_ROOT, 'modules', 'auth', 'infrastructure'),
     );
@@ -252,9 +252,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('examenes/application no importa ni reexporta Swagger, Express, excepciones HTTP, presentacion ni infraestructura', () => {
+  it('exams/application does not import or re-export Swagger, Express, HTTP exceptions, presentation, or infrastructure', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'examenes', 'application'),
+      join(SRC_ROOT, 'modules', 'exams', 'application'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -274,9 +274,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('examenes/infrastructure no importa ni reexporta Swagger ni presentacion', () => {
+  it('exams/infrastructure does not import or re-export Swagger or presentation', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'examenes', 'infrastructure'),
+      join(SRC_ROOT, 'modules', 'exams', 'infrastructure'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -293,9 +293,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('cuadernillos/application no importa ni reexporta Swagger, Express, excepciones HTTP, presentacion ni infraestructura', () => {
+  it('booklets/application does not import or re-export Swagger, Express, HTTP exceptions, presentation, or infrastructure', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'cuadernillos', 'application'),
+      join(SRC_ROOT, 'modules', 'booklets', 'application'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -315,9 +315,9 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('cuadernillos/infrastructure no importa ni reexporta Swagger ni presentacion', () => {
+  it('booklets/infrastructure does not import or re-export Swagger or presentation', () => {
     const files = collectTsFiles(
-      join(SRC_ROOT, 'modules', 'cuadernillos', 'infrastructure'),
+      join(SRC_ROOT, 'modules', 'booklets', 'infrastructure'),
     );
     expect(files.length).toBeGreaterThan(0);
 
@@ -334,7 +334,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     }
   });
 
-  it('el analizador AST detecta reexportaciones de tipo con comillas dobles o simples e ignora comentarios', () => {
+  it('detects single- and double-quoted type re-exports and ignores comments', () => {
     const doubleQuoteReexport = extractDependenciesFromSource(
       'sample.ts',
       'export type { Request } from "express";',
@@ -353,7 +353,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
 
     const commentMentioningExpress = extractDependenciesFromSource(
       'sample.ts',
-      `// Nota: esta capa no usa express ni @nestjs/swagger\nexport const OK = true;`,
+      `// This layer does not use express or @nestjs/swagger\nexport const OK = true;`,
     );
     expect(
       findForbiddenDependencies(commentMentioningExpress, {
@@ -372,7 +372,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
 
     const importTypeAllowed = extractDependenciesFromSource(
       'sample.ts',
-      'export type LocalDocente = import("./types/auth.types.js").AuthenticatedDocente;',
+      'export type LocalTeacher = import("./types/auth.types.js").AuthenticatedTeacher;',
     );
     expect(
       findForbiddenDependencies(importTypeAllowed, {
@@ -384,7 +384,7 @@ describe('Fronteras arquitectonicas de los modulos backend (AST TypeScript)', ()
     ).toEqual([]);
   });
 
-  it('src/ desplegable no contiene proveedores simulados ni selectores de entorno de prueba', () => {
+  it('keeps test providers and environment selectors out of deployable source', () => {
     const allSrcFiles = collectTsFiles(SRC_ROOT);
     expect(allSrcFiles.length).toBeGreaterThan(0);
 

@@ -116,10 +116,10 @@ function validateValue(
       }
     }
 
-    for (const actualKey of Object.keys(record)) {
-      if (!(actualKey in properties)) {
+    for (const currentKey of Object.keys(record)) {
+      if (!(currentKey in properties)) {
         errors.push(
-          `${pathLabel}.${actualKey}: propiedad no declarada en el contrato.`,
+          `${pathLabel}.${currentKey}: propiedad no declarada en el contrato.`,
         );
       }
     }

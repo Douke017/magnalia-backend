@@ -42,7 +42,7 @@ class StubIdentityProvider implements IIdentityProvider {
       return Promise.reject(new InvalidIdentityError('invalid_token'));
     }
 
-    // Formato opcional "email|sub-explicito" para probar colision de google_sub entre correos
+    // The optional email|explicit-subject format tests google_sub collisions across addresses.
     const [rawEmail, explicitSub] = code.split('|');
     const email = rawEmail!.toLowerCase();
     return Promise.resolve({
@@ -54,7 +54,7 @@ class StubIdentityProvider implements IIdentityProvider {
   }
 }
 
-describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del proveedor)', () => {
+describe('AuthService atomicity, Google subject conflicts, and provider availability', () => {
   let tempDir: string;
   let moduleRef: TestingModule;
   let authService: AuthService;
@@ -103,12 +103,12 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('revierte vinculo, revocacion y nueva sesion de forma atomica si falla el guardado de la nueva sesion y permite reintentar con un flujo nuevo', async () => {
+  it('rolls back linking, revocation, and creation if session storage fails and allows a fresh sign-in', async () => {
     const db = databaseService.getConnection();
 
-    const start1 = authService.iniciarIngreso();
-    const login1 = await authService.completarIngreso({
-      code: SEED_EMAILS.docenteUno,
+    const start1 = authService.startSignIn();
+    const login1 = await authService.completeSignIn({
+      code: SEED_EMAILS.teacherOne,
       state: start1.state,
       cookieState: start1.state,
     });
@@ -116,9 +116,9 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
     if (!login1.ok) {
       throw new Error('Se esperaba ingreso exitoso del docente 1.');
     }
-    const tokenDocenteUno = login1.session.sessionToken;
-    expect(authService.validarSesion(tokenDocenteUno)?.id).toBe(
-      SEED_IDS.personas.docenteUno,
+    const tokenTeacherOne = login1.session.sessionToken;
+    expect(authService.validateSession(tokenTeacherOne)?.id).toBe(
+      SEED_IDS.people.teacherOne,
     );
 
     db.exec(`
@@ -129,43 +129,43 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
       END;
     `);
 
-    const start2 = authService.iniciarIngreso();
+    const start2 = authService.startSignIn();
     await expect(
-      authService.completarIngreso({
-        code: SEED_EMAILS.docenteDos,
+      authService.completeSignIn({
+        code: SEED_EMAILS.teacherTwo,
         state: start2.state,
         cookieState: start2.state,
-        existingSessionToken: tokenDocenteUno,
+        existingSessionToken: tokenTeacherOne,
       }),
     ).rejects.toThrow(/simulated_session_insert_failure/);
 
-    expect(authService.validarSesion(tokenDocenteUno)?.id).toBe(
-      SEED_IDS.personas.docenteUno,
+    expect(authService.validateSession(tokenTeacherOne)?.id).toBe(
+      SEED_IDS.people.teacherOne,
     );
 
-    const docenteDosRow = db
+    const teacherTwoRow = db
       .prepare('SELECT google_sub FROM persona WHERE id = ?')
-      .get(SEED_IDS.personas.docenteDos) as { google_sub: string | null };
-    expect(docenteDosRow.google_sub).toBeNull();
+      .get(SEED_IDS.people.teacherTwo) as { google_sub: string | null };
+    expect(teacherTwoRow.google_sub).toBeNull();
 
-    const sesionesDocenteDos = db
+    const sessionsTeacherTwo = db
       .prepare('SELECT COUNT(*) AS total FROM sesion WHERE docente_id = ?')
-      .get(SEED_IDS.personas.docenteDos) as { total: number };
-    expect(sesionesDocenteDos.total).toBe(0);
+      .get(SEED_IDS.people.teacherTwo) as { total: number };
+    expect(sessionsTeacherTwo.total).toBe(0);
 
-    const estadoConsumido = db
+    const consumedState = db
       .prepare('SELECT consumido_en FROM oauth_estado WHERE estado = ?')
       .get(start2.state) as { consumido_en: string | null };
-    expect(estadoConsumido.consumido_en).not.toBeNull();
+    expect(consumedState.consumido_en).not.toBeNull();
 
     db.exec('DROP TRIGGER fail_new_session_insert;');
 
-    const start3 = authService.iniciarIngreso();
-    const login2 = await authService.completarIngreso({
-      code: SEED_EMAILS.docenteDos,
+    const start3 = authService.startSignIn();
+    const login2 = await authService.completeSignIn({
+      code: SEED_EMAILS.teacherTwo,
       state: start3.state,
       cookieState: start3.state,
-      existingSessionToken: tokenDocenteUno,
+      existingSessionToken: tokenTeacherOne,
     });
 
     expect(login2.ok).toBe(true);
@@ -173,24 +173,24 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
       throw new Error('Se esperaba ingreso exitoso del docente 2 tras reintento.');
     }
 
-    expect(authService.validarSesion(tokenDocenteUno)).toBeNull();
-    expect(authService.validarSesion(login2.session.sessionToken)?.id).toBe(
-      SEED_IDS.personas.docenteDos,
+    expect(authService.validateSession(tokenTeacherOne)).toBeNull();
+    expect(authService.validateSession(login2.session.sessionToken)?.id).toBe(
+      SEED_IDS.people.teacherTwo,
     );
 
-    const docenteDosVinculado = db
+    const teacherTwoLinked = db
       .prepare('SELECT google_sub FROM persona WHERE id = ?')
-      .get(SEED_IDS.personas.docenteDos) as { google_sub: string | null };
-    expect(docenteDosVinculado.google_sub).toBe(`sub-${SEED_EMAILS.docenteDos}`);
+      .get(SEED_IDS.people.teacherTwo) as { google_sub: string | null };
+    expect(teacherTwoLinked.google_sub).toBe(`sub-${SEED_EMAILS.teacherTwo}`);
   });
 
-  it('traduce un google_sub ya vinculado a otro docente a rechazo de identidad y conserva la sesion anterior', async () => {
+  it('rejects a Google subject already linked to another teacher and preserves the earlier session', async () => {
     const db = databaseService.getConnection();
     const sharedSub = 'google-sub-compartido-001';
 
-    const start1 = authService.iniciarIngreso();
-    const login1 = await authService.completarIngreso({
-      code: `${SEED_EMAILS.docenteUno}|${sharedSub}`,
+    const start1 = authService.startSignIn();
+    const login1 = await authService.completeSignIn({
+      code: `${SEED_EMAILS.teacherOne}|${sharedSub}`,
       state: start1.state,
       cookieState: start1.state,
     });
@@ -198,15 +198,15 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
     if (!login1.ok) {
       throw new Error('Se esperaba ingreso exitoso del docente 1.');
     }
-    const tokenDocenteUno = login1.session.sessionToken;
+    const tokenTeacherOne = login1.session.sessionToken;
 
-    // Presentar el mismo google_sub para otro correo docente registrado
-    const start2 = authService.iniciarIngreso();
-    const conflictOutcome = await authService.completarIngreso({
-      code: `${SEED_EMAILS.docenteDos}|${sharedSub}`,
+    // Present the same google_sub for another registered teacher email.
+    const start2 = authService.startSignIn();
+    const conflictOutcome = await authService.completeSignIn({
+      code: `${SEED_EMAILS.teacherTwo}|${sharedSub}`,
       state: start2.state,
       cookieState: start2.state,
-      existingSessionToken: tokenDocenteUno,
+      existingSessionToken: tokenTeacherOne,
     });
 
     expect(conflictOutcome).toEqual({
@@ -215,23 +215,23 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
       reasonCode: 'identity_subject_mismatch',
     });
 
-    // La sesion previa del docente 1 permanece activa y el docente 2 queda intacto
-    expect(authService.validarSesion(tokenDocenteUno)?.id).toBe(
-      SEED_IDS.personas.docenteUno,
+    // The first teacher's session stays active and the second teacher's data is unchanged.
+    expect(authService.validateSession(tokenTeacherOne)?.id).toBe(
+      SEED_IDS.people.teacherOne,
     );
-    const docenteDos = db
+    const teacherTwo = db
       .prepare('SELECT google_sub FROM persona WHERE id = ?')
-      .get(SEED_IDS.personas.docenteDos) as { google_sub: string | null };
-    expect(docenteDos.google_sub).toBeNull();
-    const sesionesDocenteDos = db
+      .get(SEED_IDS.people.teacherTwo) as { google_sub: string | null };
+    expect(teacherTwo.google_sub).toBeNull();
+    const sessionsTeacherTwo = db
       .prepare('SELECT COUNT(*) AS total FROM sesion WHERE docente_id = ?')
-      .get(SEED_IDS.personas.docenteDos) as { total: number };
-    expect(sesionesDocenteDos.total).toBe(0);
+      .get(SEED_IDS.people.teacherTwo) as { total: number };
+    expect(sessionsTeacherTwo.total).toBe(0);
   });
 
-  it('distingue indisponibilidad temporal del proveedor de una identidad invalida', async () => {
-    const startUnavailable = authService.iniciarIngreso();
-    const unavailableOutcome = await authService.completarIngreso({
+  it('distinguishes transient provider unavailability from an invalid identity', async () => {
+    const startUnavailable = authService.startSignIn();
+    const unavailableOutcome = await authService.completeSignIn({
       code: 'unavailable',
       state: startUnavailable.state,
       cookieState: startUnavailable.state,
@@ -242,8 +242,8 @@ describe('AuthService (atomicidad, colision de google_sub e indisponibilidad del
       reasonCode: 'google_oidc_unavailable',
     });
 
-    const startInvalid = authService.iniciarIngreso();
-    const invalidOutcome = await authService.completarIngreso({
+    const startInvalid = authService.startSignIn();
+    const invalidOutcome = await authService.completeSignIn({
       code: 'invalid',
       state: startInvalid.state,
       cookieState: startInvalid.state,

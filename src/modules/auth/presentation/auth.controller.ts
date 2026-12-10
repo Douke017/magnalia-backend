@@ -36,14 +36,14 @@ import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import { AuthService } from '../application/auth.service.js';
 import type {
   AuthCallbackFailureKind,
-  AuthenticatedDocente,
+  AuthenticatedTeacher,
 } from '../application/types/auth.types.js';
-import { DocenteActual } from './decorators/docente-actual.decorator.js';
-import { DocenteAuthGuard } from './guards/docente-auth.guard.js';
+import { CurrentTeacher } from './decorators/current-teacher.decorator.js';
+import { TeacherAuthGuard } from './guards/teacher-auth.guard.js';
 
 interface CallbackFailureHttpTranslation {
   readonly statusCode: number;
-  readonly evento: string;
+  readonly event: string;
   readonly createException: () => Error;
 }
 
@@ -53,28 +53,28 @@ const CALLBACK_FAILURE_TRANSLATIONS: Record<
 > = {
   invalid_identity: {
     statusCode: HttpStatus.UNAUTHORIZED,
-    evento: 'identidad_rechazada',
+    event: 'identity_rejected',
     createException: () =>
-      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA),
+      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTITY_INVALID),
   },
   provider_unavailable: {
-    // Mantiene 401 mientras el contrato compartido OpenSpec/Angular no incorpore 503.
+    // Keep 401 until the shared OpenSpec and Angular contract includes 503.
     statusCode: HttpStatus.UNAUTHORIZED,
-    evento: 'proveedor_no_disponible',
+    event: 'provider_unavailable',
     createException: () =>
-      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA),
+      new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTITY_INVALID),
   },
   forbidden_domain: {
     statusCode: HttpStatus.FORBIDDEN,
-    evento: 'acceso_denegado',
+    event: 'access_denied',
     createException: () =>
-      new ForbiddenException(HTTP_ERROR_MESSAGES.DOMINIO_NO_ADMITIDO),
+      new ForbiddenException(HTTP_ERROR_MESSAGES.DOMAIN_NOT_ALLOWED),
   },
-  forbidden_docente: {
+  teacher_access_denied: {
     statusCode: HttpStatus.FORBIDDEN,
-    evento: 'acceso_denegado',
+    event: 'access_denied',
     createException: () =>
-      new ForbiddenException(HTTP_ERROR_MESSAGES.ACCESO_DOCENTE_DENEGADO),
+      new ForbiddenException(HTTP_ERROR_MESSAGES.TEACHER_ACCESS_DENIED),
   },
 };
 
@@ -111,6 +111,7 @@ export class AuthController {
 
   @Get('google')
   @ApiOperation({
+    operationId: 'AuthController_iniciarGoogle',
     summary: 'Iniciar ingreso institucional con Google',
     description:
       'Inicia el flujo OpenID Connect generando estado en el servidor y redirige al navegador hacia Google.',
@@ -129,8 +130,8 @@ export class AuthController {
       },
     },
   })
-  iniciarGoogle(@Res() response: Response): void {
-    const result = this.authService.iniciarIngreso();
+  startGoogle(@Res() response: Response): void {
+    const result = this.authService.startSignIn();
 
     response.cookie(OAUTH_STATE_COOKIE_NAME, result.state, {
       httpOnly: true,
@@ -141,10 +142,10 @@ export class AuthController {
     });
 
     SafeLogger.info({
-      operacion: 'GET /api/auth/google',
-      evento: 'ingreso_iniciado',
+      operation: 'GET /api/auth/google',
+      event: 'sign_in_started',
       statusCode: HttpStatus.FOUND,
-      proveedor: 'google',
+      provider: 'google',
     });
 
     response.redirect(HttpStatus.FOUND, result.redirectUrl);
@@ -152,6 +153,7 @@ export class AuthController {
 
   @Get('google/callback')
   @ApiOperation({
+    operationId: 'AuthController_completarGoogle',
     summary: 'Completar ingreso institucional con Google',
     description:
       'Verifica el estado del flujo y la identidad recibida, comprueba el dominio institucional acreditado por Google y la autorizacion docente, crea la sesion y redirige a Mis paralelos.',
@@ -183,7 +185,7 @@ export class AuthController {
         description: 'Ruta relativa de destino en la PWA (/paralelos).',
         schema: {
           type: 'string',
-          example: ROUTES_PUBLIC_REDIRECT.PARALELOS_HOME,
+          example: ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
         },
       },
       'Set-Cookie': {
@@ -202,7 +204,7 @@ export class AuthController {
     type: ApiErrorDto,
     example: {
       statusCode: 401,
-      message: HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA,
+      message: HTTP_ERROR_MESSAGES.IDENTITY_INVALID,
     },
   })
   @ApiForbiddenResponse({
@@ -211,10 +213,10 @@ export class AuthController {
     type: ApiErrorDto,
     example: {
       statusCode: 403,
-      message: HTTP_ERROR_MESSAGES.ACCESO_DOCENTE_DENEGADO,
+      message: HTTP_ERROR_MESSAGES.TEACHER_ACCESS_DENIED,
     },
   })
-  async completarGoogle(
+  async completeGoogle(
     @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
@@ -255,15 +257,15 @@ export class AuthController {
 
     if (!parsedCode.valid || !parsedState.valid || !parsedError.valid) {
       SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: 'identidad_rechazada',
+        operation: 'GET /api/auth/google/callback',
+        event: 'identity_rejected',
         statusCode: HttpStatus.UNAUTHORIZED,
-        motivo: 'invalid_callback_query',
+        reason: 'invalid_callback_query',
       });
-      throw new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTIDAD_INVALIDA);
+      throw new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTITY_INVALID);
     }
 
-    const outcome = await this.authService.completarIngreso({
+    const outcome = await this.authService.completeSignIn({
       code: parsedCode.value,
       state: parsedState.value,
       cookieState,
@@ -274,10 +276,10 @@ export class AuthController {
     if (!outcome.ok) {
       const translation = CALLBACK_FAILURE_TRANSLATIONS[outcome.kind];
       SafeLogger.warn({
-        operacion: 'GET /api/auth/google/callback',
-        evento: translation.evento,
+        operation: 'GET /api/auth/google/callback',
+        event: translation.event,
         statusCode: translation.statusCode,
-        motivo: outcome.reasonCode,
+        reason: outcome.reasonCode,
       });
       throw translation.createException();
     }
@@ -291,23 +293,24 @@ export class AuthController {
     });
 
     SafeLogger.info({
-      operacion: 'GET /api/auth/google/callback',
-      evento: 'sesion_docente_creada',
+      operation: 'GET /api/auth/google/callback',
+      event: 'teacher_session_created',
       statusCode: HttpStatus.FOUND,
-      proveedor: 'google',
+      provider: 'google',
     });
 
     response.redirect(
       HttpStatus.FOUND,
-      ROUTES_PUBLIC_REDIRECT.PARALELOS_HOME,
+      ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
     );
   }
 
   @Post('logout')
-  @UseGuards(DocenteAuthGuard)
+  @UseGuards(TeacherAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
   @ApiOperation({
+    operationId: 'AuthController_cerrarSesion',
     summary: 'Cerrar sesion docente',
     description:
       'Revoca la sesion activa en el servidor y expira la cookie sesion_docente.',
@@ -333,11 +336,11 @@ export class AuthController {
       message: HTTP_ERROR_MESSAGES.SESION_REQUERIDA,
     },
   })
-  cerrarSesion(
-    @DocenteActual() docente: AuthenticatedDocente,
+  closeSession(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Res({ passthrough: true }) response: Response,
   ): void {
-    this.authService.cerrarSesion(docente.sesionTokenHash);
+    this.authService.closeSession(teacher.sessionTokenHash);
 
     response.clearCookie(SESSION_COOKIE_NAME, {
       httpOnly: true,
@@ -347,8 +350,8 @@ export class AuthController {
     });
 
     SafeLogger.info({
-      operacion: 'POST /api/auth/logout',
-      evento: 'sesion_docente_revocada',
+      operation: 'POST /api/auth/logout',
+      event: 'teacher_session_revoked',
       statusCode: HttpStatus.NO_CONTENT,
     });
   }

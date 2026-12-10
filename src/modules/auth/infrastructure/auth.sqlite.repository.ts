@@ -1,31 +1,31 @@
 import { Injectable } from '@nestjs/common';
 import {
-  PERFILES_ACCESO,
-  type PerfilAcceso,
+  ACCESS_ROLES,
+  type AccessRole,
 } from '../../../common/constants/app.constants.js';
 import {
   DatabaseService,
   runImmediateTransaction,
 } from '../../../database/database.service.js';
 import type {
-  ConfirmarIngresoDocenteInput,
-  ConfirmarIngresoDocenteResult,
+  ConfirmTeacherSignInInput,
+  ConfirmTeacherSignInResult,
   IAuthRepository,
-  SesionActivaRecord,
+  ActiveSessionRecord,
 } from '../application/ports/auth-repository.port.js';
 
-interface PersonaRow {
+interface PersonRow {
   id: string;
   correo_universitario: string;
   nombre_completo: string;
-  perfil_acceso: PerfilAcceso;
+  perfil_acceso: AccessRole;
   google_sub: string | null;
 }
 
-interface SesionActivaRow {
+interface ActiveSessionRow {
   sesion_id: string;
   docente_id: string;
-  perfil_acceso: PerfilAcceso;
+  perfil_acceso: AccessRole;
 }
 
 function isGoogleSubUniqueConstraintError(error: unknown): boolean {
@@ -44,7 +44,7 @@ function isGoogleSubUniqueConstraintError(error: unknown): boolean {
 export class AuthSqliteRepository implements IAuthRepository {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  crearEstadoOauth(estado: string, nonce: string, expiraEnIso: string): void {
+  createOAuthState(status: string, nonce: string, expiresAtIso: string): void {
     const db = this.databaseService.getConnection();
     const nowIso = new Date().toISOString();
     runImmediateTransaction(db, () => {
@@ -54,13 +54,13 @@ export class AuthSqliteRepository implements IAuthRepository {
         INSERT INTO oauth_estado (estado, nonce, creado_en, expira_en, consumido_en)
         VALUES (?, ?, ?, ?, NULL)
         `,
-      ).run(estado, nonce, nowIso, expiraEnIso);
+      ).run(status, nonce, nowIso, expiresAtIso);
     });
   }
 
-  consumirEstadoOauth(
-    estado: string,
-    ahoraIso: string,
+  consumeOAuthState(
+    status: string,
+    nowIso: string,
   ): { nonce: string } | null {
     const db = this.databaseService.getConnection();
     const row = db
@@ -74,18 +74,18 @@ export class AuthSqliteRepository implements IAuthRepository {
         RETURNING nonce
         `,
       )
-      .get(ahoraIso, estado, ahoraIso) as { nonce: string } | undefined;
+      .get(nowIso, status, nowIso) as { nonce: string } | undefined;
 
     return row ? { nonce: row.nonce } : null;
   }
 
-  confirmarIngresoDocente(
-    input: ConfirmarIngresoDocenteInput,
-  ): ConfirmarIngresoDocenteResult {
+  confirmTeacherSignIn(
+    input: ConfirmTeacherSignInInput,
+  ): ConfirmTeacherSignInResult {
     const db = this.databaseService.getConnection();
 
-    return runImmediateTransaction(db, (): ConfirmarIngresoDocenteResult => {
-        const persona = db
+    return runImmediateTransaction(db, (): ConfirmTeacherSignInResult => {
+        const person = db
           .prepare(
             `
             SELECT id, correo_universitario, nombre_completo, perfil_acceso, google_sub
@@ -94,13 +94,13 @@ export class AuthSqliteRepository implements IAuthRepository {
             LIMIT 1
             `,
           )
-          .get(input.correoUniversitario) as PersonaRow | undefined;
+          .get(input.universityEmail) as PersonRow | undefined;
 
-        if (!persona || persona.perfil_acceso !== PERFILES_ACCESO.DOCENTE) {
-          return { ok: false, reason: 'docente_authorization_missing' };
+        if (!person || person.perfil_acceso !== ACCESS_ROLES.DOCENTE) {
+          return { ok: false, reason: 'teacher_authorization_missing' };
         }
 
-        if (persona.google_sub === null) {
+        if (person.google_sub === null) {
           const existingOwner = db
             .prepare(
               `
@@ -112,7 +112,7 @@ export class AuthSqliteRepository implements IAuthRepository {
             )
             .get(input.googleSub) as { id: string } | undefined;
 
-          if (existingOwner && existingOwner.id !== persona.id) {
+          if (existingOwner && existingOwner.id !== person.id) {
             return { ok: false, reason: 'identity_subject_mismatch' };
           }
 
@@ -125,7 +125,7 @@ export class AuthSqliteRepository implements IAuthRepository {
                 WHERE id = ? AND google_sub IS NULL
                 `,
               )
-              .run(input.googleSub, persona.id);
+              .run(input.googleSub, person.id);
 
             if (bindResult.changes !== 1) {
               return { ok: false, reason: 'identity_subject_mismatch' };
@@ -136,7 +136,7 @@ export class AuthSqliteRepository implements IAuthRepository {
             }
             throw error;
           }
-        } else if (persona.google_sub !== input.googleSub) {
+        } else if (person.google_sub !== input.googleSub) {
           return { ok: false, reason: 'identity_subject_mismatch' };
         }
 
@@ -158,20 +158,20 @@ export class AuthSqliteRepository implements IAuthRepository {
         ).run(
           input.newSessionId,
           input.newSessionTokenHash,
-          persona.id,
+          person.id,
           input.nowIso,
           input.expiresAtIso,
         );
 
-        return { ok: true, docenteId: persona.id };
+        return { ok: true, teacherId: person.id };
       },
     );
   }
 
-  buscarSesionActivaPorTokenHash(
+  findActiveSessionByTokenHash(
     tokenHash: string,
-    ahoraIso: string,
-  ): SesionActivaRecord | null {
+    nowIso: string,
+  ): ActiveSessionRecord | null {
     const db = this.databaseService.getConnection();
     const row = db
       .prepare(
@@ -189,8 +189,8 @@ export class AuthSqliteRepository implements IAuthRepository {
         LIMIT 1
         `,
       )
-      .get(tokenHash, ahoraIso, PERFILES_ACCESO.DOCENTE) as
-      | SesionActivaRow
+      .get(tokenHash, nowIso, ACCESS_ROLES.DOCENTE) as
+      | ActiveSessionRow
       | undefined;
 
     if (!row) {
@@ -198,13 +198,13 @@ export class AuthSqliteRepository implements IAuthRepository {
     }
 
     return {
-      sesionId: row.sesion_id,
-      docenteId: row.docente_id,
-      perfilAcceso: row.perfil_acceso,
+      sessionId: row.sesion_id,
+      teacherId: row.docente_id,
+      accessRole: row.perfil_acceso,
     };
   }
 
-  revocarSesionPorTokenHash(tokenHash: string, ahoraIso: string): boolean {
+  revokeSessionByTokenHash(tokenHash: string, nowIso: string): boolean {
     const db = this.databaseService.getConnection();
     const result = db
       .prepare(
@@ -214,7 +214,7 @@ export class AuthSqliteRepository implements IAuthRepository {
         WHERE token_hash = ? AND revocada_en IS NULL
         `,
       )
-      .run(ahoraIso, tokenHash);
+      .run(nowIso, tokenHash);
 
     return result.changes > 0;
   }

@@ -14,9 +14,9 @@ function runMigrateCli(): number {
         : 'Error de configuracion de DATABASE_PATH.';
     process.stderr.write(
       `${JSON.stringify({
-        operacion: 'db:migrate',
-        evento: 'configuracion_invalida',
-        motivo: message,
+        operation: 'db:migrate',
+        event: 'invalid_configuration',
+        reason: message,
       })}\n`,
     );
     return 1;
@@ -29,9 +29,9 @@ function runMigrateCli(): number {
     } catch {
       process.stderr.write(
         `${JSON.stringify({
-          operacion: 'db:migrate',
-          evento: 'base_no_disponible',
-          motivo: 'database_open_failed',
+          operation: 'db:migrate',
+          event: 'database_unavailable',
+          reason: 'database_open_failed',
         })}\n`,
       );
       return 1;
@@ -40,10 +40,10 @@ function runMigrateCli(): number {
     const result = runMigrations(db);
     process.stdout.write(
       `${JSON.stringify({
-        operacion: 'db:migrate',
+        operation: 'db:migrate',
         databasePath,
-        aplicadas: result.applied,
-        omitidas: result.skipped,
+        applied: result.applied,
+        omitted: result.skipped,
       })}\n`,
     );
     return 0;
@@ -52,9 +52,9 @@ function runMigrateCli(): number {
       error instanceof Error ? error.message : 'unexpected_migrate_error';
     process.stderr.write(
       `${JSON.stringify({
-        operacion: 'db:migrate',
-        evento: 'migracion_fallida',
-        motivo: safeReason,
+        operation: 'db:migrate',
+        event: 'migration_failed',
+        reason: safeReason,
       })}\n`,
     );
     return 1;

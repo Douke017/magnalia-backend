@@ -16,7 +16,7 @@ describe('validateAppEnv', () => {
     S3_SECRET_ACCESS_KEY: 'minio-secret-test',
   };
 
-  it('acepta configuracion valida en desarrollo HTTP con SESSION_COOKIE_SECURE=false', () => {
+  it('accepts valid HTTP development settings with SESSION_COOKIE_SECURE=false', () => {
     const config = validateAppEnv({
       ...baseValidEnv,
       SESSION_COOKIE_SECURE: 'false',
@@ -29,7 +29,7 @@ describe('validateAppEnv', () => {
     expect(config.swaggerEnabled).toBe(true);
   });
 
-  it('rechaza SESSION_COOKIE_SECURE=false en produccion o cuando el callback usa HTTPS', () => {
+  it('rejects SESSION_COOKIE_SECURE=false in production or for an HTTPS callback', () => {
     expect(() =>
       validateAppEnv({
         ...baseValidEnv,
@@ -58,7 +58,7 @@ describe('validateAppEnv', () => {
     expect(httpsDefault.sessionCookieSecure).toBe(true);
   });
 
-  it('falla en arranque si falta una credencial obligatoria de Google sin exponer otros secretos', () => {
+  it('fails startup when a required Google credential is missing without disclosing other secrets', () => {
     const secretPresent = 'SECRETO_CONFIDENCIAL_NO_MOSTRAR_999';
     const clientIdPresent = 'CLIENT_ID_CONFIDENCIAL_NO_MOSTRAR_888';
 
@@ -84,7 +84,7 @@ describe('validateAppEnv', () => {
     expect(caughtError?.message).not.toContain(clientIdPresent);
   });
 
-  it('rechaza valores invalidos para PORT y NODE_ENV', () => {
+  it('rejects invalid PORT and NODE_ENV values', () => {
     expect(() =>
       validateAppEnv({
         ...baseValidEnv,
@@ -100,7 +100,7 @@ describe('validateAppEnv', () => {
     ).toThrow(/NODE_ENV/);
   });
 
-  it('valida GOOGLE_REDIRECT_URI como URL absoluta y exige HTTPS en produccion o loopback en desarrollo', () => {
+  it('requires an absolute GOOGLE_REDIRECT_URI and HTTPS or development loopback', () => {
     expect(() =>
       validateAppEnv({
         ...baseValidEnv,
@@ -135,7 +135,7 @@ describe('validateAppEnv', () => {
     ).toThrow(/\/api\/auth\/google\/callback/);
   });
 
-  it('valida variables S3/MinIO obligatorias de forma fail-fast sin exponer secretos', () => {
+  it('validates required S3/MinIO settings without disclosing secrets', () => {
     const valid = validateAppEnv(baseValidEnv);
     expect(valid.s3Endpoint).toBe('http://localhost:9000');
     expect(valid.s3Bucket).toBe('magnalia-privado');

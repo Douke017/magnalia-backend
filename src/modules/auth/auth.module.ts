@@ -5,13 +5,13 @@ import { IDENTITY_PROVIDER_PORT } from './application/ports/identity-provider.po
 import { AuthSqliteRepository } from './infrastructure/auth.sqlite.repository.js';
 import { GoogleOidcAdapter } from './infrastructure/google-oidc.adapter.js';
 import { AuthController } from './presentation/auth.controller.js';
-import { DocenteAuthGuard } from './presentation/guards/docente-auth.guard.js';
+import { TeacherAuthGuard } from './presentation/guards/teacher-auth.guard.js';
 
 @Module({
   controllers: [AuthController],
   providers: [
     AuthService,
-    DocenteAuthGuard,
+    TeacherAuthGuard,
     {
       provide: AUTH_REPOSITORY_PORT,
       useClass: AuthSqliteRepository,
@@ -21,6 +21,6 @@ import { DocenteAuthGuard } from './presentation/guards/docente-auth.guard.js';
       useClass: GoogleOidcAdapter,
     },
   ],
-  exports: [AuthService, DocenteAuthGuard],
+  exports: [AuthService, TeacherAuthGuard],
 })
 export class AuthModule {}

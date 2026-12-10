@@ -1,10 +1,10 @@
 export interface SafeLogPayload {
-  operacion: string;
-  evento: string;
+  operation: string;
+  event: string;
   statusCode?: number;
-  motivo?: string;
-  puerto?: number;
-  proveedor?: string;
+  reason?: string;
+  port?: number;
+  provider?: string;
   errorName?: string;
   modelName?: string;
   code?: string;
@@ -28,27 +28,27 @@ export class SafeLogger {
   }
 
   private static buildEntry(
-    nivel: 'info' | 'warn' | 'error',
+    level: 'info' | 'warn' | 'error',
     payload: SafeLogPayload,
   ): Record<string, string | number> {
     const entry: Record<string, string | number> = {
       timestamp: new Date().toISOString(),
-      nivel,
-      operacion: payload.operacion,
-      evento: payload.evento,
+      level,
+      operation: payload.operation,
+      event: payload.event,
     };
 
     if (payload.statusCode !== undefined) {
       entry['statusCode'] = payload.statusCode;
     }
-    if (payload.motivo !== undefined) {
-      entry['motivo'] = payload.motivo;
+    if (payload.reason !== undefined) {
+      entry['reason'] = payload.reason;
     }
-    if (payload.puerto !== undefined) {
-      entry['puerto'] = payload.puerto;
+    if (payload.port !== undefined) {
+      entry['port'] = payload.port;
     }
-    if (payload.proveedor !== undefined) {
-      entry['proveedor'] = payload.proveedor;
+    if (payload.provider !== undefined) {
+      entry['provider'] = payload.provider;
     }
 
     for (const field of ['errorName', 'modelName', 'code', 'exitCode'] as const) {

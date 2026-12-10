@@ -13,10 +13,10 @@ async function bootstrap(): Promise<void> {
     await app.listen(config.port);
 
     SafeLogger.info({
-      operacion: 'bootstrap',
-      evento: 'servidor_iniciado',
-      puerto: config.port,
-      proveedor: 'google',
+      operation: 'bootstrap',
+      event: 'server_started',
+      port: config.port,
+      provider: 'google',
     });
   } catch (error) {
     const diagnostic =
@@ -25,9 +25,9 @@ async function bootstrap(): Promise<void> {
         : 'Error desconocido durante el arranque del servidor.';
 
     SafeLogger.error({
-      operacion: 'bootstrap',
-      evento: 'arranque_fallido',
-      motivo: diagnostic,
+      operation: 'bootstrap',
+      event: 'startup_failed',
+      reason: diagnostic,
     });
     process.exit(1);
   }

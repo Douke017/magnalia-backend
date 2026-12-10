@@ -1,0 +1,730 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type Database from 'better-sqlite3';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { configureApplication } from '../src/bootstrap.js';
+import {
+  DatabaseService,
+  openSqliteDatabase,
+} from '../src/database/database.service.js';
+import {
+  REGISTERED_MIGRATIONS,
+  runMigrations,
+} from '../src/database/migrator.js';
+import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../src/database/seed.js';
+import { IDENTITY_PROVIDER_PORT } from '../src/modules/auth/application/ports/identity-provider.port.js';
+import { BookletsWorkerService } from '../src/modules/booklets/application/booklets-worker.service.js';
+import {
+  BOOKLET_COMPARATOR,
+  BOOKLET_REPORT_STORAGE,
+  BOOKLET_PIPELINE_REPOSITORY,
+  BOOKLET_TRANSCRIBER,
+  type BookletReportStorage,
+  type BookletPipelineRepository,
+} from '../src/modules/booklets/application/ports/booklet-pipeline.port.js';
+import {
+  BOOKLETS_REPOSITORY_PORT,
+  type BookletsRepositoryPort,
+} from '../src/modules/booklets/application/ports/booklets-repository.port.js';
+import {
+  CONFIRM_BOOKLET_REPORT_OBJECT,
+  type ConfirmBookletReportObject,
+} from '../src/modules/booklets/infrastructure/booklet-pipeline.sqlite.repository.js';
+import { REFERENCE_SOLVER_PORT } from '../src/modules/exams/application/ports/reference-solver.port.js';
+import { ReferenceWorkerService } from '../src/modules/exams/application/reference-worker.service.js';
+import { ExamsSqliteRepository } from '../src/modules/exams/infrastructure/exams.sqlite.repository.js';
+import { REPORT_PDF_GENERATOR_PORT } from '../src/modules/reports/application/ports/report-pdf-generator.port.js';
+import { OBJECT_STORAGE_PORT } from '../src/storage/object-storage.port.js';
+import { ControlledComparison } from './doubles/controlled-comparison.js';
+import { ControlledIdentityProvider } from './doubles/controlled-identity-provider.js';
+import { ControlledReportCompiler } from './doubles/controlled-report-compiler.js';
+import { ControlledReferenceSolver } from './doubles/controlled-reference-solver.js';
+import { ControlledTranscription } from './doubles/controlled-transcription.js';
+import { InMemoryObjectStorage } from './doubles/in-memory-object-storage.js';
+import {
+  type OpenApiDocumentSpec,
+  validateResponseAgainstOpenApi,
+} from './helpers/openapi-validator.js';
+
+const section = SEED_IDS.sections.calculusA;
+const exams = `/api/paralelos/${section}/examenes`;
+const template =
+  '/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}';
+const candidate = JSON.parse(
+  readFileSync(
+    resolve(
+      '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
+    ),
+    'utf8',
+  ),
+) as OpenApiDocumentSpec;
+const pdf = Buffer.from(
+  '%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n',
+);
+const png = (marker: number) =>
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, marker]);
+
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((solve) => {
+    resolve = solve;
+  });
+  return { promise, resolve };
+}
+
+async function login(
+  app: INestApplication,
+  email: string = SEED_EMAILS.teacherOne,
+) {
+  const agent = request.agent(app.getHttpServer());
+  const signIn = await agent.get('/api/auth/google').expect(302);
+  const status = new URL(String(signIn.headers['location'])).searchParams.get(
+    'state',
+  );
+  expect(status).toBeTruthy();
+  await agent
+    .get('/api/auth/google/callback')
+    .query({ code: `test:${email}`, state: status })
+    .expect(302);
+  return agent;
+}
+
+describe('Booklet transcription, comparison, and PDF processing', () => {
+  let app: INestApplication | undefined;
+  let db: Database.Database;
+  let tempRoot: string;
+  let dbPath: string;
+  let item: string;
+  let enrollment: string;
+  let storage: InMemoryObjectStorage;
+  let transcriber: ControlledTranscription;
+  let comparator: ControlledComparison;
+  let solver: ControlledReferenceSolver;
+  let compiler: ControlledReportCompiler;
+  let objects: Map<string, string>;
+  let confirmed: string[];
+  let confirmResult: boolean;
+
+  const storeTemporaryReport: BookletReportStorage['storeTemporaryReport'] =
+    async (bookletId) => {
+      const id = randomUUID();
+      objects.set(id, bookletId);
+      return id;
+    };
+  const confirmObject: ConfirmBookletReportObject = (
+    connection,
+    { objectId, bookletId },
+  ) => {
+    expect(connection.inTransaction).toBe(true);
+    expect(objects.get(objectId)).toBe(bookletId);
+    if (confirmResult) confirmed.push(objectId);
+    return confirmResult;
+  };
+
+  async function mount(): Promise<INestApplication> {
+    const testing = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(IDENTITY_PROVIDER_PORT)
+      .useClass(ControlledIdentityProvider)
+      .overrideProvider(OBJECT_STORAGE_PORT)
+      .useValue(storage)
+      .overrideProvider(REFERENCE_SOLVER_PORT)
+      .useValue(solver)
+      .overrideProvider(BOOKLET_TRANSCRIBER)
+      .useValue(transcriber)
+      .overrideProvider(BOOKLET_COMPARATOR)
+      .useValue(comparator)
+      .overrideProvider(REPORT_PDF_GENERATOR_PORT)
+      .useValue(compiler)
+      .overrideProvider(BOOKLET_REPORT_STORAGE)
+      .useValue({ storeTemporaryReport })
+      .overrideProvider(CONFIRM_BOOKLET_REPORT_OBJECT)
+      .useValue(confirmObject)
+      .compile();
+    const nest = testing.createNestApplication({ logger: false });
+    configureApplication(nest);
+    await nest.init();
+    db = nest.get(DatabaseService).getConnection();
+    return nest;
+  }
+
+  function initialSteps() {
+    transcriber.pages.set(1, [
+      { ejercicio: '1', latex: '1+x = y', lectura: 'LEGIBLE' },
+      { ejercicio: '1', latex: '2+3=6', lectura: 'LEGIBLE' },
+    ]);
+    transcriber.pages.set(2, [
+      { ejercicio: '1', latex: 'x=z+1', lectura: 'LEGIBLE' },
+      { ejercicio: '1', latex: null, lectura: 'DUDOSA' },
+    ]);
+  }
+
+  async function receive(
+    maximum: number | null,
+    migrate = true,
+    pages = [1, 2],
+  ) {
+    const agent = await login(app!);
+    const create = agent
+      .post(exams)
+      .set('Idempotency-Key', randomUUID())
+      .field('elementoId', item)
+      .field('titulo', 'Examen sintético')
+      .attach('archivo', pdf, {
+        filename: 'enunciado.pdf',
+        contentType: 'application/pdf',
+      });
+    if (maximum !== null) create.field('puntajeMaximo', String(maximum));
+    const exam = await create.expect(202);
+    const examId = exam.body.id as string;
+    const upload = agent
+      .post(`${exams}/${examId}/cuadernillos`)
+      .set('Idempotency-Key', randomUUID())
+      .field('inscripcionId', enrollment);
+    for (const marker of pages) {
+      upload.attach('paginas', png(marker), {
+        filename: `hoja-${marker}.png`,
+        contentType: 'image/png',
+      });
+    }
+    const booklet = await upload.expect(202);
+    if (migrate) {
+      expect(runMigrations(db).applied).toEqual(['010', '011']);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    }
+    return {
+      agent,
+      examId,
+      id: booklet.body.id as string,
+      path: String(booklet.headers['location']),
+    };
+  }
+
+  function worker() {
+    return app!.get(BookletsWorkerService);
+  }
+
+  async function solveReference() {
+    solver.enqueue({
+      kind: 'COMPLETA',
+      ejercicios: [
+        { ejercicio: 'Ejercicio 1', pasos: [{ numero: 1, latex: 'x+1 = y' }] },
+      ],
+    });
+    expect(
+      await app!.get(ReferenceWorkerService).processNextJob(),
+    ).toMatchObject({ finalStatus: 'LISTA' });
+  }
+
+  beforeEach(async () => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'magnalia-pipeline-'));
+    dbPath = join(tempRoot, 'pruebas.sqlite');
+    item = randomUUID();
+    enrollment = randomUUID();
+    const initial = openSqliteDatabase(dbPath);
+    try {
+      runMigrations(
+        initial,
+        REGISTERED_MIGRATIONS.filter(({ version }) => version <= '009'),
+      );
+      seedDemoData(initial);
+      const now = new Date().toISOString();
+      initial
+        .prepare(
+          `INSERT INTO elemento_competencia (id, paralelo_id, nombre, nombre_norm, creado_en)
+        VALUES (?, ?, 'Integrales', 'integrales', ?)`,
+        )
+        .run(item, section, now);
+      initial
+        .prepare(
+          'INSERT INTO inscripcion (id, paralelo_id, persona_id, creado_en) VALUES (?, ?, ?, ?)',
+        )
+        .run(
+          enrollment,
+          section,
+          SEED_IDS.people.studentWithoutAccess,
+          now,
+        );
+    } finally {
+      initial.close();
+    }
+
+    const env = {
+      NODE_ENV: 'test',
+      PORT: '3000',
+      DATABASE_PATH: dbPath,
+      ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
+      SESSION_SECRET: 'secreto-sintetico-e2e-pipeline',
+      GOOGLE_CLIENT_ID: '000000000000-pipeline.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'GOCSPX-e2e-pipeline',
+      GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/auth/google/callback',
+      SESSION_COOKIE_SECURE: 'false',
+      FRONTEND_DIST_PATH: '',
+      SWAGGER_ENABLED: 'false',
+      S3_ENDPOINT: 'http://localhost:9000',
+      S3_BUCKET: 'magnalia-privado',
+      S3_ACCESS_KEY_ID: 'minio-e2e',
+      S3_SECRET_ACCESS_KEY: 'minio-e2e',
+      REFERENCE_MAX_ATTEMPTS: '3',
+      WORKER_LEASE_SECONDS: '30',
+    };
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    storage = new InMemoryObjectStorage();
+    transcriber = new ControlledTranscription();
+    comparator = new ControlledComparison();
+    solver = new ControlledReferenceSolver();
+    compiler = new ControlledReportCompiler();
+    objects = new Map();
+    confirmed = [];
+    confirmResult = true;
+    app = await mount();
+  });
+
+  afterEach(async () => {
+    try {
+      await app?.close();
+    } finally {
+      app = undefined;
+      vi.unstubAllEnvs();
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('retains the first page checkpoint on restart and rejects a write using the previous lease', async () => {
+    const booklet = await receive(100);
+    initialSteps();
+    const pageTwo = signal();
+    const previousOutput = signal();
+    transcriber.beforeResponding = (marker) => {
+      if (marker !== 2) return Promise.resolve();
+      pageTwo.resolve();
+      return previousOutput.promise;
+    };
+    const jobs = app!.get<BookletsRepositoryPort>(
+      BOOKLETS_REPOSITORY_PORT,
+    );
+    const claim = vi.spyOn(jobs, 'claimNextBookletJob');
+    const processInterrupted = worker()
+      .processNextJob()
+      .catch((error: unknown) => error);
+    try {
+      await pageTwo.promise;
+      const previous = claim.mock.results[0]?.value;
+      if (!previous) throw new Error('El worker no reclamó el cuadernillo.');
+      expect(
+        db
+          .prepare(
+            'SELECT numero, modelo FROM cuadernillo_transcripcion_pagina',
+          )
+          .all(),
+      ).toEqual([{ numero: 1, modelo: 'vision-controlada-v1' }]);
+      expect(solver.calls).toHaveLength(0);
+
+      await app!.close();
+      app = undefined;
+      app = await mount();
+      transcriber.beforeResponding = undefined;
+      db.prepare(
+        "UPDATE trabajo_cola SET lease_expira_en = '2000-01-01' WHERE recurso_id = ?",
+      ).run(booklet.id);
+      expect(await worker().processNextJob()).toMatchObject({
+        finalStatus: 'CONSOLIDADO',
+      });
+      const checkpoint = app.get<BookletPipelineRepository>(
+        BOOKLET_PIPELINE_REPOSITORY,
+      );
+      expect(
+        checkpoint.saveCheckpoint(
+          previous,
+          2,
+          { model: 'tardío', steps: [] },
+          new Date().toISOString(),
+        ),
+      ).toBe(false);
+      expect(transcriber.calls.map(({ bytes }) => bytes.at(-1))).toEqual([
+        1, 2, 2,
+      ]);
+      expect(
+        transcriber.calls.every(
+          (input) => Object.keys(input).sort().join() === 'bytes,mimeType',
+        ),
+      ).toBe(true);
+      expect(
+        checkpoint
+          .getTranscription(booklet.id)
+          .map(({ pagina: page, paso: step }) => [page, step]),
+      ).toEqual([
+        [1, 1],
+        [1, 2],
+        [2, 3],
+        [2, 4],
+      ]);
+      expect(
+        db
+          .prepare(
+            'SELECT count(*) AS n FROM trabajo_cola WHERE recurso_id = ?',
+          )
+          .get(booklet.id),
+      ).toEqual({ n: 1 });
+      const agent = await login(app);
+      await agent
+        .get(booklet.path)
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            id: booklet.id,
+            version: 1,
+            estado: 'ESPERA_REFERENCIA',
+          });
+        });
+    } finally {
+      previousOutput.resolve();
+      await processInterrupted;
+    }
+  });
+
+  it('resumes when the reference completes and retries PDF generation with stored observations and reading uncertainty', async () => {
+    const { agent, path, id } = await receive(100);
+    initialSteps();
+    comparator.proposedScore = 75;
+    expect(await worker().processNextJob()).toMatchObject({
+      finalStatus: 'CONSOLIDADO',
+    });
+    await agent
+      .get(path)
+      .expect(200)
+      .expect(({ body }) => expect(body.estado).toBe('ESPERA_REFERENCIA'));
+    expect(await worker().processNextJob()).toEqual({
+      processed: false,
+    });
+
+    await solveReference();
+    await agent
+      .get(path)
+      .expect(200)
+      .expect(({ body }) => expect(body.estado).toBe('COMPARANDO'));
+    expect(await worker().processNextJob()).toMatchObject({
+      finalStatus: 'CONSOLIDADO',
+    });
+
+    const before = (await agent.get(path).expect(200)).body;
+    expect(before.estado).toBe('GENERANDO_PDF');
+    expect(before.puntajeEstimado).toBeNull();
+    expect(
+      before.observaciones.map(
+        ({
+          pagina: page,
+          paso: step,
+          categoria: category,
+        }: {
+          pagina: number;
+          paso: number;
+          categoria: string;
+        }) => [page, step, category],
+      ),
+    ).toEqual([
+      [2, 4, 'DUDA_DE_LECTURA'],
+      [1, 2, 'ERROR_SUSTENTADO'],
+      [2, 3, 'PROCEDIMIENTO_POR_REVISAR'],
+    ]);
+    expect(before.observaciones[0].detalle).toContain('en la página indicada');
+    expect(before.transcripcion[3]).toEqual({
+      ejercicio: '1',
+      pagina: 2,
+      paso: 4,
+      latex: null,
+      lectura: 'DUDOSA',
+    });
+    expect(
+      db
+        .prepare(
+          'SELECT modelo_comparacion, referencia_comparada_id FROM cuadernillo WHERE id = ?',
+        )
+        .get(id),
+    ).toMatchObject({
+      modelo_comparacion: 'aritmetica-exacta-v2',
+      referencia_comparada_id: expect.any(String),
+    });
+
+    compiler.failNext = true;
+    expect(await worker().processNextJob()).toMatchObject({
+      finalStatus: 'FALLIDO',
+    });
+    const failure = (await agent.get(path).expect(200)).body;
+    expect(failure).toMatchObject({
+      estado: 'FALLIDO',
+      informeDisponible: false,
+      incidencia: [{ codigo: 'COMPILACION_FALLIDA', reintentable: true }],
+      transcripcion: before.transcripcion,
+      observaciones: before.observaciones,
+    });
+    expect(objects.size).toBe(0);
+    const other = await login(app!, SEED_EMAILS.teacherTwo);
+    await other.post(path + '/reintentos').expect(404);
+
+    for (let i = 0; i < 2; i++) {
+      await agent
+        .post(path + '/reintentos')
+        .expect(202)
+        .expect('Location', path)
+        .expect(({ body }) => expect(body.estado).toBe('GENERANDO_PDF'));
+    }
+    expect(await worker().processNextJob()).toMatchObject({
+      finalStatus: 'CONSOLIDADO',
+    });
+    const ready = await agent.get(path).expect(200);
+    expect(ready.body).toMatchObject({
+      estado: 'LISTO',
+      informeDisponible: true,
+      puntajeEstimado: null,
+      incidencia: [{ codigo: 'LECTURA_DUDOSA', reintentable: false }],
+      transcripcion: before.transcripcion,
+      observaciones: before.observaciones,
+    });
+    expect(
+      validateResponseAgainstOpenApi({
+        doc: candidate,
+        method: 'get',
+        routePath: template,
+        statusCode: 200,
+        body: ready.body,
+      }),
+    ).toEqual([]);
+    expect(transcriber.calls).toHaveLength(2);
+    expect(comparator.calls).toHaveLength(1);
+    expect(compiler.calls[0]).toEqual(compiler.calls[1]);
+    expect(confirmed).toHaveLength(1);
+    await other.get(path).expect(404);
+    await agent.post(path + '/reintentos').expect(409);
+  });
+
+  it('closes an incomplete reference and records the issue in one transaction', async () => {
+    const { agent, path, examId, id } = await receive(100);
+    initialSteps();
+    await worker().processNextJob();
+    const repo = new ExamsSqliteRepository(app!.get(DatabaseService));
+    const current = repo.claimNextReferenceJob(
+      new Date().toISOString(),
+      30,
+    )!;
+    const data = {
+      jobId: current.jobId,
+      leaseToken: current.leaseToken,
+      examId,
+      mensaje: 'Enunciado sintético incompleto',
+      nowIso: new Date().toISOString(),
+    };
+    db.exec(`CREATE TEMP TRIGGER salida_bloqueada BEFORE UPDATE OF estado ON cuadernillo
+      WHEN NEW.estado = 'REQUIERE_REVISION' BEGIN SELECT RAISE(ABORT, 'Bloqueo sintético'); END;`);
+    expect(() => repo.markReferenceJobIncomplete(data)).toThrow(
+      'Bloqueo sintético',
+    );
+    expect(
+      db
+        .prepare('SELECT estado_referencia FROM examen WHERE id = ?')
+        .get(examId),
+    ).toEqual({ estado_referencia: 'PROCESANDO' });
+    expect(
+      db
+        .prepare('SELECT estado FROM trabajo_cola WHERE recurso_id = ?')
+        .get(id),
+    ).toEqual({ estado: 'COMPLETADO' });
+    db.exec('DROP TRIGGER salida_bloqueada');
+    expect(repo.markReferenceJobIncomplete(data)).toBe(true);
+    await agent
+      .get(path)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({
+          estado: 'REQUIERE_REVISION',
+          informeDisponible: false,
+          incidencia: [
+            { codigo: 'REFERENCIA_INCOMPLETA', reintentable: false },
+          ],
+        });
+      });
+    expect(await worker().processNextJob()).toEqual({
+      processed: false,
+    });
+    expect(comparator.calls).toHaveLength(0);
+    await agent.post(path + '/reintentos').expect(409);
+  });
+
+  async function failReferenceAttempt(
+    { agent, examId }: Awaited<ReturnType<typeof receive>>,
+    statusRetry: 202 | 409,
+  ) {
+    solver.enqueue({ kind: 'DEPENDENCIA_TEMPORAL' });
+    expect(
+      await app!.get(ReferenceWorkerService).processNextJob(),
+    ).toMatchObject({ finalStatus: 'FALLIDA' });
+    const attempt = await agent
+      .post(`${exams}/${examId}/reintentos`)
+      .expect(statusRetry);
+    if (statusRetry === 409) {
+      expect(attempt.body.codigo).toBe('REINTENTO_NO_DISPONIBLE');
+    }
+  }
+
+  async function assertReviewAfterReferenceFailure(
+    { agent, path, id }: Awaited<ReturnType<typeof receive>>,
+  ) {
+    const detail = await agent.get(path).expect(200);
+    expect(detail.body).toMatchObject({
+      estado: 'REQUIERE_REVISION',
+      informeDisponible: false,
+      observaciones: [],
+      puntajeEstimado: null,
+      incidencia: [{
+        codigo: 'REFERENCIA_INCOMPLETA',
+        mensaje: 'La solucion de referencia no pudo completarse y el cuadernillo requiere revision docente.',
+        reintentable: false,
+      }],
+    });
+    expect(detail.body.transcripcion).toHaveLength(4);
+    expect(db.prepare(
+      'SELECT estado, ultimo_error_codigo, lease_token FROM trabajo_cola WHERE recurso_id = ?',
+    ).get(id)).toEqual({
+      estado: 'REQUIERE_REVISION',
+      ultimo_error_codigo: 'REFERENCIA_INCOMPLETA',
+      lease_token: null,
+    });
+    await agent.post(path + '/reintentos').expect(409).expect(({ body }) => {
+      expect(body.codigo).toBe('REINTENTO_NO_DISPONIBLE');
+    });
+    expect(await worker().processNextJob()).toEqual({ processed: false });
+  }
+
+  it('moves a waiting booklet to review when the last reference attempt fails', async () => {
+    const booklet = await receive(100);
+    initialSteps();
+    await worker().processNextJob();
+    await failReferenceAttempt(booklet, 202);
+    await booklet.agent.get(booklet.path).expect(200).expect(({ body }) => {
+      expect(body.estado).toBe('ESPERA_REFERENCIA');
+    });
+    await failReferenceAttempt(booklet, 202);
+    await failReferenceAttempt(booklet, 409);
+    await assertReviewAfterReferenceFailure(booklet);
+  });
+
+  it('moves a waiting booklet to review when the final reference lease expires', async () => {
+    const booklet = await receive(100);
+    initialSteps();
+    await worker().processNextJob();
+    await failReferenceAttempt(booklet, 202);
+    await failReferenceAttempt(booklet, 202);
+
+    const repo = new ExamsSqliteRepository(app!.get(DatabaseService));
+    const claimedAt = Date.now() + 1_000;
+    const last = repo.claimNextReferenceJob(
+      new Date(claimedAt).toISOString(), 1,
+    );
+    expect(last).toMatchObject({
+      examId: booklet.examId,
+      attempts: 3,
+      maxAttempts: 3,
+    });
+    expect(repo.claimNextReferenceJob(
+      new Date(claimedAt + 1_000).toISOString(), 1,
+    )).toBeNull();
+    await booklet.agent
+      .post(`${exams}/${booklet.examId}/reintentos`)
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('REINTENTO_NO_DISPONIBLE'));
+    await assertReviewAfterReferenceFailure(booklet);
+  });
+
+  it('retains a transcription that completes after terminal reference failure', async () => {
+    const booklet = await receive(100);
+    initialSteps();
+    const pageTwo = signal();
+    const finish = signal();
+    transcriber.beforeResponding = async (marker) => {
+      if (marker === 2) {
+        pageTwo.resolve();
+        await finish.promise;
+      }
+    };
+    const process = worker().processNextJob();
+    try {
+      await pageTwo.promise;
+      await failReferenceAttempt(booklet, 202);
+      await failReferenceAttempt(booklet, 202);
+      await failReferenceAttempt(booklet, 409);
+      await booklet.agent.get(booklet.path).expect(200).expect(({ body }) => {
+        expect(body.estado).toBe('TRANSCRIBIENDO');
+      });
+    } finally {
+      finish.resolve();
+      await process;
+    }
+    await assertReviewAfterReferenceFailure(booklet);
+  });
+
+  it('upgrades from 009 with legacy analysis and leaves the estimate unset without a scale or object confirmation', async () => {
+    const { agent, path, id, examId } = await receive(null, false, [1]);
+    await solveReference();
+    const repo = app!.get<BookletsRepositoryPort>(
+      BOOKLETS_REPOSITORY_PORT,
+    );
+    const lease = repo.claimNextBookletJob(
+      new Date().toISOString(),
+      30,
+    )!;
+    expect(
+      repo.finalizeBookletTranscription({
+        ...lease,
+        bookletId: id,
+        examId,
+        nowIso: new Date().toISOString(),
+        transcripcion: [
+          {
+            ejercicio: '1',
+            pagina: 1,
+            paso: 1,
+            latex: '1+x=y',
+            lectura: 'LEGIBLE',
+          },
+        ],
+      }),
+    ).toBe(true);
+    db.prepare(
+      "UPDATE cuadernillo SET estado = 'ESPERA_REFERENCIA' WHERE id = ?",
+    ).run(id);
+    expect(runMigrations(db).applied).toEqual(['010', '011']);
+    expect(runMigrations(db)).toEqual({
+      applied: [],
+      skipped: REGISTERED_MIGRATIONS.map(({ version }) => version),
+    });
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    comparator.proposedScore = 50;
+    await agent
+      .get(path)
+      .expect(200)
+      .expect(({ body }) => expect(body.estado).toBe('COMPARANDO'));
+    await worker().processNextJob();
+    confirmResult = false;
+    expect(await worker().processNextJob()).toMatchObject({
+      finalStatus: 'DESCARTADO',
+    });
+    await agent
+      .get(path)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          estado: 'GENERANDO_PDF',
+          puntajeMaximo: null,
+          puntajeEstimado: null,
+          informeDisponible: false,
+        }),
+      );
+    expect(transcriber.calls).toHaveLength(0);
+    expect(confirmed).toHaveLength(0);
+  });
+});

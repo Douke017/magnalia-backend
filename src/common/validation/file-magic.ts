@@ -9,21 +9,21 @@ export type DetectedMagicType =
   | 'application/zip'
   | null;
 
-export type EnunciadoMimeType = 'application/pdf' | 'image/jpeg' | 'image/png';
-export type PaginaMimeType = 'image/jpeg' | 'image/png';
+export type StatementMimeType = 'application/pdf' | 'image/jpeg' | 'image/png';
+export type PageMimeType = 'image/jpeg' | 'image/png';
 
-export const ENUNCIADO_MAX_FILE_BYTES = 16 * 1024 * 1024;
-export const CUADERNILLO_MAX_PAGINAS = 10;
-export const CUADERNILLO_MAX_FOTO_BYTES = 8 * 1024 * 1024;
-export const CUADERNILLO_MAX_LOTE_BYTES = 48 * 1024 * 1024;
+export const STATEMENT_MAX_FILE_BYTES = 16 * 1024 * 1024;
+export const BOOKLET_MAX_PAGES = 10;
+export const BOOKLET_MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+export const BOOKLET_MAX_BATCH_BYTES = 48 * 1024 * 1024;
 
-const ALLOWED_ENUNCIADO_MIMES = new Set<string>([
+const ALLOWED_STATEMENT_MIMES = new Set<string>([
   'application/pdf',
   'image/jpeg',
   'image/png',
 ]);
 
-const ALLOWED_PAGINA_MIMES = new Set<string>(['image/jpeg', 'image/png']);
+const ALLOWED_PAGE_MIMES = new Set<string>(['image/jpeg', 'image/png']);
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
@@ -65,10 +65,10 @@ export function detectBinaryMagicType(headerBytes: Buffer): DetectedMagicType {
   return null;
 }
 
-export type InspectedEnunciadoFileResult =
+export type InspectedStatementFileResult =
   | {
       readonly ok: true;
-      readonly mimeType: EnunciadoMimeType;
+      readonly mimeType: StatementMimeType;
       readonly sizeBytes: number;
       readonly sha256: string;
     }
@@ -77,10 +77,10 @@ export type InspectedEnunciadoFileResult =
       readonly reason: 'TOO_LARGE' | 'INVALID_TYPE';
     };
 
-export type InspectedPaginaFileResult =
+export type InspectedPageFileResult =
   | {
       readonly ok: true;
-      readonly mimeType: PaginaMimeType;
+      readonly mimeType: PageMimeType;
       readonly sizeBytes: number;
       readonly sha256: string;
     }
@@ -110,14 +110,14 @@ async function computeFileSha256(filePath: string): Promise<string> {
   });
 }
 
-function isEnunciadoMimeType(
+function isStatementMimeType(
   value: DetectedMagicType,
-): value is EnunciadoMimeType {
-  return value !== null && ALLOWED_ENUNCIADO_MIMES.has(value);
+): value is StatementMimeType {
+  return value !== null && ALLOWED_STATEMENT_MIMES.has(value);
 }
 
-function isPaginaMimeType(value: DetectedMagicType): value is PaginaMimeType {
-  return value !== null && ALLOWED_PAGINA_MIMES.has(value);
+function isPageMimeType(value: DetectedMagicType): value is PageMimeType {
+  return value !== null && ALLOWED_PAGE_MIMES.has(value);
 }
 
 async function readHeaderBytes(filePath: string): Promise<Buffer> {
@@ -138,11 +138,11 @@ async function readHeaderBytes(filePath: string): Promise<Buffer> {
   return headerBuffer.subarray(0, bytesRead);
 }
 
-export async function inspectEnunciadoFile(
+export async function inspectStatementFile(
   filePath: string,
   declaredMimeType: string | undefined,
-  maxBytes: number = ENUNCIADO_MAX_FILE_BYTES,
-): Promise<InspectedEnunciadoFileResult> {
+  maxBytes: number = STATEMENT_MAX_FILE_BYTES,
+): Promise<InspectedStatementFileResult> {
   const fileStat = await stat(filePath);
   if (fileStat.size > maxBytes) {
     return { ok: false, reason: 'TOO_LARGE' };
@@ -152,12 +152,12 @@ export async function inspectEnunciadoFile(
   }
 
   const normalizedMime = normalizeDeclaredMime(declaredMimeType);
-  if (!ALLOWED_ENUNCIADO_MIMES.has(normalizedMime)) {
+  if (!ALLOWED_STATEMENT_MIMES.has(normalizedMime)) {
     return { ok: false, reason: 'INVALID_TYPE' };
   }
 
   const detected = detectBinaryMagicType(await readHeaderBytes(filePath));
-  if (!isEnunciadoMimeType(detected) || detected !== normalizedMime) {
+  if (!isStatementMimeType(detected) || detected !== normalizedMime) {
     return { ok: false, reason: 'INVALID_TYPE' };
   }
 
@@ -170,11 +170,11 @@ export async function inspectEnunciadoFile(
   };
 }
 
-export async function inspectPaginaFile(
+export async function inspectPageFile(
   filePath: string,
   declaredMimeType: string | undefined,
-  maxBytes: number = CUADERNILLO_MAX_FOTO_BYTES,
-): Promise<InspectedPaginaFileResult> {
+  maxBytes: number = BOOKLET_MAX_PHOTO_BYTES,
+): Promise<InspectedPageFileResult> {
   const fileStat = await stat(filePath);
   if (fileStat.size > maxBytes) {
     return { ok: false, reason: 'TOO_LARGE' };
@@ -184,12 +184,12 @@ export async function inspectPaginaFile(
   }
 
   const normalizedMime = normalizeDeclaredMime(declaredMimeType);
-  if (!ALLOWED_PAGINA_MIMES.has(normalizedMime)) {
+  if (!ALLOWED_PAGE_MIMES.has(normalizedMime)) {
     return { ok: false, reason: 'INVALID_TYPE' };
   }
 
   const detected = detectBinaryMagicType(await readHeaderBytes(filePath));
-  if (!isPaginaMimeType(detected) || detected !== normalizedMime) {
+  if (!isPageMimeType(detected) || detected !== normalizedMime) {
     return { ok: false, reason: 'INVALID_TYPE' };
   }
 

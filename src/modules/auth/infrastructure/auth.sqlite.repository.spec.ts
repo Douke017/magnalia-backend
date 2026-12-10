@@ -12,7 +12,7 @@ import { runMigrations } from '../../../database/migrator.js';
 import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../../../database/seed.js';
 import { AuthSqliteRepository } from './auth.sqlite.repository.js';
 
-describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIngresoDocente)', () => {
+describe('AuthSqliteRepository case-insensitive index and sign-in transaction', () => {
   let tempDir: string;
   let moduleRef: TestingModule;
   let repository: AuthSqliteRepository;
@@ -59,7 +59,7 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('usa el indice unico de correo_universitario (SEARCH persona USING INDEX) y confirma ingresos con variantes en mayusculas', () => {
+  it('uses the unique university email index and accepts case variants during sign-in', () => {
     const db = databaseService.getConnection();
     const planRows = db
       .prepare(
@@ -71,7 +71,7 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
         LIMIT 1
         `,
       )
-      .all(SEED_EMAILS.docenteUno) as Array<{ detail: string }>;
+      .all(SEED_EMAILS.teacherOne) as Array<{ detail: string }>;
 
     const planText = planRows.map((row) => row.detail).join('\n');
     expect(planText).toMatch(/SEARCH persona USING INDEX/i);
@@ -80,8 +80,8 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
     const nowIso = new Date().toISOString();
     const expiresAtIso = new Date(Date.now() + 3600_000).toISOString();
 
-    const upperResult = repository.confirmarIngresoDocente({
-      correoUniversitario: SEED_EMAILS.docenteUno.toUpperCase(),
+    const upperResult = repository.confirmTeacherSignIn({
+      universityEmail: SEED_EMAILS.teacherOne.toUpperCase(),
       googleSub: 'sub-ana-001',
       newSessionId: randomUUID(),
       newSessionTokenHash: 'hash-upper-1',
@@ -90,11 +90,11 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
     });
     expect(upperResult).toEqual({
       ok: true,
-      docenteId: SEED_IDS.personas.docenteUno,
+      teacherId: SEED_IDS.people.teacherOne,
     });
 
-    const mixedResult = repository.confirmarIngresoDocente({
-      correoUniversitario: 'AnA.MaRtInEz@UcB.eDu.Bo',
+    const mixedResult = repository.confirmTeacherSignIn({
+      universityEmail: 'AnA.MaRtInEz@UcB.eDu.Bo',
       googleSub: 'sub-ana-001',
       existingSessionTokenHash: 'hash-upper-1',
       newSessionId: randomUUID(),
@@ -104,17 +104,17 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
     });
     expect(mixedResult).toEqual({
       ok: true,
-      docenteId: SEED_IDS.personas.docenteUno,
+      teacherId: SEED_IDS.people.teacherOne,
     });
   });
 
-  it('depura estados OAuth vencidos al crear uno nuevo y consume atomicamente una sola vez con UPDATE RETURNING', () => {
+  it('prunes expired OAuth states on creation and consumes each state once with UPDATE RETURNING', () => {
     const expiredIso = new Date(Date.now() - 60_000).toISOString();
     const futureIso = new Date(Date.now() + 300_000).toISOString();
     const nowIso = new Date().toISOString();
 
-    repository.crearEstadoOauth('estado-expirado', 'nonce-exp', expiredIso);
-    repository.crearEstadoOauth('estado-vigente', 'nonce-ok', futureIso);
+    repository.createOAuthState('estado-expirado', 'nonce-exp', expiredIso);
+    repository.createOAuthState('estado-vigente', 'nonce-ok', futureIso);
 
     const remaining = databaseService
       .getConnection()
@@ -122,9 +122,9 @@ describe('AuthSqliteRepository (indice COLLATE NOCASE y camino real confirmarIng
       .all() as Array<{ estado: string }>;
     expect(remaining).toEqual([{ estado: 'estado-vigente' }]);
 
-    expect(repository.consumirEstadoOauth('estado-vigente', nowIso)).toEqual({
+    expect(repository.consumeOAuthState('estado-vigente', nowIso)).toEqual({
       nonce: 'nonce-ok',
     });
-    expect(repository.consumirEstadoOauth('estado-vigente', nowIso)).toBeNull();
+    expect(repository.consumeOAuthState('estado-vigente', nowIso)).toBeNull();
   });
 });

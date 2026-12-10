@@ -2,31 +2,31 @@ import type Database from 'better-sqlite3';
 import { runImmediateTransaction } from './database.service.js';
 import {
   type Migration,
-  migration001OfertaAcademicaYSesiones,
-} from './migrations/001_oferta_academica_y_sesiones.js';
-import { migration002ClavesNoNulasYFormatoUuid } from './migrations/002_claves_no_nulas_y_formato_uuid.js';
-import { migration003NormalizarUuidCanonico } from './migrations/003_normalizar_uuid_canonico.js';
-import { migration004BaseAcademicaYNomina } from './migrations/004_base_academica_y_nomina.js';
-import { migration005EnunciadosYReferencias } from './migrations/005_enunciados_y_referencias.js';
-import { migration006SemestreVigente } from './migrations/006_semestre_vigente.js';
-import { migration007ReconciliacionAtomica } from './migrations/007_reconciliacion_atomica.js';
-import { migration008CuadernillosYPaginas } from './migrations/008_cuadernillos_y_paginas.js';
-import { migration009ReservaLoteObjetos } from './migrations/009_reserva_lote_objetos.js';
-import { migration010ProcesoCuadernillos } from './migrations/010_proceso_cuadernillos.js';
-import { migration011InformesCuadernillo } from './migrations/011_informes_cuadernillo.js';
+  migration001AcademicOfferAndSessions,
+} from './migrations/001_academic_offer_and_sessions.js';
+import { migration002NonNullKeysAndUuidFormat } from './migrations/002_non_null_keys_and_uuid_format.js';
+import { migration003CanonicalUuids } from './migrations/003_canonical_uuids.js';
+import { migration004AcademicSetupAndRoster } from './migrations/004_academic_setup_and_roster.js';
+import { migration005StatementsAndReferences } from './migrations/005_statements_and_references.js';
+import { migration006CurrentTerm } from './migrations/006_current_term.js';
+import { migration007AtomicReconciliation } from './migrations/007_atomic_reconciliation.js';
+import { migration008BookletsAndPages } from './migrations/008_booklets_and_pages.js';
+import { migration009ObjectBatchReservation } from './migrations/009_object_batch_reservation.js';
+import { migration010BookletProcessing } from './migrations/010_booklet_processing.js';
+import { migration011BookletReports } from './migrations/011_booklet_reports.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
-  migration001OfertaAcademicaYSesiones,
-  migration002ClavesNoNulasYFormatoUuid,
-  migration003NormalizarUuidCanonico,
-  migration004BaseAcademicaYNomina,
-  migration005EnunciadosYReferencias,
-  migration006SemestreVigente,
-  migration007ReconciliacionAtomica,
-  migration008CuadernillosYPaginas,
-  migration009ReservaLoteObjetos,
-  migration010ProcesoCuadernillos,
-  migration011InformesCuadernillo,
+  migration001AcademicOfferAndSessions,
+  migration002NonNullKeysAndUuidFormat,
+  migration003CanonicalUuids,
+  migration004AcademicSetupAndRoster,
+  migration005StatementsAndReferences,
+  migration006CurrentTerm,
+  migration007AtomicReconciliation,
+  migration008BookletsAndPages,
+  migration009ObjectBatchReservation,
+  migration010BookletProcessing,
+  migration011BookletReports,
 ];
 
 export interface MigrationRunResult {

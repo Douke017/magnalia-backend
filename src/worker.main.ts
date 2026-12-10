@@ -2,8 +2,8 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
 import { SafeLogger } from './common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from './config/app.config.js';
-import { CuadernillosWorkerService } from './modules/cuadernillos/application/cuadernillos-worker.service.js';
-import { ReferenciaWorkerService } from './modules/examenes/application/referencia-worker.service.js';
+import { BookletsWorkerService } from './modules/booklets/application/booklets-worker.service.js';
+import { ReferenceWorkerService } from './modules/exams/application/reference-worker.service.js';
 
 const RECONCILE_EVERY_MS = 60_000;
 
@@ -30,8 +30,8 @@ async function runWorker(): Promise<void> {
   });
 
   const config = app.get<AppConfig>(APP_CONFIG_KEY);
-  const referencias = app.get(ReferenciaWorkerService);
-  const cuadernillos = app.get(CuadernillosWorkerService);
+  const references = app.get(ReferenceWorkerService);
+  const booklets = app.get(BookletsWorkerService);
 
   const stopController = new AbortController();
   const requestStop = () => {
@@ -43,8 +43,8 @@ async function runWorker(): Promise<void> {
   process.on('SIGTERM', requestStop);
 
   SafeLogger.info({
-    operacion: 'worker.bootstrap',
-    evento: 'trabajador_iniciado',
+    operation: 'worker.bootstrap',
+    event: 'worker_started',
   });
 
   let lastReconcileAt = 0;
@@ -57,37 +57,37 @@ async function runWorker(): Promise<void> {
         nowMs - lastReconcileAt >= RECONCILE_EVERY_MS
       ) {
         lastReconcileAt = nowMs;
-        const cleaned = await referencias.reconciliarObjetosPendientes();
+        const cleaned = await references.reconcilePendingObjects();
         if (cleaned > 0) {
           SafeLogger.info({
-            operacion: 'worker.reconciliacion',
-            evento: 'objetos_pendientes_limpiados',
-            motivo: `cleaned=${cleaned}`,
+            operation: 'worker.reconciliation',
+            event: 'pending_objects_cleaned',
+            reason: `cleaned=${cleaned}`,
           });
         }
       }
 
-      const referencia = await referencias.procesarSiguienteTrabajo();
-      if (referencia.procesado) {
+      const reference = await references.processNextJob();
+      if (reference.processed) {
         SafeLogger.info({
-          operacion: 'worker.referencia',
-          evento: 'trabajo_procesado',
-          motivo: referencia.estadoFinal,
+          operation: 'worker.reference',
+          event: 'job_processed',
+          reason: reference.finalStatus,
         });
       }
 
       if (stopController.signal.aborted) break;
 
-      const cuadernillo = await cuadernillos.procesarSiguienteTrabajo();
-      if (cuadernillo.procesado) {
+      const booklet = await booklets.processNextJob();
+      if (booklet.processed) {
         SafeLogger.info({
-          operacion: 'worker.cuadernillo',
-          evento: 'trabajo_procesado',
-          motivo: cuadernillo.estadoFinal,
+          operation: 'worker.booklet',
+          event: 'job_processed',
+          reason: booklet.finalStatus,
         });
       }
 
-      if (!referencia.procesado && !cuadernillo.procesado) {
+      if (!reference.processed && !booklet.processed) {
         await sleepUntilOrAbort(
           config.workerPollIntervalMs,
           stopController.signal,
@@ -107,9 +107,9 @@ runWorker().catch((error: unknown) => {
       ? error.message
       : 'Error desconocido en el trabajador de procesamiento.';
   SafeLogger.error({
-    operacion: 'worker.bootstrap',
-    evento: 'trabajador_fallido',
-    motivo: diagnostic,
+    operation: 'worker.bootstrap',
+    event: 'worker_failed',
+    reason: diagnostic,
   });
   process.exit(1);
 });

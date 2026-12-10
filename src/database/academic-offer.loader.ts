@@ -1,11 +1,11 @@
 import type Database from 'better-sqlite3';
 import {
-  PERFILES_ACCESO,
-  type PerfilAcceso,
+  ACCESS_ROLES,
+  type AccessRole,
 } from '../common/constants/app.constants.js';
 import {
   normalizeComparisonKey,
-  normalizeMateriaCodigo,
+  normalizeSubjectCode,
 } from '../common/validation/academic-normalization.js';
 import { assertValidUuid } from '../common/validation/uuid.js';
 
@@ -45,70 +45,70 @@ export class AcademicOfferConflictError extends Error {
   }
 }
 
-export interface PersonaOfertaInput {
+export interface PersonOfferInput {
   readonly id: string;
-  readonly correoUniversitario: string;
-  readonly nombreCompleto: string;
+  readonly universityEmail: string;
+  readonly fullName: string;
   readonly ci: string | null;
-  readonly perfilAcceso: PerfilAcceso;
-  readonly creadoEn: string;
+  readonly accessRole: AccessRole;
+  readonly createdAt: string;
 }
 
-export interface MateriaOfertaInput {
+export interface SubjectOfferInput {
   readonly id: string;
-  readonly codigo: string;
-  readonly nombre: string;
+  readonly code: string;
+  readonly name: string;
 }
 
-export interface SemestreOfertaInput {
+export interface TermOfferInput {
   readonly id: string;
-  readonly periodo: string;
-  readonly vigente?: boolean;
+  readonly period: string;
+  readonly current?: boolean;
 }
 
-export interface ParaleloOfertaInput {
+export interface SectionOfferInput {
   readonly id: string;
-  readonly materiaId: string;
-  readonly semestreId: string;
-  readonly docenteId: string;
-  readonly designacion: string;
+  readonly subjectId: string;
+  readonly termId: string;
+  readonly teacherId: string;
+  readonly designation: string;
 }
 
-export interface OfertaAcademicaDataset {
-  readonly personas: readonly PersonaOfertaInput[];
-  readonly materias: readonly MateriaOfertaInput[];
-  readonly semestres: readonly SemestreOfertaInput[];
-  readonly paralelos: readonly ParaleloOfertaInput[];
+export interface AcademicOfferDataset {
+  readonly people: readonly PersonOfferInput[];
+  readonly subjects: readonly SubjectOfferInput[];
+  readonly terms: readonly TermOfferInput[];
+  readonly sections: readonly SectionOfferInput[];
 }
 
 export interface SeedSummary {
-  personas: number;
-  materias: number;
-  semestres: number;
-  paralelos: number;
+  people: number;
+  subjects: number;
+  terms: number;
+  sections: number;
 }
 
-interface ExistingPersonaRow {
+interface ExistingPersonRow {
   id: string;
   correo_universitario: string;
   nombre_completo: string;
   ci: string | null;
-  perfil_acceso: PerfilAcceso;
+  perfil_acceso: AccessRole;
 }
 
-interface ExistingMateriaRow {
+interface ExistingSubjectRow {
   id: string;
   codigo: string;
   nombre: string;
 }
 
-interface ExistingSemestreRow {
+interface ExistingTermRow {
   id: string;
   periodo: string;
   vigente: number;
 }
 
-interface ExistingParaleloRow {
+interface ExistingSectionRow {
   id: string;
   materia_id: string;
   semestre_id: string;
@@ -116,30 +116,30 @@ interface ExistingParaleloRow {
   designacion: string;
 }
 
-function validateDatasetUuids(dataset: OfertaAcademicaDataset): void {
-  dataset.personas.forEach((persona, index) => {
-    assertValidUuid(persona.id, `persona[fila=${index + 1}].id`);
+function validateDatasetUuids(dataset: AcademicOfferDataset): void {
+  dataset.people.forEach((person, index) => {
+    assertValidUuid(person.id, `persona[fila=${index + 1}].id`);
   });
-  dataset.materias.forEach((materia, index) => {
-    assertValidUuid(materia.id, `materia[fila=${index + 1}].id`);
+  dataset.subjects.forEach((subject, index) => {
+    assertValidUuid(subject.id, `materia[fila=${index + 1}].id`);
   });
-  dataset.semestres.forEach((semestre, index) => {
-    assertValidUuid(semestre.id, `semestre[fila=${index + 1}].id`);
+  dataset.terms.forEach((term, index) => {
+    assertValidUuid(term.id, `semestre[fila=${index + 1}].id`);
   });
-  dataset.paralelos.forEach((paralelo, index) => {
-    assertValidUuid(paralelo.id, `paralelo[fila=${index + 1}].id`);
-    assertValidUuid(paralelo.materiaId, `paralelo[fila=${index + 1}].materiaId`);
+  dataset.sections.forEach((section, index) => {
+    assertValidUuid(section.id, `paralelo[fila=${index + 1}].id`);
+    assertValidUuid(section.subjectId, `paralelo[fila=${index + 1}].materiaId`);
     assertValidUuid(
-      paralelo.semestreId,
+      section.termId,
       `paralelo[fila=${index + 1}].semestreId`,
     );
-    assertValidUuid(paralelo.docenteId, `paralelo[fila=${index + 1}].docenteId`);
+    assertValidUuid(section.teacherId, `paralelo[fila=${index + 1}].docenteId`);
   });
 }
 
-function reconcilePersonas(
+function reconcilePeople(
   db: Database.Database,
-  personas: readonly PersonaOfertaInput[],
+  people: readonly PersonOfferInput[],
 ): void {
   const findConflict = db.prepare(`
     SELECT id, correo_universitario, nombre_completo, ci, perfil_acceso
@@ -152,20 +152,20 @@ function reconcilePersonas(
     ) VALUES (?, ?, ?, ?, ?, NULL, ?)
   `);
 
-  personas.forEach((p, index) => {
+  people.forEach((p, index) => {
     const rowNumber = index + 1;
     const id = p.id.toLowerCase();
-    const correo = p.correoUniversitario.trim().toLowerCase();
-    const matches = findConflict.all(id, correo) as ExistingPersonaRow[];
+    const email = p.universityEmail.trim().toLowerCase();
+    const matches = findConflict.all(id, email) as ExistingPersonRow[];
 
     if (matches.length === 0) {
       insert.run(
         id,
-        correo,
-        p.nombreCompleto,
+        email,
+        p.fullName,
         p.ci,
-        p.perfilAcceso,
-        p.creadoEn,
+        p.accessRole,
+        p.createdAt,
       );
       return;
     }
@@ -181,10 +181,10 @@ function reconcilePersonas(
     const existing = matches[0]!;
     const isIdentical =
       existing.id === id &&
-      existing.correo_universitario.toLowerCase() === correo &&
-      existing.nombre_completo === p.nombreCompleto &&
+      existing.correo_universitario.toLowerCase() === email &&
+      existing.nombre_completo === p.fullName &&
       existing.ci === p.ci &&
-      existing.perfil_acceso === p.perfilAcceso;
+      existing.perfil_acceso === p.accessRole;
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =
@@ -196,9 +196,9 @@ function reconcilePersonas(
   });
 }
 
-function reconcileMaterias(
+function reconcileSubjects(
   db: Database.Database,
-  materias: readonly MateriaOfertaInput[],
+  subjects: readonly SubjectOfferInput[],
 ): void {
   const findConflict = db.prepare(`
     SELECT id, codigo, nombre
@@ -209,18 +209,18 @@ function reconcileMaterias(
     INSERT INTO materia (id, codigo, nombre, codigo_norm) VALUES (?, ?, ?, ?)
   `);
 
-  materias.forEach((m, index) => {
+  subjects.forEach((m, index) => {
     const rowNumber = index + 1;
     const id = m.id.toLowerCase();
-    const codigoNorm = normalizeMateriaCodigo(m.codigo);
+    const codeNorm = normalizeSubjectCode(m.code);
     const matches = findConflict.all(
       id,
-      m.codigo,
-      codigoNorm,
-    ) as ExistingMateriaRow[];
+      m.code,
+      codeNorm,
+    ) as ExistingSubjectRow[];
 
     if (matches.length === 0) {
-      insert.run(id, m.codigo, m.nombre, codigoNorm);
+      insert.run(id, m.code, m.name, codeNorm);
       return;
     }
 
@@ -235,9 +235,9 @@ function reconcileMaterias(
     const existing = matches[0]!;
     const isIdentical =
       existing.id === id &&
-      normalizeMateriaCodigo(existing.codigo) === codigoNorm &&
+      normalizeSubjectCode(existing.codigo) === codeNorm &&
       normalizeComparisonKey(existing.nombre) ===
-        normalizeComparisonKey(m.nombre);
+        normalizeComparisonKey(m.name);
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =
@@ -249,9 +249,9 @@ function reconcileMaterias(
   });
 }
 
-function reconcileSemestres(
+function reconcileTerms(
   db: Database.Database,
-  semestres: readonly SemestreOfertaInput[],
+  terms: readonly TermOfferInput[],
 ): void {
   const findConflict = db.prepare(`
     SELECT id, periodo, vigente
@@ -261,25 +261,25 @@ function reconcileSemestres(
   const insert = db.prepare(`
     INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, ?)
   `);
-  const hasAnyVigente = db.prepare(
+  const hasAnyCurrent = db.prepare(
     'SELECT 1 FROM semestre WHERE vigente = 1 LIMIT 1',
   );
 
-  semestres.forEach((s, index) => {
+  terms.forEach((s, index) => {
     const rowNumber = index + 1;
     const id = s.id.toLowerCase();
-    const matches = findConflict.all(id, s.periodo) as ExistingSemestreRow[];
+    const matches = findConflict.all(id, s.period) as ExistingTermRow[];
 
     if (matches.length === 0) {
-      const wantsVigente =
-        s.vigente === true ||
-        (s.vigente === undefined &&
-          semestres.length === 1 &&
-          hasAnyVigente.get() === undefined);
-      if (wantsVigente) {
+      const wantsCurrent =
+        s.current === true ||
+        (s.current === undefined &&
+          terms.length === 1 &&
+          hasAnyCurrent.get() === undefined);
+      if (wantsCurrent) {
         db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
       }
-      insert.run(id, s.periodo, wantsVigente ? 1 : 0);
+      insert.run(id, s.period, wantsCurrent ? 1 : 0);
       return;
     }
 
@@ -292,7 +292,7 @@ function reconcileSemestres(
     }
 
     const existing = matches[0]!;
-    const isIdentical = existing.id === id && existing.periodo === s.periodo;
+    const isIdentical = existing.id === id && existing.periodo === s.period;
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =
@@ -302,18 +302,18 @@ function reconcileSemestres(
       throw new AcademicOfferConflictError('semestre', rowNumber, reason);
     }
 
-    if (s.vigente === true && existing.vigente !== 1) {
+    if (s.current === true && existing.vigente !== 1) {
       db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
       db.prepare('UPDATE semestre SET vigente = 1 WHERE id = ?').run(id);
     }
   });
 }
 
-function reconcileParalelos(
+function reconcileSections(
   db: Database.Database,
-  paralelos: readonly ParaleloOfertaInput[],
+  sections: readonly SectionOfferInput[],
 ): void {
-  const findTitular = db.prepare(`
+  const findOwner = db.prepare(`
     SELECT perfil_acceso
     FROM persona
     WHERE id = ?
@@ -329,24 +329,24 @@ function reconcileParalelos(
     VALUES (?, ?, ?, ?, ?, ?)
   `);
 
-  paralelos.forEach((par, index) => {
+  sections.forEach((par, index) => {
     const rowNumber = index + 1;
     const id = par.id.toLowerCase();
-    const materiaId = par.materiaId.toLowerCase();
-    const semestreId = par.semestreId.toLowerCase();
-    const docenteId = par.docenteId.toLowerCase();
+    const subjectId = par.subjectId.toLowerCase();
+    const termId = par.termId.toLowerCase();
+    const teacherId = par.teacherId.toLowerCase();
 
-    const titular = findTitular.get(docenteId) as
-      | { perfil_acceso: PerfilAcceso }
+    const owner = findOwner.get(teacherId) as
+      | { perfil_acceso: AccessRole }
       | undefined;
-    if (!titular) {
+    if (!owner) {
       throw new AcademicOfferConflictError(
         'paralelo',
         rowNumber,
         'titular_inexistente',
       );
     }
-    if (titular.perfil_acceso !== PERFILES_ACCESO.DOCENTE) {
+    if (owner.perfil_acceso !== ACCESS_ROLES.DOCENTE) {
       throw new AcademicOfferConflictError(
         'paralelo',
         rowNumber,
@@ -354,23 +354,23 @@ function reconcileParalelos(
       );
     }
 
-    const designacionNorm = normalizeComparisonKey(par.designacion);
+    const designationNorm = normalizeComparisonKey(par.designation);
     const matches = findConflict.all(
       id,
-      materiaId,
-      semestreId,
-      par.designacion,
-      designacionNorm,
-    ) as ExistingParaleloRow[];
+      subjectId,
+      termId,
+      par.designation,
+      designationNorm,
+    ) as ExistingSectionRow[];
 
     if (matches.length === 0) {
       insert.run(
         id,
-        materiaId,
-        semestreId,
-        docenteId,
-        par.designacion,
-        designacionNorm,
+        subjectId,
+        termId,
+        teacherId,
+        par.designation,
+        designationNorm,
       );
       return;
     }
@@ -386,10 +386,10 @@ function reconcileParalelos(
     const existing = matches[0]!;
     const isIdentical =
       existing.id === id &&
-      existing.materia_id === materiaId &&
-      existing.semestre_id === semestreId &&
-      existing.docente_id === docenteId &&
-      normalizeComparisonKey(existing.designacion) === designacionNorm;
+      existing.materia_id === subjectId &&
+      existing.semestre_id === termId &&
+      existing.docente_id === teacherId &&
+      normalizeComparisonKey(existing.designacion) === designationNorm;
 
     if (!isIdentical) {
       const reason: AcademicOfferConflictReason =
@@ -403,15 +403,15 @@ function reconcileParalelos(
 
 export function loadAcademicOffer(
   db: Database.Database,
-  dataset: OfertaAcademicaDataset,
+  dataset: AcademicOfferDataset,
 ): SeedSummary {
   validateDatasetUuids(dataset);
 
   const transaction = db.transaction(() => {
-    reconcilePersonas(db, dataset.personas);
-    reconcileMaterias(db, dataset.materias);
-    reconcileSemestres(db, dataset.semestres);
-    reconcileParalelos(db, dataset.paralelos);
+    reconcilePeople(db, dataset.people);
+    reconcileSubjects(db, dataset.subjects);
+    reconcileTerms(db, dataset.terms);
+    reconcileSections(db, dataset.sections);
   });
 
   transaction();
@@ -421,9 +421,9 @@ export function loadAcademicOffer(
       .total;
 
   return {
-    personas: count('persona'),
-    materias: count('materia'),
-    semestres: count('semestre'),
-    paralelos: count('paralelo'),
+    people: count('persona'),
+    subjects: count('materia'),
+    terms: count('semestre'),
+    sections: count('paralelo'),
   };
 }

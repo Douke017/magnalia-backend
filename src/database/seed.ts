@@ -3,12 +3,12 @@ export {
   AcademicOfferConflictError,
   type AcademicOfferConflictReason,
   loadAcademicOffer,
-  type MateriaOfertaInput,
-  type OfertaAcademicaDataset,
-  type ParaleloOfertaInput,
-  type PersonaOfertaInput,
+  type SubjectOfferInput,
+  type AcademicOfferDataset,
+  type SectionOfferInput,
+  type PersonOfferInput,
   type SeedSummary,
-  type SemestreOfertaInput,
+  type TermOfferInput,
 } from './academic-offer.loader.js';
 export {
   DEMO_ACADEMIC_OFFER,

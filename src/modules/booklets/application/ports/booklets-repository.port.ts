@@ -1,0 +1,197 @@
+import type { ProcessingIssueCode } from '../../../../common/constants/app.constants.js';
+import type { BookletStage } from './booklet-pipeline.port.js';
+import type { PageMimeType } from '../../../../common/validation/file-magic.js';
+import type {
+  BookletDetail,
+  BookletSummary,
+  Phase1Observation,
+  PageDownloadMetadata,
+  TranscribedStep,
+} from '../types/booklets.types.js';
+
+export const BOOKLETS_REPOSITORY_PORT = Symbol(
+  'BOOKLETS_REPOSITORY_PORT',
+);
+
+export interface BookletIdempotencyHit {
+  readonly requestFingerprint: string;
+  readonly booklet: BookletSummary;
+}
+
+export interface RegisterPageObjectInput {
+  readonly id: string;
+  readonly storageKey: string;
+  readonly mimeType: PageMimeType;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly createdAt: string;
+  readonly reservationExpiresAt: string;
+}
+
+export interface ConfirmedPageInput {
+  readonly id: string;
+  readonly number: number;
+  readonly objectId: string;
+}
+
+export interface ConfirmBookletWithJobInput {
+  readonly teacherId: string;
+  readonly sectionId: string;
+  readonly examId: string;
+  readonly enrollmentId: string;
+  readonly idempotencyKey: string;
+  readonly requestFingerprint: string;
+  readonly pageFingerprint: string;
+  readonly bookletId: string;
+  readonly jobId: string;
+  readonly pages: readonly ConfirmedPageInput[];
+  readonly maxAttempts: number;
+  readonly nowIso: string;
+}
+
+export type ConfirmBookletWithJobResult =
+  | { readonly result: 'CREADO'; readonly booklet: BookletSummary }
+  | { readonly result: 'REPLAY'; readonly booklet: BookletSummary }
+  | {
+      readonly result: 'DEDUPLICADO';
+      readonly booklet: BookletSummary;
+    }
+  | { readonly result: 'CLAVE_REUTILIZADA' }
+  | { readonly result: 'NO_ENCONTRADO' }
+  | { readonly result: 'OBJETO_EXPIRADO' };
+
+export type LinkDeduplicatedBookletResult =
+  | { readonly result: 'SIN_COINCIDENCIA' }
+  | { readonly result: 'REPLAY'; readonly booklet: BookletSummary }
+  | {
+      readonly result: 'DEDUPLICADO';
+      readonly booklet: BookletSummary;
+    }
+  | { readonly result: 'CLAVE_REUTILIZADA' }
+  | { readonly result: 'NO_ENCONTRADO' };
+
+export type RequestBookletRetryResult =
+  | { readonly result: 'ACEPTADO'; readonly booklet: BookletSummary }
+  | { readonly result: 'NO_ENCONTRADO' }
+  | { readonly result: 'REINTENTO_NO_DISPONIBLE' };
+
+export interface BookletJobPage {
+  readonly number: number;
+  readonly mimeType: PageMimeType;
+  readonly storageKey: string;
+}
+
+export interface ClaimedBookletJob {
+  readonly jobId: string;
+  readonly bookletId: string;
+  readonly examId: string;
+  readonly version: number;
+  readonly attempts: number;
+  readonly maxAttempts: number;
+  readonly leaseToken: string;
+  readonly stage: BookletStage;
+  readonly pages: readonly BookletJobPage[];
+}
+
+export interface BookletsRepositoryPort {
+  isExamOwnedByTeacher(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+  ): boolean;
+  enrollmentBelongsToSection(
+    teacherId: string,
+    sectionId: string,
+    enrollmentId: string,
+  ): boolean;
+  listBookletsByExam(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+  ): BookletSummary[] | null;
+  getBookletDetail(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+    bookletId: string,
+  ): BookletDetail | null;
+  getPageMetadata(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+    bookletId: string,
+    number: number,
+  ): PageDownloadMetadata | null;
+  findIdempotencyBooklet(
+    teacherId: string,
+    idempotencyKey: string,
+  ): BookletIdempotencyHit | null;
+  linkIdempotencyToDeduplicatedBooklet(input: {
+    readonly teacherId: string;
+    readonly sectionId: string;
+    readonly examId: string;
+    readonly inscripcionId: string;
+    readonly idempotencyKey: string;
+    readonly requestFingerprint: string;
+    readonly pageFingerprint: string;
+    readonly nowIso: string;
+  }): LinkDeduplicatedBookletResult;
+  registerPendingObjects(
+    objects: readonly RegisterPageObjectInput[],
+  ): void;
+  scheduleUnconfirmedObjectsCleanup(
+    objectIds: readonly string[],
+    nowIso: string,
+  ): void;
+  confirmBookletWithJob(
+    input: ConfirmBookletWithJobInput,
+  ): ConfirmBookletWithJobResult;
+  requestRetryBooklet(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+    bookletId: string,
+    nowIso: string,
+  ): RequestBookletRetryResult;
+  claimNextBookletJob(
+    nowIso: string,
+    leaseSeconds: number,
+    continuePipeline?: boolean,
+  ): ClaimedBookletJob | null;
+  renewBookletJobLease(
+    jobId: string,
+    leaseToken: string,
+    leaseSeconds: number,
+    nowIso: string,
+  ): boolean;
+  finalizeBookletTranscription(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly bookletId: string;
+    readonly examId: string;
+    readonly transcripcion: readonly TranscribedStep[];
+    readonly continuePipeline?: boolean;
+    readonly nowIso: string;
+  }): boolean;
+  markBookletJobForReview(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly bookletId: string;
+    readonly codigo: ProcessingIssueCode;
+    readonly mensaje: string;
+    readonly reintentable: boolean;
+    readonly transcripcion?: readonly TranscribedStep[];
+    readonly observaciones?: readonly Phase1Observation[];
+    readonly nowIso: string;
+  }): boolean;
+  markBookletJobFailed(input: {
+    readonly jobId: string;
+    readonly leaseToken: string;
+    readonly bookletId: string;
+    readonly codigo: ProcessingIssueCode;
+    readonly mensaje: string;
+    readonly attempts: number;
+    readonly maxAttempts: number;
+    readonly nowIso: string;
+  }): boolean;
+}

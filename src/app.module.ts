@@ -2,10 +2,10 @@ import { Module } from '@nestjs/common';
 import { AppConfigModule } from './config/app-config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
-import { CuadernillosModule } from './modules/cuadernillos/cuadernillos.module.js';
-import { ExamenesModule } from './modules/examenes/examenes.module.js';
-import { InformesModule } from './modules/informes/informes.module.js';
-import { ParalelosModule } from './modules/paralelos/paralelos.module.js';
+import { BookletsModule } from './modules/booklets/booklets.module.js';
+import { ExamsModule } from './modules/exams/exams.module.js';
+import { ReportsModule } from './modules/reports/reports.module.js';
+import { SectionsModule } from './modules/sections/sections.module.js';
 import { StorageModule } from './storage/storage.module.js';
 
 @Module({
@@ -14,10 +14,10 @@ import { StorageModule } from './storage/storage.module.js';
     DatabaseModule,
     StorageModule,
     AuthModule,
-    ParalelosModule,
-    ExamenesModule,
-    InformesModule,
-    CuadernillosModule,
+    SectionsModule,
+    ExamsModule,
+    ReportsModule,
+    BookletsModule,
   ],
 })
 export class AppModule {}

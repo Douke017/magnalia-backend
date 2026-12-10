@@ -29,28 +29,28 @@ function ensureEphemeralContractEnv(): void {
   process.env['S3_SECRET_ACCESS_KEY'] = 'openapi-export-placeholder';
 }
 
-function summarizeDiff(expectedJson: string, actualJson: string): string {
+function summarizeDiff(expectedJson: string, currentJson: string): string {
   try {
     const expected = JSON.parse(expectedJson) as {
       paths?: Record<string, unknown>;
       components?: { schemas?: Record<string, unknown> };
     };
-    const actual = JSON.parse(actualJson) as {
+    const current = JSON.parse(currentJson) as {
       paths?: Record<string, unknown>;
       components?: { schemas?: Record<string, unknown> };
     };
     const expectedPaths = Object.keys(expected.paths ?? {}).sort();
-    const actualPaths = Object.keys(actual.paths ?? {}).sort();
+    const currentPaths = Object.keys(current.paths ?? {}).sort();
     const expectedSchemas = Object.keys(
       expected.components?.schemas ?? {},
     ).sort();
-    const actualSchemas = Object.keys(actual.components?.schemas ?? {}).sort();
+    const currentSchemas = Object.keys(current.components?.schemas ?? {}).sort();
 
     return JSON.stringify({
-      pathsPublicados: actualPaths,
-      pathsGenerados: expectedPaths,
-      esquemasPublicados: actualSchemas,
-      esquemasGenerados: expectedSchemas,
+      publishedPaths: currentPaths,
+      generatedPaths: expectedPaths,
+      publishedSchemas: currentSchemas,
+      generatedSchemas: expectedSchemas,
     });
   } catch {
     return 'El archivo contracts/openapi.json existente no contiene JSON valido.';
@@ -91,10 +91,10 @@ async function main(): Promise<void> {
 
       console.log(
         JSON.stringify({
-          operacion: 'openapi:check',
-          estado: 'actualizado',
+          operation: 'openapi:check',
+          status: 'up_to_date',
           version: OPENAPI_CONTRACT_VERSION,
-          archivo: 'contracts/openapi.json',
+          file: 'contracts/openapi.json',
         }),
       );
       return;
@@ -104,9 +104,9 @@ async function main(): Promise<void> {
     writeFileSync(DEFAULT_CONTRACT_PATH, serialized, 'utf8');
     console.log(
       JSON.stringify({
-        operacion: 'openapi:export',
+        operation: 'openapi:export',
         version: OPENAPI_CONTRACT_VERSION,
-        archivo: 'contracts/openapi.json',
+        file: 'contracts/openapi.json',
       }),
     );
   } finally {

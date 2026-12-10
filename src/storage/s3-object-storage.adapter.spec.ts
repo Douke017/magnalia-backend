@@ -26,7 +26,7 @@ describe('S3ObjectStorageAdapter', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('envia PutObject, GetObject y DeleteObject con bucket/clave y destruye el cliente al apagar', async () => {
+  it('sends PutObject, GetObject, and DeleteObject with the bucket and key and destroys the client on shutdown', async () => {
     const payload = Buffer.from('%PDF-1.7\ns3-test');
     const send = vi.fn(async (command: unknown) => {
       if (command instanceof PutObjectCommand) {
@@ -101,7 +101,7 @@ describe('S3ObjectStorageAdapter', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
-  it('mapea NoSuchKey a ObjectNotFoundError y fallos de red a ObjectStorageUnavailableError', async () => {
+  it('maps NoSuchKey to ObjectNotFoundError and network failures to ObjectStorageUnavailableError', async () => {
     const send = vi
       .fn()
       .mockRejectedValueOnce({ name: 'NoSuchKey' })
@@ -127,7 +127,7 @@ describe('S3ObjectStorageAdapter', () => {
     );
   });
 
-  it('aborta PutObjectCommand al vencer putTimeoutMs y lo traduce a ObjectStorageUnavailableError', async () => {
+  it('aborts PutObjectCommand when putTimeoutMs expires and converts the error to ObjectStorageUnavailableError', async () => {
     const send = vi.fn(
       (_command: unknown, options?: { abortSignal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
@@ -164,7 +164,7 @@ describe('S3ObjectStorageAdapter', () => {
       }),
     ).rejects.toBeInstanceOf(ObjectStorageUnavailableError);
 
-    // Respeta timeoutMs por lote cuando es menor que putTimeoutMs y rechaza <= 0 de inmediato
+    // Use the smaller batch timeout when below putTimeoutMs and reject nonpositive values immediately.
     const adapterLong = new S3ObjectStorageAdapter(
       {
         endpoint: 'http://localhost:9000',

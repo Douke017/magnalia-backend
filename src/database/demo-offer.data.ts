@@ -1,152 +1,152 @@
 import type Database from 'better-sqlite3';
-import { PERFILES_ACCESO } from '../common/constants/app.constants.js';
+import { ACCESS_ROLES } from '../common/constants/app.constants.js';
 import {
   loadAcademicOffer,
-  type OfertaAcademicaDataset,
+  type AcademicOfferDataset,
   type SeedSummary,
 } from './academic-offer.loader.js';
 import { runImmediateTransaction } from './database.service.js';
 
 export const SEED_IDS = {
-  personas: {
-    docenteUno: '11111111-1111-4111-8111-111111111111',
-    docenteDos: '22222222-2222-4222-8222-222222222222',
-    docenteSinAsignaciones: '33333333-3333-4333-8333-333333333333',
-    estudianteSinAcceso: '44444444-4444-4444-8444-444444444444',
+  people: {
+    teacherOne: '11111111-1111-4111-8111-111111111111',
+    teacherTwo: '22222222-2222-4222-8222-222222222222',
+    teacherWithoutAssignments: '33333333-3333-4333-8333-333333333333',
+    studentWithoutAccess: '44444444-4444-4444-8444-444444444444',
   },
-  materias: {
-    calculoI: '55555555-5555-4555-8555-555555555551',
-    algebraLineal: '55555555-5555-4555-8555-555555555552',
+  subjects: {
+    calculusI: '55555555-5555-4555-8555-555555555551',
+    linearAlgebra: '55555555-5555-4555-8555-555555555552',
   },
-  semestres: {
-    actual: '66666666-6666-4666-8666-666666666661',
+  terms: {
+    current: '66666666-6666-4666-8666-666666666661',
   },
-  paralelos: {
-    calculoA: 'aaaa1111-1111-4111-8111-111111111111',
-    calculoB: 'aaaa2222-2222-4222-8222-222222222222',
+  sections: {
+    calculusA: 'aaaa1111-1111-4111-8111-111111111111',
+    calculusB: 'aaaa2222-2222-4222-8222-222222222222',
     algebraA: 'bbbb1111-1111-4111-8111-111111111111',
-    calculoC: 'aaaa3333-3333-4333-8333-333333333333',
+    calculusC: 'aaaa3333-3333-4333-8333-333333333333',
   },
 } as const;
 
 export const SEED_EMAILS = {
-  docenteUno: 'ana.martinez@ucb.edu.bo',
-  docenteDos: 'carlos.rojas@ucb.edu.bo',
-  docenteSinAsignaciones: 'lucia.vargas@ucb.edu.bo',
-  estudianteSinAcceso: 'diego.paredes@ucb.edu.bo',
+  teacherOne: 'ana.martinez@ucb.edu.bo',
+  teacherTwo: 'carlos.rojas@ucb.edu.bo',
+  teacherWithoutAssignments: 'lucia.vargas@ucb.edu.bo',
+  studentWithoutAccess: 'diego.paredes@ucb.edu.bo',
 } as const;
 
-export const DEMO_ACADEMIC_OFFER: OfertaAcademicaDataset = {
-  personas: [
+export const DEMO_ACADEMIC_OFFER: AcademicOfferDataset = {
+  people: [
     {
-      id: SEED_IDS.personas.docenteUno,
-      correoUniversitario: SEED_EMAILS.docenteUno,
-      nombreCompleto: 'Ana Martínez',
+      id: SEED_IDS.people.teacherOne,
+      universityEmail: SEED_EMAILS.teacherOne,
+      fullName: 'Ana Martínez',
       ci: null,
-      perfilAcceso: PERFILES_ACCESO.DOCENTE,
-      creadoEn: '2026-02-01T08:00:00.000Z',
+      accessRole: ACCESS_ROLES.DOCENTE,
+      createdAt: '2026-02-01T08:00:00.000Z',
     },
     {
-      id: SEED_IDS.personas.docenteDos,
-      correoUniversitario: SEED_EMAILS.docenteDos,
-      nombreCompleto: 'Carlos Rojas',
+      id: SEED_IDS.people.teacherTwo,
+      universityEmail: SEED_EMAILS.teacherTwo,
+      fullName: 'Carlos Rojas',
       ci: null,
-      perfilAcceso: PERFILES_ACCESO.DOCENTE,
-      creadoEn: '2026-02-01T08:00:00.000Z',
+      accessRole: ACCESS_ROLES.DOCENTE,
+      createdAt: '2026-02-01T08:00:00.000Z',
     },
     {
-      id: SEED_IDS.personas.docenteSinAsignaciones,
-      correoUniversitario: SEED_EMAILS.docenteSinAsignaciones,
-      nombreCompleto: 'Lucía Vargas',
+      id: SEED_IDS.people.teacherWithoutAssignments,
+      universityEmail: SEED_EMAILS.teacherWithoutAssignments,
+      fullName: 'Lucía Vargas',
       ci: null,
-      perfilAcceso: PERFILES_ACCESO.DOCENTE,
-      creadoEn: '2026-02-01T08:00:00.000Z',
+      accessRole: ACCESS_ROLES.DOCENTE,
+      createdAt: '2026-02-01T08:00:00.000Z',
     },
     {
-      id: SEED_IDS.personas.estudianteSinAcceso,
-      correoUniversitario: SEED_EMAILS.estudianteSinAcceso,
-      nombreCompleto: 'Diego Paredes',
+      id: SEED_IDS.people.studentWithoutAccess,
+      universityEmail: SEED_EMAILS.studentWithoutAccess,
+      fullName: 'Diego Paredes',
       ci: '8234510',
-      perfilAcceso: PERFILES_ACCESO.ESTUDIANTE,
-      creadoEn: '2026-02-01T08:00:00.000Z',
+      accessRole: ACCESS_ROLES.ESTUDIANTE,
+      createdAt: '2026-02-01T08:00:00.000Z',
     },
   ],
-  materias: [
-    { id: SEED_IDS.materias.calculoI, codigo: 'MAT-101', nombre: 'Cálculo I' },
+  subjects: [
+    { id: SEED_IDS.subjects.calculusI, code: 'MAT-101', name: 'Cálculo I' },
     {
-      id: SEED_IDS.materias.algebraLineal,
-      codigo: 'MAT-102',
-      nombre: 'Álgebra Lineal',
+      id: SEED_IDS.subjects.linearAlgebra,
+      code: 'MAT-102',
+      name: 'Álgebra Lineal',
     },
   ],
-  semestres: [
-    { id: SEED_IDS.semestres.actual, periodo: '1-2026', vigente: true },
+  terms: [
+    { id: SEED_IDS.terms.current, period: '1-2026', current: true },
   ],
-  paralelos: [
+  sections: [
     {
-      id: SEED_IDS.paralelos.calculoA,
-      materiaId: SEED_IDS.materias.calculoI,
-      semestreId: SEED_IDS.semestres.actual,
-      docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo 1',
+      id: SEED_IDS.sections.calculusA,
+      subjectId: SEED_IDS.subjects.calculusI,
+      termId: SEED_IDS.terms.current,
+      teacherId: SEED_IDS.people.teacherOne,
+      designation: 'Paralelo 1',
     },
     {
-      id: SEED_IDS.paralelos.calculoB,
-      materiaId: SEED_IDS.materias.calculoI,
-      semestreId: SEED_IDS.semestres.actual,
-      docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo 2',
+      id: SEED_IDS.sections.calculusB,
+      subjectId: SEED_IDS.subjects.calculusI,
+      termId: SEED_IDS.terms.current,
+      teacherId: SEED_IDS.people.teacherOne,
+      designation: 'Paralelo 2',
     },
     {
-      id: SEED_IDS.paralelos.algebraA,
-      materiaId: SEED_IDS.materias.algebraLineal,
-      semestreId: SEED_IDS.semestres.actual,
-      docenteId: SEED_IDS.personas.docenteUno,
-      designacion: 'Paralelo 1',
+      id: SEED_IDS.sections.algebraA,
+      subjectId: SEED_IDS.subjects.linearAlgebra,
+      termId: SEED_IDS.terms.current,
+      teacherId: SEED_IDS.people.teacherOne,
+      designation: 'Paralelo 1',
     },
     {
-      id: SEED_IDS.paralelos.calculoC,
-      materiaId: SEED_IDS.materias.calculoI,
-      semestreId: SEED_IDS.semestres.actual,
-      docenteId: SEED_IDS.personas.docenteDos,
-      designacion: 'Paralelo 3',
+      id: SEED_IDS.sections.calculusC,
+      subjectId: SEED_IDS.subjects.calculusI,
+      termId: SEED_IDS.terms.current,
+      teacherId: SEED_IDS.people.teacherTwo,
+      designation: 'Paralelo 3',
     },
   ],
 };
 
-const LEGACY_DEMO_PARALELO_TRANSITIONS: ReadonlyArray<{
+const LEGACY_DEMO_SECTION_TRANSITIONS: ReadonlyArray<{
   readonly id: string;
   readonly legacyNorm: string;
-  readonly nextDesignacion: string;
+  readonly nextDesignation: string;
   readonly nextNorm: string;
 }> = [
   {
-    id: SEED_IDS.paralelos.calculoA,
+    id: SEED_IDS.sections.calculusA,
     legacyNorm: 'paralelo a',
-    nextDesignacion: 'Paralelo 1',
+    nextDesignation: 'Paralelo 1',
     nextNorm: 'paralelo 1',
   },
   {
-    id: SEED_IDS.paralelos.calculoB,
+    id: SEED_IDS.sections.calculusB,
     legacyNorm: 'paralelo b',
-    nextDesignacion: 'Paralelo 2',
+    nextDesignation: 'Paralelo 2',
     nextNorm: 'paralelo 2',
   },
   {
-    id: SEED_IDS.paralelos.algebraA,
+    id: SEED_IDS.sections.algebraA,
     legacyNorm: 'paralelo a',
-    nextDesignacion: 'Paralelo 1',
+    nextDesignation: 'Paralelo 1',
     nextNorm: 'paralelo 1',
   },
   {
-    id: SEED_IDS.paralelos.calculoC,
+    id: SEED_IDS.sections.calculusC,
     legacyNorm: 'paralelo c',
-    nextDesignacion: 'Paralelo 3',
+    nextDesignation: 'Paralelo 3',
     nextNorm: 'paralelo 3',
   },
 ];
 
-function migrateLegacyDemoParaleloDesignations(db: Database.Database): void {
+function migrateLegacyDemoSectionDesignations(db: Database.Database): void {
   const selectRow = db.prepare(
     `SELECT materia_id, semestre_id, designacion_norm
      FROM paralelo
@@ -165,7 +165,7 @@ function migrateLegacyDemoParaleloDesignations(db: Database.Database): void {
      WHERE id = ? AND designacion_norm = ?`,
   );
 
-  for (const item of LEGACY_DEMO_PARALELO_TRANSITIONS) {
+  for (const item of LEGACY_DEMO_SECTION_TRANSITIONS) {
     const existing = selectRow.get(item.id) as
       | {
           materia_id: string;
@@ -186,7 +186,7 @@ function migrateLegacyDemoParaleloDesignations(db: Database.Database): void {
       continue;
     }
     updateRow.run(
-      item.nextDesignacion,
+      item.nextDesignation,
       item.nextNorm,
       item.id,
       item.legacyNorm,
@@ -196,7 +196,7 @@ function migrateLegacyDemoParaleloDesignations(db: Database.Database): void {
 
 export function seedDemoData(db: Database.Database): SeedSummary {
   return runImmediateTransaction(db, () => {
-    migrateLegacyDemoParaleloDesignations(db);
+    migrateLegacyDemoSectionDesignations(db);
     return loadAcademicOffer(db, DEMO_ACADEMIC_OFFER);
   });
 }

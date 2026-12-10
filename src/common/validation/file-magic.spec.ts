@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   detectBinaryMagicType,
-  inspectEnunciadoFile,
-  inspectPaginaFile,
+  inspectStatementFile,
+  inspectPageFile,
 } from './file-magic.js';
 
 const VALID_PNG = Buffer.from([
@@ -14,7 +14,7 @@ const VALID_JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
 const VALID_PDF = Buffer.from('%PDF-1.7\n1 0 obj\n', 'ascii');
 const VALID_ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
 
-describe('file-magic (magic bytes para nominas y enunciados)', () => {
+describe('Magic bytes for rosters and statements', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -25,7 +25,7 @@ describe('file-magic (magic bytes para nominas y enunciados)', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('detecta magic bytes de PNG, JPEG, PDF y ZIP y devuelve null para texto plano', () => {
+  it('detects PNG, JPEG, PDF, and ZIP magic bytes and returns null for plain text', () => {
     expect(detectBinaryMagicType(VALID_PNG)).toBe('image/png');
     expect(detectBinaryMagicType(VALID_JPG)).toBe('image/jpeg');
     expect(detectBinaryMagicType(VALID_PDF)).toBe('application/pdf');
@@ -33,11 +33,11 @@ describe('file-magic (magic bytes para nominas y enunciados)', () => {
     expect(detectBinaryMagicType(Buffer.from('nombre,correo\n'))).toBeNull();
   });
 
-  it('valida MIME contra magic bytes, tamano maximo y SHA-256 en inspectEnunciadoFile', async () => {
+  it('checks MIME type against magic bytes, size limits, and SHA-256 for exam statements', async () => {
     const pdfPath = join(tempDir, 'enunciado.pdf');
     writeFileSync(pdfPath, VALID_PDF);
 
-    const okPdf = await inspectEnunciadoFile(pdfPath, 'application/pdf');
+    const okPdf = await inspectStatementFile(pdfPath, 'application/pdf');
     expect(okPdf).toMatchObject({
       ok: true,
       mimeType: 'application/pdf',
@@ -47,21 +47,21 @@ describe('file-magic (magic bytes para nominas y enunciados)', () => {
       expect(okPdf.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
 
-    const mismatch = await inspectEnunciadoFile(pdfPath, 'image/png');
+    const mismatch = await inspectStatementFile(pdfPath, 'image/png');
     expect(mismatch).toEqual({ ok: false, reason: 'INVALID_TYPE' });
 
-    const tooLarge = await inspectEnunciadoFile(pdfPath, 'application/pdf', 4);
+    const tooLarge = await inspectStatementFile(pdfPath, 'application/pdf', 4);
     expect(tooLarge).toEqual({ ok: false, reason: 'TOO_LARGE' });
 
     const fakePdfPath = join(tempDir, 'falso.pdf');
     writeFileSync(fakePdfPath, Buffer.from('esto no es un pdf'));
-    expect(await inspectEnunciadoFile(fakePdfPath, 'application/pdf')).toEqual({
+    expect(await inspectStatementFile(fakePdfPath, 'application/pdf')).toEqual({
       ok: false,
       reason: 'INVALID_TYPE',
     });
   });
 
-  it('admite solo JPG/PNG coherentes en inspectPaginaFile y rechaza PDF, vacios o discrepancias', async () => {
+  it('accepts consistent JPEG and PNG booklet pages and rejects PDFs, empty files, and mismatches', async () => {
     const pngPath = join(tempDir, 'pagina-1.png');
     const jpgPath = join(tempDir, 'pagina-2.jpg');
     const pdfPath = join(tempDir, 'doc.pdf');
@@ -71,29 +71,29 @@ describe('file-magic (magic bytes para nominas y enunciados)', () => {
     writeFileSync(pdfPath, VALID_PDF);
     writeFileSync(emptyPath, Buffer.alloc(0));
 
-    expect(await inspectPaginaFile(pngPath, 'image/png')).toMatchObject({
+    expect(await inspectPageFile(pngPath, 'image/png')).toMatchObject({
       ok: true,
       mimeType: 'image/png',
       sizeBytes: VALID_PNG.length,
     });
-    expect(await inspectPaginaFile(jpgPath, 'image/jpeg')).toMatchObject({
+    expect(await inspectPageFile(jpgPath, 'image/jpeg')).toMatchObject({
       ok: true,
       mimeType: 'image/jpeg',
       sizeBytes: VALID_JPG.length,
     });
-    expect(await inspectPaginaFile(pdfPath, 'application/pdf')).toEqual({
+    expect(await inspectPageFile(pdfPath, 'application/pdf')).toEqual({
       ok: false,
       reason: 'INVALID_TYPE',
     });
-    expect(await inspectPaginaFile(pngPath, 'image/jpeg')).toEqual({
+    expect(await inspectPageFile(pngPath, 'image/jpeg')).toEqual({
       ok: false,
       reason: 'INVALID_TYPE',
     });
-    expect(await inspectPaginaFile(emptyPath, 'image/png')).toEqual({
+    expect(await inspectPageFile(emptyPath, 'image/png')).toEqual({
       ok: false,
       reason: 'INVALID_TYPE',
     });
-    expect(await inspectPaginaFile(pngPath, 'image/png', 4)).toEqual({
+    expect(await inspectPageFile(pngPath, 'image/png', 4)).toEqual({
       ok: false,
       reason: 'TOO_LARGE',
     });

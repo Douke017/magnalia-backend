@@ -1,0 +1,93 @@
+import type {
+  GenerateReportPdfInput,
+  GenerateReportPdfOutput,
+} from '../../../reports/application/ports/report-pdf-generator.port.js';
+import type { PageMimeType } from '../../../../common/validation/file-magic.js';
+import type {
+  Phase1Observation,
+  TranscribedStep,
+} from '../types/booklets.types.js';
+import type { ClaimedBookletJob } from './booklets-repository.port.js';
+
+export const BOOKLET_TRANSCRIBER = Symbol('BOOKLET_TRANSCRIBER');
+export const BOOKLET_COMPARATOR = Symbol('BOOKLET_COMPARATOR');
+export const BOOKLET_PIPELINE_REPOSITORY = Symbol(
+  'BOOKLET_PIPELINE_REPOSITORY',
+);
+export const BOOKLET_REPORT_STORAGE = Symbol(
+  'BOOKLET_REPORT_STORAGE',
+);
+
+export type BookletStage =
+  'TRANSCRIBIENDO' | 'COMPARANDO' | 'GENERANDO_PDF';
+
+export type PageStep = Pick<
+  TranscribedStep,
+  'ejercicio' | 'latex' | 'lectura'
+>;
+
+export interface PageTranscription {
+  readonly model: string;
+  readonly steps: readonly PageStep[];
+}
+
+export interface BookletTranscriber {
+  transcribe(input: {
+    readonly bytes: Buffer;
+    readonly mimeType: PageMimeType;
+  }): Promise<{ readonly model: string; readonly steps: unknown }>;
+}
+
+export type ComparisonInput = Pick<
+  GenerateReportPdfInput,
+  'reference' | 'transcription'
+> & {
+  readonly maximumScore: number | null;
+};
+
+export interface ComparisonResult {
+  readonly model: string;
+  readonly observations: readonly Phase1Observation[];
+  readonly estimatedScore: number | null;
+}
+
+export interface BookletComparator {
+  compare(input: ComparisonInput): Promise<ComparisonResult>;
+}
+
+export interface BookletReportStorage {
+  storeTemporaryReport(
+    bookletId: string,
+    result: GenerateReportPdfOutput,
+  ): Promise<string>;
+}
+
+export interface BookletPipelineRepository {
+  pendingPages(bookletId: string): number[];
+  saveCheckpoint(
+    lease: ClaimedBookletJob,
+    page: number,
+    result: PageTranscription,
+    nowIso: string,
+  ): boolean;
+  getTranscription(bookletId: string): TranscribedStep[];
+  getInput(bookletId: string): {
+    referenceId: string;
+    report: GenerateReportPdfInput;
+  };
+  finalizeComparison(
+    lease: ClaimedBookletJob,
+    referenceId: string,
+    result: ComparisonResult,
+    uncertainReading: boolean,
+    nowIso: string,
+  ): boolean;
+  finalizeReport(
+    lease: ClaimedBookletJob,
+    objectId: string,
+    uncertainReading: boolean,
+    nowIso: string,
+  ): boolean;
+}
+
+export class InvalidBookletResultError extends Error {}

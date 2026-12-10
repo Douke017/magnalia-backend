@@ -14,9 +14,9 @@ function runSeedCli(): number {
         : 'Error de configuracion de DATABASE_PATH.';
     process.stderr.write(
       `${JSON.stringify({
-        operacion: 'db:seed',
-        evento: 'configuracion_invalida',
-        motivo: message,
+        operation: 'db:seed',
+        event: 'invalid_configuration',
+        reason: message,
       })}\n`,
     );
     return 1;
@@ -29,9 +29,9 @@ function runSeedCli(): number {
     } catch {
       process.stderr.write(
         `${JSON.stringify({
-          operacion: 'db:seed',
-          evento: 'base_no_disponible',
-          motivo: 'database_open_failed',
+          operation: 'db:seed',
+          event: 'database_unavailable',
+          reason: 'database_open_failed',
         })}\n`,
       );
       return 1;
@@ -52,9 +52,9 @@ function runSeedCli(): number {
     if (!hasRequiredMigration) {
       process.stderr.write(
         `${JSON.stringify({
-          operacion: 'db:seed',
-          evento: 'esquema_no_migrado',
-          motivo:
+          operation: 'db:seed',
+          event: 'unmigrated_schema',
+          reason:
             'La base de datos no tiene aplicadas las migraciones requeridas (minimo 007). Ejecute primero: npm run db:migrate',
         })}\n`,
       );
@@ -64,9 +64,9 @@ function runSeedCli(): number {
     const summary = seedDemoData(db);
     process.stdout.write(
       `${JSON.stringify({
-        operacion: 'db:seed',
+        operation: 'db:seed',
         databasePath,
-        totales: summary,
+        totals: summary,
       })}\n`,
     );
     return 0;
@@ -74,11 +74,11 @@ function runSeedCli(): number {
     if (error instanceof AcademicOfferConflictError) {
       process.stderr.write(
         `${JSON.stringify({
-          operacion: 'db:seed',
-          evento: 'conflicto_carga_oferta',
-          entidad: error.entity,
-          fila: error.rowNumber,
-          motivo: error.reasonCode,
+          operation: 'db:seed',
+          event: 'offer_import_conflict',
+          entity: error.entity,
+          row: error.rowNumber,
+          reason: error.reasonCode,
         })}\n`,
       );
       return 1;
@@ -88,9 +88,9 @@ function runSeedCli(): number {
       error instanceof Error ? error.name : 'unexpected_seed_error';
     process.stderr.write(
       `${JSON.stringify({
-        operacion: 'db:seed',
-        evento: 'carga_fallida',
-        motivo: safeReason,
+        operation: 'db:seed',
+        event: 'import_failed',
+        reason: safeReason,
       })}\n`,
     );
     return 1;

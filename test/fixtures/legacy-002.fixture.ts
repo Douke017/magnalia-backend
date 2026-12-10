@@ -4,19 +4,19 @@ const LEGACY_002_HEX = '[0-9a-fA-F]';
 const LEGACY_002_UUID_GLOB = `${LEGACY_002_HEX.repeat(8)}-${LEGACY_002_HEX.repeat(4)}-[1-8]${LEGACY_002_HEX.repeat(3)}-[89abAB]${LEGACY_002_HEX.repeat(3)}-${LEGACY_002_HEX.repeat(12)}`;
 
 export const LEGACY_002_UPPER_IDS = {
-  docenteId: '1111AAAA-1111-4111-8111-111111111111',
-  docenteEmail: 'legacy002.docente@ucb.edu.bo',
-  materiaId: '5555BBBB-5555-4555-8555-555555555551',
+  teacherId: '1111AAAA-1111-4111-8111-111111111111',
+  teacherEmail: 'legacy002.docente@ucb.edu.bo',
+  subjectId: '5555BBBB-5555-4555-8555-555555555551',
   semestreId: '6666CCCC-6666-4666-8666-666666666661',
-  paraleloA: 'AAAA1111-AAAA-4111-8111-111111111111',
-  paraleloB: 'BBBB2222-BBBB-4222-8222-222222222222',
-  sesionId: 'DDDD3333-DDDD-4333-8333-333333333333',
+  sectionA: 'AAAA1111-AAAA-4111-8111-111111111111',
+  sectionB: 'BBBB2222-BBBB-4222-8222-222222222222',
+  sessionId: 'DDDD3333-DDDD-4333-8333-333333333333',
 } as const;
 
 /**
- * Crea una base SQLite con el esquema exacto de la migracion 002 anterior
- * (CHECK UUID insensible a mayusculas/minusculas) y versiones 001 y 002 ya
- * asentadas en migraciones_aplicadas, incluyendo claves y referencias en mayusculas.
+ * Create a SQLite database using the original migration 002 schema
+ * with a case-insensitive UUID check and versions 001 and 002 already
+ * recorded in migraciones_aplicadas, including uppercase keys and references.
  */
 export function populateLegacy002Fixture(db: Database.Database): void {
   db.pragma('foreign_keys = ON');
@@ -95,13 +95,13 @@ export function populateLegacy002Fixture(db: Database.Database): void {
     `INSERT INTO persona (id, correo_universitario, nombre_completo, ci, perfil_acceso, google_sub, creado_en)
      VALUES (?, ?, ?, NULL, 'DOCENTE', NULL, ?)`,
   ).run(
-    LEGACY_002_UPPER_IDS.docenteId,
-    LEGACY_002_UPPER_IDS.docenteEmail,
+    LEGACY_002_UPPER_IDS.teacherId,
+    LEGACY_002_UPPER_IDS.teacherEmail,
     'Docente Base 002',
     '2026-02-02T08:00:00.000Z',
   );
   db.prepare('INSERT INTO materia (id, codigo, nombre) VALUES (?, ?, ?)').run(
-    LEGACY_002_UPPER_IDS.materiaId,
+    LEGACY_002_UPPER_IDS.subjectId,
     'MAT-101',
     'Cálculo I',
   );
@@ -113,29 +113,29 @@ export function populateLegacy002Fixture(db: Database.Database): void {
     `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion)
      VALUES (?, ?, ?, ?, ?)`,
   ).run(
-    LEGACY_002_UPPER_IDS.paraleloA,
-    LEGACY_002_UPPER_IDS.materiaId,
+    LEGACY_002_UPPER_IDS.sectionA,
+    LEGACY_002_UPPER_IDS.subjectId,
     LEGACY_002_UPPER_IDS.semestreId,
-    LEGACY_002_UPPER_IDS.docenteId,
+    LEGACY_002_UPPER_IDS.teacherId,
     'Paralelo A',
   );
   db.prepare(
     `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion)
      VALUES (?, ?, ?, ?, ?)`,
   ).run(
-    LEGACY_002_UPPER_IDS.paraleloB,
-    LEGACY_002_UPPER_IDS.materiaId,
+    LEGACY_002_UPPER_IDS.sectionB,
+    LEGACY_002_UPPER_IDS.subjectId,
     LEGACY_002_UPPER_IDS.semestreId,
-    LEGACY_002_UPPER_IDS.docenteId,
+    LEGACY_002_UPPER_IDS.teacherId,
     'Paralelo B',
   );
   db.prepare(
     `INSERT INTO sesion (id, token_hash, docente_id, creada_en, expira_en, revocada_en)
      VALUES (?, ?, ?, ?, ?, NULL)`,
   ).run(
-    LEGACY_002_UPPER_IDS.sesionId,
+    LEGACY_002_UPPER_IDS.sessionId,
     'hash-sesion-legacy-002',
-    LEGACY_002_UPPER_IDS.docenteId,
+    LEGACY_002_UPPER_IDS.teacherId,
     '2026-02-02T08:00:00.000Z',
     '2026-12-31T23:59:59.000Z',
   );

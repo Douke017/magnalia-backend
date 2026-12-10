@@ -6,10 +6,10 @@ API REST modular en NestJS y TypeScript para el ingreso institucional docente me
 
 Cada modulo funcional en `src/modules/` separa responsabilidades en tres capas y conecta puertos e implementaciones en su archivo `*.module.ts`:
 
-- `src/modules/paralelos/`
-  - `application/`: tipos de lectura (`ParaleloLectura`), puerto `IParalelosRepository` (desacoplado de Swagger) y servicio `ParalelosService` (retorna `null` ante ausencia).
-  - `infrastructure/`: `ParalelosSqliteRepository` con filtro por `docente_id` en lista y detalle.
-  - `presentation/`: `ParalelosController` (valida UUID y traduce ausencia al mismo `404`) y DTOs anotados con `@nestjs/swagger`.
+- `src/modules/sections/`
+  - `application/`: tipos de lectura (`SectionView`), puerto `ISectionsRepository` (desacoplado de Swagger) y servicio `SectionsService` (retorna `null` ante ausencia).
+  - `infrastructure/`: `SectionsSqliteRepository` con filtro por `docente_id` en lista y detalle.
+  - `presentation/`: `SectionsController` (valida UUID y traduce ausencia al mismo `404`) y DTOs anotados con `@nestjs/swagger`.
 - `src/modules/auth/`
   - `application/`: tipos de identidad y resultado de ingreso, puertos `IIdentityProvider` y `IAuthRepository`, y `AuthService` (verifica `state`, `email_verified`, dominio institucional acreditado `hd`, perfil `DOCENTE` y revocacion de sesiones).
   - `infrastructure/`: `GoogleOidcAdapter` (unico adaptador registrado en el producto) y `AuthSqliteRepository`.

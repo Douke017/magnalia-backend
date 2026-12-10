@@ -1,0 +1,197 @@
+import { ApiError, GoogleGenAI } from '@google/genai';
+import { Inject, Injectable } from '@nestjs/common';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
+import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
+import {
+  ReferenceProviderUnavailableError,
+  InvalidReferenceResultError,
+  type ReferenceSolverPort,
+  type SolveStatementInput,
+  type SolveStatementOutput,
+} from '../application/ports/reference-solver.port.js';
+import {
+  sanitizeIssueMessage,
+  validateReferenceExercises,
+} from '../application/reference-validation.js';
+
+const REFERENCE_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    estado: {
+      type: 'string',
+      enum: ['COMPLETA', 'INCOMPLETA'],
+    },
+    motivoIncompleta: {
+      type: 'string',
+    },
+    ejercicios: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ejercicio: { type: 'string' },
+          pasos: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                numero: { type: 'integer', minimum: 1 },
+                latex: { type: 'string' },
+              },
+              required: ['numero', 'latex'],
+            },
+          },
+        },
+        required: ['ejercicio', 'pasos'],
+      },
+    },
+  },
+  required: ['estado'],
+} as const;
+
+const GEMINI_NETWORK_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
+
+const SYSTEM_INSTRUCTION =
+  'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto. Devuelve exclusivamente JSON valido segun el esquema. Usa estado "INCOMPLETA" si el documento es ilegible, borroso o carece de enunciados resolubles. Cuando estado sea "COMPLETA", incluye cada ejercicio con pasos numerados desde 1 expresados en LaTeX limpio.';
+
+@Injectable()
+export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
+  private readonly modelName: string;
+  private readonly apiKey?: string;
+  private client?: GoogleGenAI;
+
+  constructor(@Inject(APP_CONFIG_KEY) config: AppConfig) {
+    this.modelName = config.referenceSolverModel;
+    this.apiKey = config.geminiApiKey;
+  }
+
+  private getClient(): GoogleGenAI {
+    if (!this.apiKey) {
+      throw new ReferenceProviderUnavailableError(
+        'No se configuro la credencial del proveedor de referencia.',
+      );
+    }
+    if (!this.client) {
+      this.client = new GoogleGenAI({ apiKey: this.apiKey });
+    }
+    return this.client;
+  }
+
+  async solveStatement(
+    input: SolveStatementInput,
+  ): Promise<SolveStatementOutput> {
+    const client = this.getClient();
+    const base64Data = input.bytes.toString('base64');
+
+    const prompt =
+      input.maximumScore !== null
+        ? `Analiza el enunciado adjunto (puntaje maximo referencial: ${input.maximumScore}) y genera la solucion de referencia estructurada en LaTeX por ejercicio.`
+        : 'Analiza el enunciado adjunto y genera la solucion de referencia estructurada en LaTeX por ejercicio.';
+
+    const mediaPart =
+      input.mimeType === 'application/pdf'
+        ? {
+            type: 'document' as const,
+            data: base64Data,
+            mime_type: 'application/pdf' as const,
+          }
+        : {
+            type: 'image' as const,
+            data: base64Data,
+            mime_type: input.mimeType,
+          };
+
+    let outputText: string | null | undefined;
+    try {
+      const interaction = await client.interactions.create({
+        model: this.modelName,
+        store: false,
+        system_instruction: SYSTEM_INSTRUCTION,
+        input: [{ type: 'text', text: prompt }, mediaPart],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: REFERENCE_RESPONSE_SCHEMA,
+        },
+      });
+      outputText = interaction.output_text;
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : undefined;
+      const code = error instanceof Error && 'code' in error
+        ? error.code
+        : undefined;
+      const validModel =
+        /^(?:models\/)?gemini-[a-z0-9][a-z0-9.-]{0,78}$/u.test(this.modelName) &&
+        this.apiKey !== undefined &&
+        !this.modelName.includes(this.apiKey);
+      SafeLogger.warn({
+        operation: 'worker.reference',
+        event: 'reference_provider_unavailable',
+        errorName: error instanceof ApiError ? 'ApiError' : 'Error',
+        statusCode:
+          typeof status === 'number' && Number.isInteger(status) &&
+          status >= 100 && status <= 599
+            ? status
+            : undefined,
+        code:
+          typeof code === 'string' && GEMINI_NETWORK_CODES.has(code)
+            ? code
+            : undefined,
+        modelName: validModel ? this.modelName : undefined,
+      });
+      throw new ReferenceProviderUnavailableError();
+    }
+
+    if (!outputText || outputText.trim().length === 0) {
+      throw new InvalidReferenceResultError(
+        'El proveedor devolvio una respuesta vacia para la referencia.',
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(outputText);
+    } catch {
+      throw new InvalidReferenceResultError(
+        'La respuesta del proveedor no es JSON valido.',
+      );
+    }
+
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new InvalidReferenceResultError();
+    }
+
+    const record = parsed as Record<string, unknown>;
+    if (record['estado'] === 'INCOMPLETA') {
+      return {
+        status: 'INCOMPLETA',
+        model: this.modelName,
+        message: sanitizeIssueMessage(
+          typeof record['motivoIncompleta'] === 'string'
+            ? record['motivoIncompleta']
+            : undefined,
+          'El enunciado resulta incompleto o ilegible y requiere revision docente.',
+        ),
+      };
+    }
+
+    if (record['estado'] !== 'COMPLETA') {
+      throw new InvalidReferenceResultError(
+        'El proveedor devolvio un estado no reconocido para la referencia.',
+      );
+    }
+
+    const exercises = validateReferenceExercises(record['ejercicios']);
+    return {
+      status: 'COMPLETA',
+      model: this.modelName,
+      exercises: exercises,
+    };
+  }
+}

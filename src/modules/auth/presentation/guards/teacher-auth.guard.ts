@@ -1,0 +1,51 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import {
+  HTTP_ERROR_MESSAGES,
+  SESSION_COOKIE_NAME,
+} from '../../../../common/constants/app.constants.js';
+import { SafeLogger } from '../../../../common/logging/safe-logger.js';
+import { AuthService } from '../../application/auth.service.js';
+import type { AuthenticatedTeacher } from '../../application/types/auth.types.js';
+
+export interface TeacherRequest extends Request {
+  currentTeacher?: AuthenticatedTeacher;
+}
+
+@Injectable()
+export class TeacherAuthGuard implements CanActivate {
+  constructor(private readonly authService: AuthService) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<TeacherRequest>();
+    const cookies = request.cookies as Record<string, unknown> | undefined;
+    const rawToken =
+      typeof cookies?.[SESSION_COOKIE_NAME] === 'string'
+        ? cookies[SESSION_COOKIE_NAME]
+        : undefined;
+
+    const teacher = this.authService.validateSession(rawToken);
+    if (!teacher) {
+      const routeObj = request.route as { path?: unknown } | undefined;
+      const routeTemplate =
+        typeof routeObj?.path === 'string'
+          ? `${request.baseUrl}${routeObj.path}`
+          : 'sesion_docente';
+      SafeLogger.warn({
+        operation: `${request.method} ${routeTemplate}`,
+        event: 'invalid_session',
+        statusCode: 401,
+        reason: 'missing_or_invalid_session',
+      });
+      throw new UnauthorizedException(HTTP_ERROR_MESSAGES.SESION_REQUERIDA);
+    }
+
+    request.currentTeacher = teacher;
+    return true;
+  }
+}

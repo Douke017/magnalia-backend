@@ -20,7 +20,7 @@
     "worker:start": "node dist/worker.main.js",
     "db:migrate": "node dist/database/migrate.cli.js",
     "db:seed": "node dist/database/seed.cli.js",
-    "db:semestre-vigente": "node dist/database/semestre-vigente.cli.js",
+    "db:semestre-vigente": "node dist/database/current-term.cli.js",
     "openapi:export": "npm run build && node dist/openapi/export-openapi.cli.js",
     "openapi:check": "npm run build && node dist/openapi/export-openapi.cli.js --check",
     "lint": "oxlint --type-aware src/ test/",

@@ -6,7 +6,7 @@ import {
 } from '../application/ports/identity-provider.port.js';
 import { GoogleOidcAdapter } from './google-oidc.adapter.js';
 
-describe('GoogleOidcAdapter (infraestructura)', () => {
+describe('GoogleOidcAdapter infrastructure', () => {
   const googleConfig = validateAppEnv({
     NODE_ENV: 'test',
     PORT: '3000',
@@ -26,7 +26,7 @@ describe('GoogleOidcAdapter (infraestructura)', () => {
 
   const futureExp = (): number => Math.floor(Date.now() / 1000) + 3600;
 
-  it('genera URL de autorizacion de Google con state, nonce, scope openid y dominio institucional', () => {
+  it('builds the Google authorization URL with state, nonce, openid scope, and the institutional domain', () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const url = new URL(
       adapter.buildAuthorizationUrl({
@@ -44,7 +44,7 @@ describe('GoogleOidcAdapter (infraestructura)', () => {
     expect(url.searchParams.get('scope')).toContain('openid');
   });
 
-  it('verifica emisor, audiencia, vigencia, nonce y devuelve la identidad normalizada con hd', async () => {
+  it('validates issuer, audience, expiry, and nonce and returns the normalized identity with hd', async () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const internalClient = (
       adapter as unknown as {
@@ -89,7 +89,7 @@ describe('GoogleOidcAdapter (infraestructura)', () => {
     });
   });
 
-  it('rechaza con InvalidIdentityError cuando el nonce, emisor, audiencia o vigencia son invalidos', async () => {
+  it('rejects an invalid nonce, issuer, audience, or expiry with InvalidIdentityError', async () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const internalClient = (
       adapter as unknown as {
@@ -157,7 +157,7 @@ describe('GoogleOidcAdapter (infraestructura)', () => {
     }
   });
 
-  it('clasifica caidas de red o errores 5xx de Google como IdentityProviderUnavailableError y no como identidad invalida', async () => {
+  it('maps Google network and 5xx failures to IdentityProviderUnavailableError', async () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const internalClient = (
       adapter as unknown as {

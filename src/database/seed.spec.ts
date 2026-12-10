@@ -1,4 +1,4 @@
-import { PERFILES_ACCESO } from '../common/constants/app.constants.js';
+import { ACCESS_ROLES } from '../common/constants/app.constants.js';
 import { openSqliteDatabase } from './database.service.js';
 import { runMigrations } from './migrator.js';
 import {
@@ -9,50 +9,50 @@ import {
   seedDemoData,
 } from './seed.js';
 
-describe('Carga de oferta academica (idempotencia, titular docente y conflictos sin PII con rollback)', () => {
-  it('permite repetir una carga identica de forma idempotente y asignar paralelos a un docente nuevo del mismo lote', () => {
+describe('Academic offer import idempotency, teacher ownership, and private conflict reporting', () => {
+  it('replays an identical offer and assigns sections to a new teacher in the same batch', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       const first = seedDemoData(db);
       const second = seedDemoData(db);
       expect(first).toEqual({
-        personas: 4,
-        materias: 2,
-        semestres: 1,
-        paralelos: 4,
+        people: 4,
+        subjects: 2,
+        terms: 1,
+        sections: 4,
       });
       expect(second).toEqual(first);
 
-      const newDocenteId = '77771111-1111-4111-8111-111111111111';
-      const newParaleloId = '7777aaaa-1111-4111-8111-111111111111';
+      const newTeacherId = '77771111-1111-4111-8111-111111111111';
+      const newSectionId = '7777aaaa-1111-4111-8111-111111111111';
       const batch = {
-        personas: [
+        people: [
           {
-            id: newDocenteId,
-            correoUniversitario: 'docente.nuevo@ucb.edu.bo',
-            nombreCompleto: 'Docente Nuevo',
+            id: newTeacherId,
+            universityEmail: 'docente.nuevo@ucb.edu.bo',
+            fullName: 'Docente Nuevo',
             ci: null,
-            perfilAcceso: PERFILES_ACCESO.DOCENTE,
-            creadoEn: '2026-02-01T08:00:00.000Z',
+            accessRole: ACCESS_ROLES.DOCENTE,
+            createdAt: '2026-02-01T08:00:00.000Z',
           },
         ],
-        materias: [],
-        semestres: [],
-        paralelos: [
+        subjects: [],
+        terms: [],
+        sections: [
           {
-            id: newParaleloId,
-            materiaId: SEED_IDS.materias.calculoI,
-            semestreId: SEED_IDS.semestres.actual,
-            docenteId: newDocenteId,
-            designacion: 'Paralelo D',
+            id: newSectionId,
+            subjectId: SEED_IDS.subjects.calculusI,
+            termId: SEED_IDS.terms.current,
+            teacherId: newTeacherId,
+            designation: 'Paralelo D',
           },
         ],
       };
 
       const afterFirst = loadAcademicOffer(db, batch);
-      expect(afterFirst.personas).toBe(5);
-      expect(afterFirst.paralelos).toBe(5);
+      expect(afterFirst.people).toBe(5);
+      expect(afterFirst.sections).toBe(5);
 
       const afterRepeat = loadAcademicOffer(db, batch);
       expect(afterRepeat).toEqual(afterFirst);
@@ -61,37 +61,37 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
     }
   });
 
-  it('rechaza un paralelo cuyo titular tiene perfil ESTUDIANTE y revierte todo el lote', () => {
+  it('rejects a section owned by a student and rolls back the entire batch', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      const validNewDocenteId = '99991111-1111-4111-8111-111111111111';
-      const invalidParaleloId = '9999aaaa-1111-4111-8111-111111111111';
+      const validNewTeacherId = '99991111-1111-4111-8111-111111111111';
+      const invalidSectionId = '9999aaaa-1111-4111-8111-111111111111';
 
       let caught: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [
+          people: [
             {
-              id: validNewDocenteId,
-              correoUniversitario: 'docente.lote.est@ucb.edu.bo',
-              nombreCompleto: 'Docente En Lote',
+              id: validNewTeacherId,
+              universityEmail: 'docente.lote.est@ucb.edu.bo',
+              fullName: 'Docente En Lote',
               ci: null,
-              perfilAcceso: PERFILES_ACCESO.DOCENTE,
-              creadoEn: '2026-02-01T08:00:00.000Z',
+              accessRole: ACCESS_ROLES.DOCENTE,
+              createdAt: '2026-02-01T08:00:00.000Z',
             },
           ],
-          materias: [],
-          semestres: [],
-          paralelos: [
+          subjects: [],
+          terms: [],
+          sections: [
             {
-              id: invalidParaleloId,
-              materiaId: SEED_IDS.materias.calculoI,
-              semestreId: SEED_IDS.semestres.actual,
-              docenteId: SEED_IDS.personas.estudianteSinAcceso,
-              designacion: 'Paralelo E',
+              id: invalidSectionId,
+              subjectId: SEED_IDS.subjects.calculusI,
+              termId: SEED_IDS.terms.current,
+              teacherId: SEED_IDS.people.studentWithoutAccess,
+              designation: 'Paralelo E',
             },
           ],
         });
@@ -104,36 +104,36 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       expect(conflict.entity).toBe('paralelo');
       expect(conflict.rowNumber).toBe(1);
       expect(conflict.reasonCode).toBe('titular_sin_perfil_docente');
-      expect(conflict.message).not.toContain(SEED_EMAILS.estudianteSinAcceso);
+      expect(conflict.message).not.toContain(SEED_EMAILS.studentWithoutAccess);
 
       expect(
-        db.prepare('SELECT id FROM persona WHERE id = ?').get(validNewDocenteId),
+        db.prepare('SELECT id FROM persona WHERE id = ?').get(validNewTeacherId),
       ).toBeUndefined();
       expect(
         db
           .prepare('SELECT id FROM paralelo WHERE id = ?')
-          .get(invalidParaleloId),
+          .get(invalidSectionId),
       ).toBeUndefined();
     } finally {
       db.close();
     }
   });
 
-  it('rechaza un paralelo cuyo titular tiene perfil SIN_ACCESO y revierte todo el lote', () => {
+  it('rejects a section owned by a person without access and rolls back the entire batch', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      const sinAccesoId = '44445555-4444-4444-8444-444444444444';
-      const validNewMateriaId = '99995555-5555-4555-8555-555555555559';
-      const invalidParaleloId = '9999bbbb-1111-4111-8111-111111111111';
+      const withoutAccessId = '44445555-4444-4444-8444-444444444444';
+      const validNewSubjectId = '99995555-5555-4555-8555-555555555559';
+      const invalidSectionId = '9999bbbb-1111-4111-8111-111111111111';
 
       db.prepare(
         `INSERT INTO persona (id, correo_universitario, nombre_completo, ci, perfil_acceso, google_sub, creado_en)
          VALUES (?, ?, ?, NULL, 'SIN_ACCESO', NULL, ?)`,
       ).run(
-        sinAccesoId,
+        withoutAccessId,
         'sin.acceso@ucb.edu.bo',
         'Usuario Sin Acceso',
         '2026-02-01T08:00:00.000Z',
@@ -142,22 +142,22 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       let caught: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [],
-          materias: [
+          people: [],
+          subjects: [
             {
-              id: validNewMateriaId,
-              codigo: 'MAT-309',
-              nombre: 'Ecuaciones Diferenciales',
+              id: validNewSubjectId,
+              code: 'MAT-309',
+              name: 'Ecuaciones Diferenciales',
             },
           ],
-          semestres: [],
-          paralelos: [
+          terms: [],
+          sections: [
             {
-              id: invalidParaleloId,
-              materiaId: validNewMateriaId,
-              semestreId: SEED_IDS.semestres.actual,
-              docenteId: sinAccesoId,
-              designacion: 'Paralelo F',
+              id: invalidSectionId,
+              subjectId: validNewSubjectId,
+              termId: SEED_IDS.terms.current,
+              teacherId: withoutAccessId,
+              designation: 'Paralelo F',
             },
           ],
         });
@@ -173,50 +173,50 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       expect(conflict.message).not.toContain('sin.acceso@ucb.edu.bo');
 
       expect(
-        db.prepare('SELECT id FROM materia WHERE id = ?').get(validNewMateriaId),
+        db.prepare('SELECT id FROM materia WHERE id = ?').get(validNewSubjectId),
       ).toBeUndefined();
       expect(
         db
           .prepare('SELECT id FROM paralelo WHERE id = ?')
-          .get(invalidParaleloId),
+          .get(invalidSectionId),
       ).toBeUndefined();
     } finally {
       db.close();
     }
   });
 
-  it('rechaza un paralelo cuyo titular no existe y revierte todo el lote', () => {
+  it('rejects a section with a missing owner and rolls back the entire batch', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      const validNewDocenteId = '99992222-1111-4111-8111-111111111111';
-      const nonexistentTitularId = '99999999-9999-4999-8999-999999999999';
-      const invalidParaleloId = '9999cccc-1111-4111-8111-111111111111';
+      const validNewTeacherId = '99992222-1111-4111-8111-111111111111';
+      const nonexistentOwnerId = '99999999-9999-4999-8999-999999999999';
+      const invalidSectionId = '9999cccc-1111-4111-8111-111111111111';
 
       let caught: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [
+          people: [
             {
-              id: validNewDocenteId,
-              correoUniversitario: 'docente.lote.inex@ucb.edu.bo',
-              nombreCompleto: 'Docente Valido Prev',
+              id: validNewTeacherId,
+              universityEmail: 'docente.lote.inex@ucb.edu.bo',
+              fullName: 'Docente Valido Prev',
               ci: null,
-              perfilAcceso: PERFILES_ACCESO.DOCENTE,
-              creadoEn: '2026-02-01T08:00:00.000Z',
+              accessRole: ACCESS_ROLES.DOCENTE,
+              createdAt: '2026-02-01T08:00:00.000Z',
             },
           ],
-          materias: [],
-          semestres: [],
-          paralelos: [
+          subjects: [],
+          terms: [],
+          sections: [
             {
-              id: invalidParaleloId,
-              materiaId: SEED_IDS.materias.calculoI,
-              semestreId: SEED_IDS.semestres.actual,
-              docenteId: nonexistentTitularId,
-              designacion: 'Paralelo G',
+              id: invalidSectionId,
+              subjectId: SEED_IDS.subjects.calculusI,
+              termId: SEED_IDS.terms.current,
+              teacherId: nonexistentOwnerId,
+              designation: 'Paralelo G',
             },
           ],
         });
@@ -231,49 +231,49 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       expect(conflict.reasonCode).toBe('titular_inexistente');
 
       expect(
-        db.prepare('SELECT id FROM persona WHERE id = ?').get(validNewDocenteId),
+        db.prepare('SELECT id FROM persona WHERE id = ?').get(validNewTeacherId),
       ).toBeUndefined();
       expect(
         db
           .prepare('SELECT id FROM paralelo WHERE id = ?')
-          .get(invalidParaleloId),
+          .get(invalidSectionId),
       ).toBeUndefined();
     } finally {
       db.close();
     }
   });
 
-  it('rechaza una materia con UUID nuevo y codigo existente con entidad, fila y motivo, y revierte todo el lote', () => {
+  it('reports entity, row, and reason for a new subject UUID with an existing code and rolls back the batch', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      const newPersonaId = '99999999-1111-4111-8111-111111111111';
-      const conflictMateriaId = '99999999-5555-4555-8555-555555555551';
+      const newPersonId = '99999999-1111-4111-8111-111111111111';
+      const conflictSubjectId = '99999999-5555-4555-8555-555555555551';
 
       let caught: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [
+          people: [
             {
-              id: newPersonaId,
-              correoUniversitario: 'nuevo.docente@ucb.edu.bo',
-              nombreCompleto: 'Nuevo Docente',
+              id: newPersonId,
+              universityEmail: 'nuevo.docente@ucb.edu.bo',
+              fullName: 'Nuevo Docente',
               ci: null,
-              perfilAcceso: PERFILES_ACCESO.DOCENTE,
-              creadoEn: '2026-02-01T08:00:00.000Z',
+              accessRole: ACCESS_ROLES.DOCENTE,
+              createdAt: '2026-02-01T08:00:00.000Z',
             },
           ],
-          materias: [
+          subjects: [
             {
-              id: conflictMateriaId,
-              codigo: 'MAT-101',
-              nombre: 'Cálculo I',
+              id: conflictSubjectId,
+              code: 'MAT-101',
+              name: 'Cálculo I',
             },
           ],
-          semestres: [],
-          paralelos: [],
+          terms: [],
+          sections: [],
         });
       } catch (error) {
         caught = error;
@@ -285,16 +285,16 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       expect(conflict.rowNumber).toBe(1);
       expect(conflict.reasonCode).toBe('codigo_en_conflicto_con_otro_id');
 
-      const personaPersistida = db
+      const personPersisted = db
         .prepare('SELECT id FROM persona WHERE id = ?')
-        .get(newPersonaId);
-      expect(personaPersistida).toBeUndefined();
+        .get(newPersonId);
+      expect(personPersisted).toBeUndefined();
     } finally {
       db.close();
     }
   });
 
-  it('detecta conflictos en persona sin exponer correos ni datos personales, y tambien en semestre y paralelo', () => {
+  it('detects person, term, and section conflicts without exposing email or personal data', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
@@ -304,32 +304,32 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       const markerStored = 'marcador.almacenado.702@ucb.edu.bo';
       db.prepare('UPDATE persona SET correo_universitario = ? WHERE id = ?').run(
         markerStored,
-        SEED_IDS.personas.docenteUno,
+        SEED_IDS.people.teacherOne,
       );
 
-      let personaError: unknown;
+      let personError: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [
+          people: [
             {
-              id: SEED_IDS.personas.docenteUno,
-              correoUniversitario: markerIncoming,
-              nombreCompleto: 'Ana Martínez',
+              id: SEED_IDS.people.teacherOne,
+              universityEmail: markerIncoming,
+              fullName: 'Ana Martínez',
               ci: null,
-              perfilAcceso: PERFILES_ACCESO.DOCENTE,
-              creadoEn: '2026-02-01T08:00:00.000Z',
+              accessRole: ACCESS_ROLES.DOCENTE,
+              createdAt: '2026-02-01T08:00:00.000Z',
             },
           ],
-          materias: [],
-          semestres: [],
-          paralelos: [],
+          subjects: [],
+          terms: [],
+          sections: [],
         });
       } catch (error) {
-        personaError = error;
+        personError = error;
       }
 
-      expect(personaError).toBeInstanceOf(AcademicOfferConflictError);
-      const conflict = personaError as AcademicOfferConflictError;
+      expect(personError).toBeInstanceOf(AcademicOfferConflictError);
+      const conflict = personError as AcademicOfferConflictError;
       expect(conflict.entity).toBe('persona');
       expect(conflict.rowNumber).toBe(1);
       expect(conflict.reasonCode).toBe('id_existente_con_datos_distintos');
@@ -339,19 +339,19 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       let duplicateEmailErr: unknown;
       try {
         loadAcademicOffer(db, {
-          personas: [
+          people: [
             {
               id: '88888888-1111-4111-8111-111111111111',
-              correoUniversitario: SEED_EMAILS.docenteDos,
-              nombreCompleto: 'Carlos Rojas',
+              universityEmail: SEED_EMAILS.teacherTwo,
+              fullName: 'Carlos Rojas',
               ci: null,
-              perfilAcceso: PERFILES_ACCESO.DOCENTE,
-              creadoEn: '2026-02-01T08:00:00.000Z',
+              accessRole: ACCESS_ROLES.DOCENTE,
+              createdAt: '2026-02-01T08:00:00.000Z',
             },
           ],
-          materias: [],
-          semestres: [],
-          paralelos: [],
+          subjects: [],
+          terms: [],
+          sections: [],
         });
       } catch (error) {
         duplicateEmailErr = error;
@@ -361,35 +361,35 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
         'correo_en_conflicto_con_otro_id',
       );
       expect((duplicateEmailErr as Error).message).not.toContain(
-        SEED_EMAILS.docenteDos,
+        SEED_EMAILS.teacherTwo,
       );
 
       expect(() =>
         loadAcademicOffer(db, {
-          personas: [],
-          materias: [],
-          semestres: [
+          people: [],
+          subjects: [],
+          terms: [
             {
               id: '88888888-6666-4666-8666-666666666661',
-              periodo: '1-2026',
+              period: '1-2026',
             },
           ],
-          paralelos: [],
+          sections: [],
         }),
       ).toThrow(/entidad=semestre, fila=1, motivo=periodo_en_conflicto_con_otro_id/);
 
       expect(() =>
         loadAcademicOffer(db, {
-          personas: [],
-          materias: [],
-          semestres: [],
-          paralelos: [
+          people: [],
+          subjects: [],
+          terms: [],
+          sections: [
             {
               id: '88888888-aaaa-4111-8111-111111111111',
-              materiaId: SEED_IDS.materias.calculoI,
-              semestreId: SEED_IDS.semestres.actual,
-              docenteId: SEED_IDS.personas.docenteUno,
-              designacion: 'Paralelo 1',
+              subjectId: SEED_IDS.subjects.calculusI,
+              termId: SEED_IDS.terms.current,
+              teacherId: SEED_IDS.people.teacherOne,
+              designation: 'Paralelo 1',
             },
           ],
         }),
@@ -401,33 +401,33 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
     }
   });
 
-  it('transiciona una base demo previa (Paralelo A/B/C) a Paralelo 1/2/3 preservando UUIDs y vinculos al reejecutar seedDemoData', () => {
+  it('upgrades previous demo section names A/B/C to 1/2/3 while preserving UUIDs and links when seeded again', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      // Simular estado historico con Paralelo A/B/C y un elemento vinculado
+      // Simulate the historical A/B/C section designations and a linked item.
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.calculoA);
+      ).run(SEED_IDS.sections.calculusA);
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo B', designacion_norm = 'paralelo b' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.calculoB);
+      ).run(SEED_IDS.sections.calculusB);
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.algebraA);
+      ).run(SEED_IDS.sections.algebraA);
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo C', designacion_norm = 'paralelo c' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.calculoC);
+      ).run(SEED_IDS.sections.calculusC);
 
       const elemId = '99991111-1111-4111-8111-111111111111';
       db.prepare(
         `INSERT INTO elemento_competencia (id, paralelo_id, nombre, nombre_norm, creado_en)
          VALUES (?, ?, 'Derivadas', 'derivadas', '2026-02-01T08:00:00.000Z')`,
-      ).run(elemId, SEED_IDS.paralelos.calculoA);
+      ).run(elemId, SEED_IDS.sections.calculusA);
 
-      // Reejecutar seedDemoData debe transicionar limpiamente sin fallar
+      // Running seedDemoData again completes the transition.
       seedDemoData(db);
       seedDemoData(db);
 
@@ -436,22 +436,22 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
         .all() as Array<{ id: string; designacion: string; designacion_norm: string }>;
       expect(rows).toEqual([
         {
-          id: SEED_IDS.paralelos.calculoA,
+          id: SEED_IDS.sections.calculusA,
           designacion: 'Paralelo 1',
           designacion_norm: 'paralelo 1',
         },
         {
-          id: SEED_IDS.paralelos.calculoB,
+          id: SEED_IDS.sections.calculusB,
           designacion: 'Paralelo 2',
           designacion_norm: 'paralelo 2',
         },
         {
-          id: SEED_IDS.paralelos.calculoC,
+          id: SEED_IDS.sections.calculusC,
           designacion: 'Paralelo 3',
           designacion_norm: 'paralelo 3',
         },
         {
-          id: SEED_IDS.paralelos.algebraA,
+          id: SEED_IDS.sections.algebraA,
           designacion: 'Paralelo 1',
           designacion_norm: 'paralelo 1',
         },
@@ -460,47 +460,47 @@ describe('Carga de oferta academica (idempotencia, titular docente y conflictos 
       const elemStillLinked = db
         .prepare('SELECT paralelo_id FROM elemento_competencia WHERE id = ?')
         .get(elemId) as { paralelo_id: string };
-      expect(elemStillLinked.paralelo_id).toBe(SEED_IDS.paralelos.calculoA);
+      expect(elemStillLinked.paralelo_id).toBe(SEED_IDS.sections.calculusA);
     } finally {
       db.close();
     }
   });
 
-  it('revierte todos los renombres demo si loadAcademicOffer detecta una colision en otro paralelo (atomicidad total)', () => {
+  it('rolls back all demo renames if an offer import detects a collision in another section', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       runMigrations(db);
       seedDemoData(db);
 
-      // Restaurar nombres historicos A/B/C en los UUIDs demo
+      // Restore the historical A/B/C designations for the demo UUIDs.
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo A', designacion_norm = 'paralelo a' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.calculoA);
+      ).run(SEED_IDS.sections.calculusA);
       db.prepare(
         "UPDATE paralelo SET designacion = 'Paralelo B', designacion_norm = 'paralelo b' WHERE id = ?",
-      ).run(SEED_IDS.paralelos.calculoB);
+      ).run(SEED_IDS.sections.calculusB);
 
-      // Insertar un paralelo ajeno ocupando Paralelo 2 en MAT-101 / 1-2026 para provocar colision
+      // Create a section owned by another teacher at Paralelo 2 in MAT-101 / 1-2026 to force a collision.
       db.prepare(
         `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
          VALUES (?, ?, ?, ?, 'Paralelo 2', 'paralelo 2')`,
       ).run(
         'dddd9999-9999-4999-8999-999999999999',
-        SEED_IDS.materias.calculoI,
-        SEED_IDS.semestres.actual,
-        SEED_IDS.personas.docenteDos,
+        SEED_IDS.subjects.calculusI,
+        SEED_IDS.terms.current,
+        SEED_IDS.people.teacherTwo,
       );
 
       expect(() => seedDemoData(db)).toThrow(AcademicOfferConflictError);
 
-      // Verificar que NO quedo ningun renombre parcial (calculoA sigue siendo 'Paralelo A')
-      const calculoA = db
+      // Verify atomic rollback by checking that calculusA still uses 'Paralelo A'.
+      const calculusA = db
         .prepare('SELECT designacion, designacion_norm FROM paralelo WHERE id = ?')
-        .get(SEED_IDS.paralelos.calculoA) as {
+        .get(SEED_IDS.sections.calculusA) as {
         designacion: string;
         designacion_norm: string;
       };
-      expect(calculoA).toEqual({
+      expect(calculusA).toEqual({
         designacion: 'Paralelo A',
         designacion_norm: 'paralelo a',
       });

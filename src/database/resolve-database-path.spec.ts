@@ -12,7 +12,7 @@ import {
 } from './resolve-database-path.js';
 import { seedDemoData } from './seed.js';
 
-describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
+describe('Shared DATABASE_PATH resolution for CLI and NestJS', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -23,7 +23,7 @@ describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('interpreta comentarios en linea en .env exactamente igual que NestJS y sin requerir credenciales de Google en los CLI', async () => {
+  it('parses inline .env comments like NestJS without requiring Google credentials in CLI commands', async () => {
     const envPath = join(tempDir, '.env');
     const targetDb = join(tempDir, 'oferta.sqlite');
 
@@ -103,7 +103,7 @@ describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
     }
   });
 
-  it('rechaza DATABASE_PATH compuesto por espacios con el mismo diagnostico en CLI y NestJS incluso si .env tiene una ruta valida', () => {
+  it('rejects a whitespace-only DATABASE_PATH with the same CLI and NestJS diagnostic even when .env contains a valid path', () => {
     const envPath = join(tempDir, '.env');
     writeFileSync(envPath, 'DATABASE_PATH=./oferta-piloto.sqlite\n', 'utf8');
 
@@ -125,7 +125,7 @@ describe('Resolucion compartida de DATABASE_PATH (CLI y NestJS)', () => {
       }),
     ).toThrow(DATABASE_PATH_BLANK_ERROR);
 
-    // Tambien rechaza DATABASE_PATH compuesto por espacios dentro de .env
+    // Also reject a whitespace-only DATABASE_PATH in .env.
     writeFileSync(envPath, 'DATABASE_PATH="   "\n', 'utf8');
     expect(() =>
       resolveDatabasePath({

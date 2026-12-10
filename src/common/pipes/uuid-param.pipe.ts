@@ -3,7 +3,7 @@ import { HTTP_ERROR_MESSAGES } from '../constants/app.constants.js';
 import { isValidUuid } from '../validation/uuid.js';
 
 export function createUuidParamPipe(
-  errorMessage: string = HTTP_ERROR_MESSAGES.UUID_INVALIDO,
+  errorMessage: string = HTTP_ERROR_MESSAGES.UUID_INVALID,
 ): PipeTransform<string, string> {
   return {
     transform(value: string): string {
@@ -19,7 +19,7 @@ export function createUuidParamPipe(
 export class UuidParamPipe implements PipeTransform<string, string> {
   transform(value: string): string {
     if (!isValidUuid(value)) {
-      throw new BadRequestException(HTTP_ERROR_MESSAGES.UUID_INVALIDO);
+      throw new BadRequestException(HTTP_ERROR_MESSAGES.UUID_INVALID);
     }
     return value.toLowerCase();
   }

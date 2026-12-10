@@ -20,7 +20,7 @@ import type {
   AuthCallbackInput,
   AuthCallbackOutcome,
   AuthStartResult,
-  AuthenticatedDocente,
+  AuthenticatedTeacher,
 } from './types/auth.types.js';
 
 function safeStringEquals(left: string, right: string): boolean {
@@ -42,13 +42,13 @@ export class AuthService {
     private readonly authRepository: IAuthRepository,
   ) {}
 
-  iniciarIngreso(): AuthStartResult {
+  startSignIn(): AuthStartResult {
     const state = randomBytes(24).toString('base64url');
     const nonce = randomBytes(24).toString('base64url');
     const stateTtlMs = this.config.oauthStateTtlSeconds * 1000;
-    const expiraEnIso = new Date(Date.now() + stateTtlMs).toISOString();
+    const expiresAtIso = new Date(Date.now() + stateTtlMs).toISOString();
 
-    this.authRepository.crearEstadoOauth(state, nonce, expiraEnIso);
+    this.authRepository.createOAuthState(state, nonce, expiresAtIso);
 
     const redirectUrl = this.identityProvider.buildAuthorizationUrl({
       state,
@@ -59,7 +59,7 @@ export class AuthService {
     return { redirectUrl, state, stateTtlMs };
   }
 
-  async completarIngreso(
+  async completeSignIn(
     input: AuthCallbackInput,
   ): Promise<AuthCallbackOutcome> {
     if (input.providerError) {
@@ -84,7 +84,7 @@ export class AuthService {
     }
 
     const stateConsumedAtIso = new Date().toISOString();
-    const consumedState = this.authRepository.consumirEstadoOauth(
+    const consumedState = this.authRepository.consumeOAuthState(
       input.state,
       stateConsumedAtIso,
     );
@@ -163,8 +163,8 @@ export class AuthService {
       ? this.hashSessionToken(input.existingSessionToken)
       : undefined;
 
-    const commitResult = this.authRepository.confirmarIngresoDocente({
-      correoUniversitario: identity.email,
+    const commitResult = this.authRepository.confirmTeacherSignIn({
+      universityEmail: identity.email,
       googleSub: identity.subject,
       existingSessionTokenHash,
       newSessionId: randomUUID(),
@@ -174,10 +174,10 @@ export class AuthService {
     });
 
     if (!commitResult.ok) {
-      if (commitResult.reason === 'docente_authorization_missing') {
+      if (commitResult.reason === 'teacher_authorization_missing') {
         return {
           ok: false,
-          kind: 'forbidden_docente',
+          kind: 'teacher_access_denied',
           reasonCode: commitResult.reason,
         };
       }
@@ -194,15 +194,15 @@ export class AuthService {
     };
   }
 
-  validarSesion(
+  validateSession(
     rawSessionToken: string | undefined,
-  ): AuthenticatedDocente | null {
+  ): AuthenticatedTeacher | null {
     if (!rawSessionToken || rawSessionToken.trim().length === 0) {
       return null;
     }
 
     const tokenHash = this.hashSessionToken(rawSessionToken);
-    const activeSession = this.authRepository.buscarSesionActivaPorTokenHash(
+    const activeSession = this.authRepository.findActiveSessionByTokenHash(
       tokenHash,
       new Date().toISOString(),
     );
@@ -211,14 +211,14 @@ export class AuthService {
     }
 
     return {
-      id: activeSession.docenteId,
-      sesionTokenHash: tokenHash,
+      id: activeSession.teacherId,
+      sessionTokenHash: tokenHash,
     };
   }
 
-  cerrarSesion(sesionTokenHash: string): void {
-    this.authRepository.revocarSesionPorTokenHash(
-      sesionTokenHash,
+  closeSession(sessionTokenHash: string): void {
+    this.authRepository.revokeSessionByTokenHash(
+      sessionTokenHash,
       new Date().toISOString(),
     );
   }

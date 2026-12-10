@@ -6,9 +6,9 @@ export interface VerifiedIdentity {
   readonly fullName?: string;
 }
 
-export interface AuthenticatedDocente {
+export interface AuthenticatedTeacher {
   readonly id: string;
-  readonly sesionTokenHash: string;
+  readonly sessionTokenHash: string;
 }
 
 export interface AuthStartResult {
@@ -34,7 +34,7 @@ export type AuthCallbackFailureKind =
   | 'invalid_identity'
   | 'provider_unavailable'
   | 'forbidden_domain'
-  | 'forbidden_docente';
+  | 'teacher_access_denied';
 
 export type AuthCallbackOutcome =
   | {

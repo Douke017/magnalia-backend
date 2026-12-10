@@ -1,15 +1,15 @@
-import type { PerfilAcceso } from '../../../../common/constants/app.constants.js';
+import type { AccessRole } from '../../../../common/constants/app.constants.js';
 
 export const AUTH_REPOSITORY_PORT = Symbol('AUTH_REPOSITORY_PORT');
 
-export interface SesionActivaRecord {
-  readonly sesionId: string;
-  readonly docenteId: string;
-  readonly perfilAcceso: PerfilAcceso;
+export interface ActiveSessionRecord {
+  readonly sessionId: string;
+  readonly teacherId: string;
+  readonly accessRole: AccessRole;
 }
 
-export interface ConfirmarIngresoDocenteInput {
-  readonly correoUniversitario: string;
+export interface ConfirmTeacherSignInInput {
+  readonly universityEmail: string;
   readonly googleSub: string;
   readonly existingSessionTokenHash?: string;
   readonly newSessionId: string;
@@ -18,24 +18,24 @@ export interface ConfirmarIngresoDocenteInput {
   readonly expiresAtIso: string;
 }
 
-export type ConfirmarIngresoDocenteResult =
-  | { readonly ok: true; readonly docenteId: string }
+export type ConfirmTeacherSignInResult =
+  | { readonly ok: true; readonly teacherId: string }
   | {
       readonly ok: false;
       readonly reason:
-        | 'docente_authorization_missing'
+        | 'teacher_authorization_missing'
         | 'identity_subject_mismatch';
     };
 
 export interface IAuthRepository {
-  crearEstadoOauth(estado: string, nonce: string, expiraEnIso: string): void;
-  consumirEstadoOauth(estado: string, ahoraIso: string): { nonce: string } | null;
-  confirmarIngresoDocente(
-    input: ConfirmarIngresoDocenteInput,
-  ): ConfirmarIngresoDocenteResult;
-  buscarSesionActivaPorTokenHash(
+  createOAuthState(status: string, nonce: string, expiresAtIso: string): void;
+  consumeOAuthState(status: string, nowIso: string): { nonce: string } | null;
+  confirmTeacherSignIn(
+    input: ConfirmTeacherSignInInput,
+  ): ConfirmTeacherSignInResult;
+  findActiveSessionByTokenHash(
     tokenHash: string,
-    ahoraIso: string,
-  ): SesionActivaRecord | null;
-  revocarSesionPorTokenHash(tokenHash: string, ahoraIso: string): boolean;
+    nowIso: string,
+  ): ActiveSessionRecord | null;
+  revokeSessionByTokenHash(tokenHash: string, nowIso: string): boolean;
 }

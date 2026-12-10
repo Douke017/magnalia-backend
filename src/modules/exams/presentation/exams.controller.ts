@@ -1,0 +1,651 @@
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  Body,
+  type CallHandler,
+  Controller,
+  type ExecutionContext,
+  Get,
+  Headers,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  type NestInterceptor,
+  OnApplicationShutdown,
+  Param,
+  Post,
+  Res,
+  StreamableFile,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiAcceptedResponse,
+  ApiBadRequestResponse,
+  ApiBody,
+  ApiConflictResponse,
+  ApiConsumes,
+  ApiCookieAuth,
+  ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiPayloadTooLargeResponse,
+  ApiServiceUnavailableResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnsupportedMediaTypeResponse,
+} from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { diskStorage } from 'multer';
+import type { Observable } from 'rxjs';
+import {
+  API_PREFIX,
+  HTTP_ERROR_MESSAGES,
+  SESSION_SECURITY_SCHEME_NAME,
+} from '../../../common/constants/app.constants.js';
+import {
+  CodedApiErrorDto,
+  type ApiErrorCode,
+} from '../../../common/dto/coded-api-error.dto.js';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
+import {
+  createUuidParamPipe,
+  UuidParamPipe,
+} from '../../../common/pipes/uuid-param.pipe.js';
+import { STATEMENT_MAX_FILE_BYTES } from '../../../common/validation/file-magic.js';
+import { isValidUuid } from '../../../common/validation/uuid.js';
+import type { AuthenticatedTeacher } from '../../auth/application/types/auth.types.js';
+import { CurrentTeacher } from '../../auth/presentation/decorators/current-teacher.decorator.js';
+import { TeacherAuthGuard } from '../../auth/presentation/guards/teacher-auth.guard.js';
+import { ExamsService } from '../application/exams.service.js';
+import {
+  StatementFileTooLargeError,
+  IdempotencyKeyReusedError,
+  ExamDependencyUnavailableError,
+  type ExamDetail,
+  type ExamSummary,
+  ExamNotFoundError,
+  RetryUnavailableError,
+  InvalidExamRequestError,
+  InvalidStatementFileTypeError,
+} from '../application/types/exams.types.js';
+import {
+  StatementUpload,
+  StatementUploadBodyDto,
+  Phase1ExamDetailDto,
+  Phase1ExamDto,
+} from './dto/exams.dto.js';
+
+let privateStatementTempDir: string | null = null;
+
+function ensurePrivateStatementTempDir(): string {
+  if (privateStatementTempDir && existsSync(privateStatementTempDir)) {
+    return privateStatementTempDir;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'magnalia-enunciado-'));
+  if (process.platform !== 'win32') {
+    chmodSync(dir, 0o700);
+  }
+  privateStatementTempDir = dir;
+  return dir;
+}
+
+function cleanupPrivateStatementTempDir(): void {
+  if (!privateStatementTempDir) {
+    return;
+  }
+  const dir = privateStatementTempDir;
+  privateStatementTempDir = null;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    SafeLogger.warn({
+      operation: 'POST /api/paralelos/:id/examenes',
+      event: 'temporary_cleanup_failed',
+      statusCode: HttpStatus.OK,
+      reason: 'temp_dir_cleanup_failed',
+    });
+  }
+}
+
+function createStatementDiskStorage() {
+  return diskStorage({
+    destination: (_req, _file, cb) => {
+      try {
+        cb(null, ensurePrivateStatementTempDir());
+      } catch (error) {
+        cb(error as Error, '');
+      }
+    },
+    filename: (_req, _file, cb) => {
+      cb(null, `${randomUUID()}.upload`);
+    },
+  });
+}
+
+/**
+ * Remove the Multer temporary upload even if a validation pipe
+ * rejects the request before the controller is reached.
+ * The same cleanup covers UuidParamPipe and ValidationPipe failures.
+ */
+@Injectable()
+class StatementTempCleanupInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const http = context.switchToHttp();
+    const request = http.getRequest<Request & { file?: Express.Multer.File }>();
+    const response = http.getResponse<Response>();
+
+    response.once('close', () => {
+      const uploadedPath = request.file?.path;
+      if (!uploadedPath) {
+        return;
+      }
+      void rm(uploadedPath, { force: true }).catch(() => {
+        SafeLogger.warn({
+          operation: 'POST /api/paralelos/:id/examenes',
+          event: 'temporary_cleanup_failed',
+          statusCode: response.statusCode,
+          reason: 'temp_file_cleanup_failed',
+        });
+      });
+    });
+
+    return next.handle();
+  }
+}
+
+const examIdPipe = createUuidParamPipe(
+  HTTP_ERROR_MESSAGES.EXAM_UUID_INVALID,
+);
+
+function buildApiErrorException(
+  statusCode: HttpStatus,
+  code: ApiErrorCode,
+  message: string,
+): HttpException {
+  const body: CodedApiErrorDto = { statusCode, message, codigo: code };
+  return new HttpException(body, statusCode);
+}
+
+function translateExamsError(error: unknown): never {
+  if (error instanceof ExamNotFoundError) {
+    throw buildApiErrorException(
+      HttpStatus.NOT_FOUND,
+      'RECURSO_NO_ENCONTRADO',
+      error.message,
+    );
+  }
+  if (error instanceof InvalidExamRequestError) {
+    throw buildApiErrorException(
+      HttpStatus.BAD_REQUEST,
+      'SOLICITUD_INVALIDA',
+      error.message,
+    );
+  }
+  if (error instanceof IdempotencyKeyReusedError) {
+    throw buildApiErrorException(
+      HttpStatus.CONFLICT,
+      'CLAVE_REUTILIZADA',
+      error.message,
+    );
+  }
+  if (error instanceof RetryUnavailableError) {
+    throw buildApiErrorException(
+      HttpStatus.CONFLICT,
+      'REINTENTO_NO_DISPONIBLE',
+      error.message,
+    );
+  }
+  if (error instanceof StatementFileTooLargeError) {
+    throw buildApiErrorException(
+      HttpStatus.PAYLOAD_TOO_LARGE,
+      'ARCHIVO_GRANDE',
+      error.message,
+    );
+  }
+  if (error instanceof InvalidStatementFileTypeError) {
+    throw buildApiErrorException(
+      HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+      'TIPO_ARCHIVO_INVALIDO',
+      error.message,
+    );
+  }
+  if (error instanceof ExamDependencyUnavailableError) {
+    throw buildApiErrorException(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'DEPENDENCIA_NO_DISPONIBLE',
+      error.message,
+    );
+  }
+  throw error;
+}
+
+function buildExamLocation(sectionId: string, examId: string): string {
+  return `/${API_PREFIX}/paralelos/${sectionId}/examenes/${examId}`;
+}
+
+function mapSummaryDto(item: ExamSummary): Phase1ExamDto {
+  return {
+    id: item.id,
+    elementoId: item.elementoId,
+    titulo: item.titulo,
+    puntajeMaximo: item.puntajeMaximo,
+    estadoReferencia: item.estadoReferencia,
+    actualizadoEn: item.actualizadoEn,
+  };
+}
+
+function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
+  return {
+    id: detail.id,
+    elementoId: detail.elementoId,
+    titulo: detail.titulo,
+    puntajeMaximo: detail.puntajeMaximo,
+    estadoReferencia: detail.estadoReferencia,
+    actualizadoEn: detail.actualizadoEn,
+    referenciaVersion: detail.referenciaVersion,
+    referencia: detail.referencia.map((exercise) => ({
+      ejercicio: exercise.ejercicio,
+      pasos: exercise.pasos.map((step) => ({
+        numero: step.numero,
+        latex: step.latex,
+      })),
+    })),
+    incidencia: detail.incidencia.map((inc) => ({
+      codigo: inc.codigo,
+      mensaje: inc.mensaje,
+      reintentable: inc.reintentable,
+    })),
+  };
+}
+
+@ApiTags('Examen')
+@ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@UseGuards(TeacherAuthGuard)
+@Controller('paralelos/:id/examenes')
+export class ExamsController implements OnApplicationShutdown {
+  constructor(private readonly examsService: ExamsService) {}
+
+  onApplicationShutdown(): void {
+    cleanupPrivateStatementTempDir();
+  }
+
+  @Get()
+  @ApiOperation({
+    operationId: 'listarExamenesFase1',
+    summary: 'Consultar exámenes del paralelo',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({
+    description: 'Respuesta exitosa.',
+    type: Phase1ExamDto,
+    isArray: true,
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  listExams(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+  ): Phase1ExamDto[] {
+    try {
+      return this.examsService
+        .listExams(teacher.id, sectionId)
+        .map(mapSummaryDto);
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      storage: createStatementDiskStorage(),
+      limits: {
+        fileSize: STATEMENT_MAX_FILE_BYTES,
+        files: 1,
+        fields: 3,
+        fieldSize: 4096,
+      },
+    }),
+    StatementTempCleanupInterceptor,
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ type: StatementUpload })
+  @ApiOperation({
+    operationId: 'registrarExamenFase1',
+    summary: 'Guardar el enunciado y aceptar su preparación',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'UUID generado por el cliente y reutilizado para el mismo intento.',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiAcceptedResponse({
+    description:
+      'Archivo y trabajo confirmados, o estado del examen ya aceptado.',
+    type: Phase1ExamDto,
+    headers: {
+      Location: {
+        description: 'Ruta relativa de consulta del recurso aceptado.',
+        schema: { type: 'string' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'Conflicto de negocio, de versión o etapa.',
+    type: CodedApiErrorDto,
+  })
+  @ApiPayloadTooLargeResponse({
+    description: 'Archivo o lote supera el límite.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    description: 'Tipo de contenido incompatible.',
+    type: CodedApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Dependencia temporalmente indisponible.',
+    type: CodedApiErrorDto,
+  })
+  async registerExam(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Headers('idempotency-key') rawIdempotencyKey: string | string[] | undefined,
+    @Body() body: StatementUploadBodyDto,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Phase1ExamDto> {
+    if (
+      typeof rawIdempotencyKey !== 'string' ||
+      !isValidUuid(rawIdempotencyKey.trim())
+    ) {
+      throw buildApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'SOLICITUD_INVALIDA',
+        'La cabecera Idempotency-Key es obligatoria y debe ser un UUID valido.',
+      );
+    }
+
+    if (!file) {
+      throw buildApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'SOLICITUD_INVALIDA',
+        'Debe adjuntar el enunciado en el campo archivo.',
+      );
+    }
+
+    try {
+      const exam = await this.examsService.registerExam({
+        teacherId: teacher.id,
+        sectionId,
+        idempotencyKey: rawIdempotencyKey.trim(),
+        itemId: body.elementoId,
+        title: body.titulo,
+        maximumScore: body.puntajeMaximo ?? null,
+        filePath: file.path,
+        declaredMimeType: file.mimetype,
+      });
+
+      res.setHeader('Location', buildExamLocation(sectionId, exam.id));
+      return mapSummaryDto(exam);
+    } catch (error) {
+      translateExamsError(error);
+    } finally {
+      await rm(file.path, { force: true }).catch(() => undefined);
+    }
+  }
+
+  @Get(':examenId')
+  @ApiOperation({
+    operationId: 'obtenerExamenFase1',
+    summary: 'Consultar el examen y su referencia',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'examenId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({
+    description: 'Respuesta exitosa.',
+    type: Phase1ExamDetailDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  getExam(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+  ): Phase1ExamDetailDto {
+    try {
+      return mapDetailDto(
+        this.examsService.getExamDetail(
+          teacher.id,
+          sectionId,
+          examId,
+        ),
+      );
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
+
+  @Get(':examenId/enunciado')
+  @ApiOperation({
+    operationId: 'descargarEnunciadoFase1',
+    summary: 'Leer el enunciado original',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'examenId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({
+    description: 'Respuesta exitosa.',
+    headers: {
+      'Content-Disposition': {
+        description:
+          'Visualizacion en linea con nombre seguro generado por el servidor.',
+        schema: {
+          type: 'string',
+          example: 'inline; filename="enunciado-examen.pdf"',
+        },
+      },
+      'Cache-Control': {
+        description:
+          'Prohibe almacenar binarios academicos en caches del navegador o intermediarios.',
+        schema: {
+          type: 'string',
+          example: 'no-store',
+        },
+      },
+      'X-Content-Type-Options': {
+        description:
+          'Desactiva MIME sniffing sobre archivos cargados por usuarios.',
+        schema: {
+          type: 'string',
+          example: 'nosniff',
+        },
+      },
+    },
+    content: {
+      'application/pdf': {
+        schema: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+      'image/jpeg': {
+        schema: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+      'image/png': {
+        schema: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Dependencia temporalmente indisponible.',
+    type: CodedApiErrorDto,
+  })
+  async downloadStatement(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    try {
+      const download = await this.examsService.downloadStatement(
+        teacher.id,
+        sectionId,
+        examId,
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      return new StreamableFile(download.stream, {
+        type: download.mimeType,
+        disposition: `inline; filename="${download.safeFileName}"`,
+        length: download.contentLength,
+      });
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
+
+  @Post(':examenId/reintentos')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    operationId: 'reintentarReferenciaFase1',
+    summary: 'Retomar la etapa de referencia pendiente',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'examenId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiAcceptedResponse({
+    description: 'Respuesta exitosa.',
+    type: Phase1ExamDto,
+    headers: {
+      Location: {
+        description: 'Ruta relativa de consulta del recurso aceptado.',
+        schema: { type: 'string' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'Conflicto de negocio, de versión o etapa.',
+    type: CodedApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Dependencia temporalmente indisponible.',
+    type: CodedApiErrorDto,
+  })
+  retryReference(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Phase1ExamDto {
+    try {
+      const exam = this.examsService.retryReference(
+        teacher.id,
+        sectionId,
+        examId,
+      );
+      res.setHeader('Location', buildExamLocation(sectionId, exam.id));
+      return mapSummaryDto(exam);
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
+}

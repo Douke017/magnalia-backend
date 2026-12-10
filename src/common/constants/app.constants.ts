@@ -7,16 +7,16 @@ export const SESSION_COOKIE_NAME = 'sesion_docente';
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_estado';
 export const SESSION_SECURITY_SCHEME_NAME = 'sesion_docente';
 
-export const PERFILES_ACCESO = {
+export const ACCESS_ROLES = {
   DOCENTE: 'DOCENTE',
   ESTUDIANTE: 'ESTUDIANTE',
   SIN_ACCESO: 'SIN_ACCESO',
 } as const;
 
-export type PerfilAcceso =
-  (typeof PERFILES_ACCESO)[keyof typeof PERFILES_ACCESO];
+export type AccessRole =
+  (typeof ACCESS_ROLES)[keyof typeof ACCESS_ROLES];
 
-export const ERROR_FILA_NOMINA_CODIGOS = [
+export const ROSTER_ROW_ERROR_CODES = [
   'CABECERA_INVALIDA',
   'NOMINA_VACIA',
   'NOMBRE_REQUERIDO',
@@ -24,9 +24,9 @@ export const ERROR_FILA_NOMINA_CODIGOS = [
   'IDENTIDAD_EN_CONFLICTO',
 ] as const;
 
-export type ErrorFilaNominaCodigo = (typeof ERROR_FILA_NOMINA_CODIGOS)[number];
+export type RosterRowErrorCode = (typeof ROSTER_ROW_ERROR_CODES)[number];
 
-export const ESTADOS_REFERENCIA = [
+export const REFERENCE_STATUSES = [
   'EN_COLA',
   'PROCESANDO',
   'LISTA',
@@ -34,9 +34,9 @@ export const ESTADOS_REFERENCIA = [
   'FALLIDA',
 ] as const;
 
-export type EstadoReferencia = (typeof ESTADOS_REFERENCIA)[number];
+export type ReferenceStatus = (typeof REFERENCE_STATUSES)[number];
 
-export const ESTADOS_CUADERNILLO = [
+export const BOOKLET_STATUSES = [
   'EN_COLA',
   'TRANSCRIBIENDO',
   'ESPERA_REFERENCIA',
@@ -47,19 +47,19 @@ export const ESTADOS_CUADERNILLO = [
   'FALLIDO',
 ] as const;
 
-export type EstadoCuadernillo = (typeof ESTADOS_CUADERNILLO)[number];
+export type BookletStatus = (typeof BOOKLET_STATUSES)[number];
 
-export const LECTURAS_PASO = ['LEGIBLE', 'DUDOSA'] as const;
-export type LecturaPaso = (typeof LECTURAS_PASO)[number];
+export const STEP_READINGS = ['LEGIBLE', 'DUDOSA'] as const;
+export type StepReading = (typeof STEP_READINGS)[number];
 
-export const CATEGORIAS_OBSERVACION = [
+export const OBSERVATION_CATEGORIES = [
   'ERROR_SUSTENTADO',
   'DUDA_DE_LECTURA',
   'PROCEDIMIENTO_POR_REVISAR',
 ] as const;
-export type CategoriaObservacion = (typeof CATEGORIAS_OBSERVACION)[number];
+export type ObservationCategory = (typeof OBSERVATION_CATEGORIES)[number];
 
-export const CODIGOS_INCIDENCIA_PROCESO = [
+export const PROCESSING_ISSUE_CODES = [
   'DEPENDENCIA_TEMPORAL',
   'LECTURA_DUDOSA',
   'REFERENCIA_INCOMPLETA',
@@ -67,23 +67,23 @@ export const CODIGOS_INCIDENCIA_PROCESO = [
   'COMPILACION_FALLIDA',
 ] as const;
 
-export type CodigoIncidenciaProceso =
-  (typeof CODIGOS_INCIDENCIA_PROCESO)[number];
+export type ProcessingIssueCode =
+  (typeof PROCESSING_ISSUE_CODES)[number];
 
 export const HTTP_ERROR_MESSAGES = {
   SESION_REQUERIDA: 'Autenticacion docente requerida.',
-  IDENTIDAD_INVALIDA: 'La respuesta de identidad no es valida.',
-  DOMINIO_NO_ADMITIDO:
+  IDENTITY_INVALID: 'La respuesta de identidad no es valida.',
+  DOMAIN_NOT_ALLOWED:
     'La cuenta no pertenece al dominio institucional admitido.',
-  ACCESO_DOCENTE_DENEGADO: 'La cuenta no cuenta con autorizacion docente.',
-  PARALELO_NO_ENCONTRADO: 'Paralelo no encontrado.',
-  UUID_INVALIDO: 'El identificador del paralelo debe ser un UUID valido.',
-  ELEMENTO_UUID_INVALIDO:
+  TEACHER_ACCESS_DENIED: 'La cuenta no cuenta con autorizacion docente.',
+  SECTION_NOT_FOUND: 'Paralelo no encontrado.',
+  UUID_INVALID: 'El identificador del paralelo debe ser un UUID valido.',
+  ITEM_UUID_INVALID:
     'El identificador del elemento debe ser un UUID valido.',
-  EXAMEN_UUID_INVALIDO: 'El identificador del examen debe ser un UUID valido.',
-  CUADERNILLO_UUID_INVALIDO:
+  EXAM_UUID_INVALID: 'El identificador del examen debe ser un UUID valido.',
+  BOOKLET_UUID_INVALID:
     'El identificador del cuadernillo debe ser un UUID valido.',
-  NUMERO_PAGINA_INVALIDO:
+  INVALID_PAGE_NUMBER:
     'El numero de pagina debe ser un entero positivo valido.',
 } as const;
 
@@ -104,6 +104,6 @@ export const DEFAULT_CONFIG_VALUES = {
 } as const;
 
 export const ROUTES_PUBLIC_REDIRECT = {
-  PARALELOS_HOME: '/paralelos',
+  SECTIONS_HOME: '/paralelos',
   LOGIN_PAGE: '/login',
 } as const;

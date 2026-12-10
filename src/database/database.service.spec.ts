@@ -6,8 +6,8 @@ import {
   runImmediateTransaction,
 } from './database.service.js';
 
-describe('database.service (SQLite WAL y transacciones inmediatas)', () => {
-  it('habilita foreign_keys y journal_mode WAL en base de archivo', () => {
+describe('Database service with SQLite WAL and immediate transactions', () => {
+  it('enables foreign_keys and WAL journal mode for a file database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'magnalia-db-pragmas-'));
     const dbPath = join(dir, 'test.sqlite');
     const db = openSqliteDatabase(dbPath);
@@ -22,7 +22,7 @@ describe('database.service (SQLite WAL y transacciones inmediatas)', () => {
     }
   });
 
-  it('runImmediateTransaction confirma escritura y revierte atomicamente ante error', () => {
+  it('commits writes and rolls back atomically on error', () => {
     const db = openSqliteDatabase(':memory:');
     try {
       db.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, valor TEXT NOT NULL)');

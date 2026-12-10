@@ -1,0 +1,191 @@
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import {
+  IsNumber,
+  IsOptional,
+  IsPositive,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
+import {
+  REFERENCE_STATUSES,
+  type ReferenceStatus,
+} from '../../../../common/constants/app.constants.js';
+import { ProcessingIssueDto } from '../../../../common/dto/processing-issue.dto.js';
+import { UUID_REGEX } from '../../../../common/validation/uuid.js';
+
+const STRICT_DECIMAL_REGEX = /^[+-]?\d+(\.\d+)?$/;
+
+function parseOptionalMaximumScore(value: unknown): unknown {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      return undefined;
+    }
+    if (!STRICT_DECIMAL_REGEX.test(trimmed)) {
+      return Number.NaN;
+    }
+    return Number(trimmed);
+  }
+  return Number.NaN;
+}
+
+@ApiSchema({ name: 'CargaEnunciado' })
+export class StatementUpload {
+  @ApiProperty({
+    type: 'string',
+    format: 'uuid',
+  })
+  elementoId: string;
+
+  @ApiProperty({
+    type: 'string',
+    minLength: 1,
+    maxLength: 180,
+  })
+  titulo: string;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'binary',
+  })
+  archivo: string;
+
+  @ApiPropertyOptional({
+    type: 'number',
+    minimum: 0,
+    exclusiveMinimum: true,
+    maximum: 1000,
+  })
+  puntajeMaximo?: number;
+}
+
+export class StatementUploadBodyDto {
+  @IsString()
+  @Matches(UUID_REGEX, {
+    message: 'elementoId debe ser un UUID valido.',
+  })
+  elementoId: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(180)
+  titulo: string;
+
+  @IsOptional()
+  @Transform(({ value }) => parseOptionalMaximumScore(value))
+  @IsNumber(
+    { allowNaN: false, allowInfinity: false },
+    { message: 'puntajeMaximo debe ser un numero valido.' },
+  )
+  @IsPositive({ message: 'puntajeMaximo debe ser mayor a 0.' })
+  @Max(1000, { message: 'puntajeMaximo no puede superar 1000.' })
+  puntajeMaximo?: number;
+}
+
+@ApiSchema({ name: 'PasoReferencia' })
+export class ReferenceStepDto {
+  @ApiProperty({
+    type: 'integer',
+    minimum: 1,
+  })
+  numero: number;
+
+  @ApiProperty({
+    type: 'string',
+    minLength: 1,
+    maxLength: 9000,
+  })
+  latex: string;
+}
+
+@ApiSchema({ name: 'EjercicioReferencia' })
+export class ReferenceExerciseDto {
+  @ApiProperty({
+    type: 'string',
+    minLength: 1,
+    maxLength: 80,
+  })
+  ejercicio: string;
+
+  @ApiProperty({
+    type: [ReferenceStepDto],
+    minItems: 1,
+  })
+  pasos: ReferenceStepDto[];
+}
+
+export { ProcessingIssueDto };
+
+@ApiSchema({ name: 'ExamenFase1' })
+export class Phase1ExamDto {
+  @ApiProperty({
+    type: 'string',
+    format: 'uuid',
+  })
+  id: string;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'uuid',
+  })
+  elementoId: string;
+
+  @ApiProperty({
+    type: 'string',
+    minLength: 1,
+    maxLength: 180,
+  })
+  titulo: string;
+
+  @ApiProperty({
+    type: 'number',
+    minimum: 0,
+    exclusiveMinimum: true,
+    maximum: 1000,
+    nullable: true,
+  })
+  puntajeMaximo: number | null;
+
+  @ApiProperty({
+    enum: REFERENCE_STATUSES,
+    enumName: 'EstadoReferencia',
+  })
+  estadoReferencia: ReferenceStatus;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'date-time',
+  })
+  actualizadoEn: string;
+}
+
+@ApiSchema({ name: 'DetalleExamenFase1' })
+export class Phase1ExamDetailDto extends Phase1ExamDto {
+  @ApiProperty({
+    type: 'string',
+    format: 'uuid',
+    nullable: true,
+  })
+  referenciaVersion: string | null;
+
+  @ApiProperty({
+    type: [ReferenceExerciseDto],
+  })
+  referencia: ReferenceExerciseDto[];
+
+  @ApiProperty({
+    type: [ProcessingIssueDto],
+    maxItems: 1,
+  })
+  incidencia: ProcessingIssueDto[];
+}
