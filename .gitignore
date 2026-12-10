@@ -75,3 +75,6 @@ ehthumbs.db
 
 # personal
 /docs/*
+!/docs/entregas/
+/docs/entregas/*
+!/docs/entregas/fase-01-5.1.md

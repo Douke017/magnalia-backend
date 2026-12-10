@@ -1,10 +1,13 @@
 import type Database from 'better-sqlite3';
 import { TIPO_TRABAJO_PROCESAR_CUADERNILLO } from '../application/types/cuadernillos.types.js';
 
+export const MENSAJE_REFERENCIA_FALLIDA_DEFINITIVA =
+  'La solucion de referencia no pudo completarse y el cuadernillo requiere revision docente.';
+
 export function despertarCuadernillosPorReferencia(
   db: Database.Database,
   examenId: string,
-  estado: 'LISTA' | 'REQUIERE_REVISION',
+  estado: 'LISTA' | 'REQUIERE_REVISION' | 'FALLIDA',
   ahoraIso: string,
 ): void {
   if (
@@ -17,7 +20,9 @@ export function despertarCuadernillosPorReferencia(
   const codigo = lista ? null : 'REFERENCIA_INCOMPLETA';
   const mensaje = lista
     ? null
-    : 'La solución de referencia del examen requiere revisión docente.';
+    : estado === 'FALLIDA'
+      ? MENSAJE_REFERENCIA_FALLIDA_DEFINITIVA
+      : 'La solución de referencia del examen requiere revisión docente.';
 
   db.prepare(
     `

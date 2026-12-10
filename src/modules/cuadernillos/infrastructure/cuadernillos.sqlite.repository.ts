@@ -35,6 +35,7 @@ import {
   TIPO_OPERACION_IDEMPOTENCIA_CUADERNILLO,
   TIPO_TRABAJO_PROCESAR_CUADERNILLO,
 } from '../application/types/cuadernillos.types.js';
+import { MENSAJE_REFERENCIA_FALLIDA_DEFINITIVA } from './despertar-cuadernillos.js';
 
 interface CuadernilloRow {
   id: string;
@@ -1169,12 +1170,17 @@ export class CuadernillosSqliteRepository
     const db = this.databaseService.getConnection();
     return runImmediateTransaction(db, (): boolean => {
       const examenRow = db
-        .prepare('SELECT estado_referencia FROM examen WHERE id = ? LIMIT 1')
+        .prepare(
+          'SELECT estado_referencia, incidencia_reintentable FROM examen WHERE id = ? LIMIT 1',
+        )
         .get(input.examenId) as
-        | { estado_referencia: EstadoReferencia }
+        | { estado_referencia: EstadoReferencia; incidencia_reintentable: number }
         | undefined;
 
       const estadoReferencia = examenRow?.estado_referencia ?? 'EN_COLA';
+      const falloDefinitivo =
+        examenRow?.estado_referencia === 'FALLIDA' &&
+        examenRow.incidencia_reintentable === 0;
 
       let nextEstado: EstadoCuadernillo = 'ESPERA_REFERENCIA';
       let incidenciaCodigo: CodigoIncidenciaProceso | null = null;
@@ -1182,11 +1188,12 @@ export class CuadernillosSqliteRepository
 
       if (estadoReferencia === 'LISTA') {
         nextEstado = 'COMPARANDO';
-      } else if (estadoReferencia === 'REQUIERE_REVISION') {
+      } else if (estadoReferencia === 'REQUIERE_REVISION' || falloDefinitivo) {
         nextEstado = 'REQUIERE_REVISION';
         incidenciaCodigo = 'REFERENCIA_INCOMPLETA';
-        incidenciaMensaje =
-          'La solucion de referencia del examen requiere revision docente.';
+        incidenciaMensaje = falloDefinitivo
+          ? MENSAJE_REFERENCIA_FALLIDA_DEFINITIVA
+          : 'La solucion de referencia del examen requiere revision docente.';
       }
 
       const estadoTrabajo = input.continuarPipeline && nextEstado === 'COMPARANDO' ? 'EN_COLA' :

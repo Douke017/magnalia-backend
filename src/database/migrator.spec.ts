@@ -17,7 +17,7 @@ import { migration008CuadernillosYPaginas } from './migrations/008_cuadernillos_
 import { REGISTERED_MIGRATIONS, runMigrations } from './migrator.js';
 import { loadAcademicOffer, SEED_IDS, seedDemoData } from './seed.js';
 
-describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 -> 007 -> 008 -> 009)', () => {
+describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 -> 007 -> 008 -> 009 -> 010 -> 011)', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -143,7 +143,7 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
         'Paralelo Colision',
       );
 
-      // Aplicar 003 a 009 (001 y 002 ya asentadas tras el intento previo donde 002 paso y 003 aborto)
+      // Aplicar desde 003 (001 y 002 ya asentadas tras el intento previo donde 002 paso y 003 aborto)
       const upgradeRun = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(upgradeRun.applied).toEqual([
         '003',
@@ -153,6 +153,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
         '007',
         '008',
         '009',
+        '010',
+        '011',
       ]);
       expect(upgradeRun.skipped).toEqual(['001', '002']);
 
@@ -170,6 +172,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
           '007',
           '008',
           '009',
+          '010',
+          '011',
         ],
       });
 
@@ -321,10 +325,10 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
         'Paralelo Colision 002',
       );
 
-      // Aplicar migraciones evolutivas 003 a 009 sobre 001 + 002 previas
+      // Aplicar migraciones evolutivas desde 003 sobre 001 + 002 previas
       const applied = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(applied).toEqual({
-        applied: ['003', '004', '005', '006', '007', '008', '009'],
+        applied: ['003', '004', '005', '006', '007', '008', '009', '010', '011'],
         skipped: ['001', '002'],
       });
 
@@ -394,6 +398,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
           '007',
           '008',
           '009',
+          '010',
+          '011',
         ],
       });
 
@@ -498,8 +504,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
   });
 
   it('migra 008 y 009 desde base vacia, desde 007 con datos de 3.1 y desde ambas variantes de 008 preservando trabajos e invariantes', () => {
-    // 1. Base vacia directamente hasta 009
-    const emptyDbPath = join(tempDir, 'fresh-009.sqlite');
+    // 1. Base vacía con la cadena completa
+    const emptyDbPath = join(tempDir, 'fresh-011.sqlite');
     const emptyDb = openSqliteDatabase(emptyDbPath);
     try {
       const freshRun = runMigrations(emptyDb, REGISTERED_MIGRATIONS);
@@ -513,6 +519,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
         '007',
         '008',
         '009',
+        '010',
+        '011',
       ]);
       const tables = emptyDb
         .prepare(
@@ -594,10 +602,10 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
          VALUES (?, 'REFERENCIA_EXAMEN', ?, 'COMPLETADO', 1, 3, ?, ?, ?)`,
       ).run(jobId, examId, nowIso, nowIso, nowIso);
 
-      // Aplicar 008 y 009 sobre la base 007 poblada
+      // Aplicar la cadena vigente sobre la base 007 poblada
       const apply008And009 = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(apply008And009).toEqual({
-        applied: ['008', '009'],
+        applied: ['008', '009', '010', '011'],
         skipped: ['001', '002', '003', '004', '005', '006', '007'],
       });
 
@@ -614,6 +622,8 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
           '007',
           '008',
           '009',
+          '010',
+          '011',
         ],
       });
 
@@ -688,7 +698,7 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
 
       const apply009 = runMigrations(first008Db, REGISTERED_MIGRATIONS);
       expect(apply009).toEqual({
-        applied: ['009'],
+        applied: ['009', '010', '011'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
       const colsAfter009 = first008Db
@@ -719,7 +729,7 @@ describe('Migraciones evolutivas SQLite (001 -> 002 -> 003 -> 004 -> 005 -> 006 
       );
       const apply009Compat = runMigrations(second008Db, REGISTERED_MIGRATIONS);
       expect(apply009Compat).toEqual({
-        applied: ['009'],
+        applied: ['009', '010', '011'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
       expect(second008Db.pragma('foreign_key_check')).toEqual([]);

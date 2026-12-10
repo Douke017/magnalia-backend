@@ -1367,6 +1367,135 @@
         ]
       }
     },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/informe": {
+      "get": {
+        "operationId": "descargarInformeFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Respuesta exitosa.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "description": "Descarga con nombre seguro generado por el servidor.",
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"informe-cuadernillo.pdf\""
+                }
+              },
+              "Cache-Control": {
+                "description": "Prohibe almacenar binarios academicos en caches del navegador o intermediarios.",
+                "schema": {
+                  "type": "string",
+                  "example": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "Desactiva MIME sniffing sobre archivos generados.",
+                "schema": {
+                  "type": "string",
+                  "example": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Descargar el PDF de revisión docente",
+        "tags": [
+          "Informe"
+        ]
+      }
+    },
     "/api/paralelos/{id}/examenes/{examenId}/cuadernillos": {
       "get": {
         "operationId": "listarCuadernillosFase1",

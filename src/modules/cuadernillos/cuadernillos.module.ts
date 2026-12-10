@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
-import { INFORME_PDF_GENERATOR_PORT } from '../informes/application/ports/informe-pdf-generator.port.js';
+import { InformeStorageService } from '../informes/application/informe-storage.service.js';
+import { InformesModule } from '../informes/informes.module.js';
+import { confirmarInformeCuadernillo } from '../informes/infrastructure/informes.sqlite.repository.js';
 import { ComparadorAritmetico } from './application/comparador-aritmetico.js';
 import { CuadernilloPipelineService } from './application/cuadernillo-pipeline.service.js';
 import {
@@ -22,7 +24,7 @@ import { CuadernillosSqliteRepository } from './infrastructure/cuadernillos.sqli
 import { CuadernillosController } from './presentation/cuadernillos.controller.js';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, InformesModule],
   controllers: [CuadernillosController],
   providers: [
     CuadernillosService,
@@ -34,9 +36,14 @@ import { CuadernillosController } from './presentation/cuadernillos.controller.j
       provide: CUADERNILLO_PIPELINE_REPOSITORY,
       useClass: CuadernilloPipelineSqliteRepository,
     },
-    { provide: INFORME_PDF_GENERATOR_PORT, useValue: null },
-    { provide: CUADERNILLO_INFORME_STORAGE, useValue: null },
-    { provide: CONFIRMAR_OBJETO_INFORME_CUADERNILLO, useValue: null },
+    {
+      provide: CUADERNILLO_INFORME_STORAGE,
+      useExisting: InformeStorageService,
+    },
+    {
+      provide: CONFIRMAR_OBJETO_INFORME_CUADERNILLO,
+      useValue: confirmarInformeCuadernillo,
+    },
     {
       provide: CUADERNILLOS_REPOSITORY_PORT,
       useClass: CuadernillosSqliteRepository,

@@ -1576,7 +1576,7 @@ describe('Fase 1 · Tarea 3.2: Recepcion durable de cuadernillos y recuperacion 
     const db = openSqliteDatabase(legacy008DbPath);
     try {
       const migrationsUpTo008 = REGISTERED_MIGRATIONS.filter(
-        (m) => m.version !== '009',
+        (m) => m.version <= '008',
       );
       const res008 = runMigrations(db, migrationsUpTo008);
       expect(res008.applied).toEqual([
@@ -1643,10 +1643,10 @@ describe('Fase 1 · Tarea 3.2: Recepcion durable de cuadernillos y recuperacion 
          VALUES (?, 'PROCESAR_CUADERNILLO', ?, 'EN_COLA', 0, 3, ?, ?, ?)`,
       ).run(legJobId, legBookletId, nowIso, nowIso, nowIso);
 
-      // 2. Ejecutar migrador completo sobre esa base -> aplica solo 009
+      // 2. Ejecutar migrador completo sobre esa base -> aplica las migraciones posteriores a 008
       const upgraded = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(upgraded).toEqual({
-        applied: ['009'],
+        applied: ['009', '010', '011'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
     } finally {

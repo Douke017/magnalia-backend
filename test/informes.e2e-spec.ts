@@ -15,7 +15,6 @@ import {
   openSqliteDatabase,
   runImmediateTransaction,
 } from '../src/database/database.service.js';
-import { migration011InformesCuadernillo } from '../src/database/migrations/011_informes_cuadernillo.js';
 import { runMigrations } from '../src/database/migrator.js';
 import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../src/database/seed.js';
 import { IDENTITY_PROVIDER_PORT } from '../src/modules/auth/application/ports/identity-provider.port.js';
@@ -212,12 +211,6 @@ describe('4.2 · Informe privado de cuadernillo', () => {
     try {
       runMigrations(preparacion);
       prepararDatos(preparacion);
-      expect(
-        runMigrations(preparacion, [migration011InformesCuadernillo]).applied,
-      ).toEqual(['011']);
-      expect(
-        runMigrations(preparacion, [migration011InformesCuadernillo]).skipped,
-      ).toEqual(['011']);
       expect(preparacion.pragma('foreign_key_check')).toEqual([]);
     } finally {
       preparacion.close();

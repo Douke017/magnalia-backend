@@ -718,7 +718,7 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
                WHERE id = ?`,
             ).run(ahoraIso, candidate.id);
 
-            db.prepare(
+            const updatedExam = db.prepare(
               `UPDATE examen
                SET estado_referencia = 'FALLIDA',
                    incidencia_codigo = 'DEPENDENCIA_TEMPORAL',
@@ -727,6 +727,12 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
                    actualizado_en = ?
                WHERE id = ? AND estado_referencia != 'LISTA'`,
             ).run(ahoraIso, candidate.recurso_id);
+
+            if (updatedExam.changes === 1) {
+              despertarCuadernillosPorReferencia(
+                db, candidate.recurso_id, 'FALLIDA', ahoraIso,
+              );
+            }
             continue;
           }
 
@@ -1009,7 +1015,7 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
       }
 
       const reintentable = input.intentos < input.maxIntentos ? 1 : 0;
-      db.prepare(
+      const updatedExam = db.prepare(
         `UPDATE examen
          SET estado_referencia = 'FALLIDA',
              incidencia_codigo = ?,
@@ -1024,6 +1030,12 @@ export class ExamenesSqliteRepository implements ExamenesRepositoryPort {
         input.ahoraIso,
         input.examenId,
       );
+
+      if (updatedExam.changes === 1 && reintentable === 0) {
+        despertarCuadernillosPorReferencia(
+          db, input.examenId, 'FALLIDA', input.ahoraIso,
+        );
+      }
 
       return true;
     });

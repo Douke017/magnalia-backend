@@ -60,6 +60,12 @@ npm run start:prod
 npm run start:dev
 ```
 
+## Worker de referencias y cuadernillos
+
+Arranca la API con `npm run start:prod` y, en otra terminal, el worker con `npm run worker:start`. Usa la misma `DATABASE_PATH` y los mismos parámetros de almacenamiento privado S3/MinIO en ambos procesos. Ejecuta `npm run db:migrate` antes de arrancarlos. Para el desarrollo local, inicia el almacenamiento con `docker compose up -d`.
+
+El worker usa `GEMINI_API_KEY` para resolver la referencia y transcribir las fotos. `REFERENCE_SOLVER_MODEL` configura el modelo de referencia y `GEMINI_TRANSCRIPTION_MODEL` permite elegir uno para visión. El worker necesita Typst en el `PATH` o la ruta absoluta a su ejecutable en `TYPST_BIN`. El build de Nest empaqueta la plantilla de informes.
+
 ## Preparacion de base de pruebas vs. piloto
 
 - **Base de pruebas local:** ejecutar `npm run db:seed` de forma explicita apuntando `DATABASE_PATH` a una base de pruebas migrada. Carga identidades sinteticas (`ana.martinez@ucb.edu.bo`, `carlos.rojas@ucb.edu.bo`, `lucia.vargas@ucb.edu.bo` y `diego.paredes@ucb.edu.bo`) para los escenarios de asignaciones multiples, ajenas, vacias y sin acceso docente.

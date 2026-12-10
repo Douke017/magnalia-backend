@@ -4,6 +4,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import {
   CompilacionInformeError,
   type GenerarInformePdfInput,
@@ -76,8 +77,26 @@ export class TypstCliCompilerAdapter implements InformePdfGeneratorPort {
       } finally {
         await rm(root, { recursive: true, force: true, maxRetries: 3 });
       }
-    } catch {
-      // Los argumentos y stderr de Typst pueden contener rutas o datos académicos.
+    } catch (error) {
+      const fallo = error instanceof Error
+        ? error as Error & { code?: unknown; killed?: unknown; signal?: unknown }
+        : undefined;
+      const code = fallo?.code;
+      const codigoSeguro =
+        code === 'ENOENT' || code === 'ETIMEDOUT' || code === 'EACCES' ||
+        code === 'EPERM' || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+          ? code
+          : code === null && fallo?.killed === true && fallo.signal === 'SIGTERM'
+            ? 'ETIMEDOUT'
+            : undefined;
+      SafeLogger.warn({
+        operacion: 'worker.informe',
+        evento: 'compilacion_typst_fallida',
+        ...(codigoSeguro === undefined ? {} : { code: codigoSeguro }),
+        ...(typeof code === 'number' && Number.isSafeInteger(code)
+          ? { exitCode: code }
+          : {}),
+      });
       throw new CompilacionInformeError();
     }
   }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import {
   CompilacionInformeError,
   type GenerarInformePdfInput,
@@ -78,10 +79,20 @@ describe('Compilador Typst CLI', () => {
       3_000,
       tempRoot,
     );
-    await expect(compilador.generar(entrada)).rejects.toThrow(
-      CompilacionInformeError,
-    );
-    expect(await readdir(tempRoot)).toEqual([]);
+    const log = vi.spyOn(SafeLogger, 'warn').mockImplementation(() => {});
+    try {
+      await expect(compilador.generar(entrada)).rejects.toThrow(
+        CompilacionInformeError,
+      );
+      expect(log.mock.calls).toEqual([[{
+        operacion: 'worker.informe',
+        evento: 'compilacion_typst_fallida',
+        code: 'ENOENT',
+      }]]);
+      expect(await readdir(tempRoot)).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('termina el proceso al vencer el timeout y limpia los temporales', async () => {

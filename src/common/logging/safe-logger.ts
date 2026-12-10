@@ -5,6 +5,10 @@ export interface SafeLogPayload {
   motivo?: string;
   puerto?: number;
   proveedor?: string;
+  errorName?: string;
+  modelName?: string;
+  code?: string;
+  exitCode?: number;
 }
 
 export class SafeLogger {
@@ -45,6 +49,11 @@ export class SafeLogger {
     }
     if (payload.proveedor !== undefined) {
       entry['proveedor'] = payload.proveedor;
+    }
+
+    for (const field of ['errorName', 'modelName', 'code', 'exitCode'] as const) {
+      const value = payload[field];
+      if (value !== undefined) entry[field] = value;
     }
 
     return entry;

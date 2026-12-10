@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
 import { SafeLogger } from './common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from './config/app.config.js';
+import { CuadernillosWorkerService } from './modules/cuadernillos/application/cuadernillos-worker.service.js';
 import { ReferenciaWorkerService } from './modules/examenes/application/referencia-worker.service.js';
 
 const RECONCILE_EVERY_MS = 60_000;
@@ -29,7 +30,8 @@ async function runWorker(): Promise<void> {
   });
 
   const config = app.get<AppConfig>(APP_CONFIG_KEY);
-  const worker = app.get(ReferenciaWorkerService);
+  const referencias = app.get(ReferenciaWorkerService);
+  const cuadernillos = app.get(CuadernillosWorkerService);
 
   const stopController = new AbortController();
   const requestStop = () => {
@@ -49,23 +51,13 @@ async function runWorker(): Promise<void> {
 
   try {
     while (!stopController.signal.aborted) {
-      const outcome = await worker.procesarSiguienteTrabajo();
-      if (outcome.procesado) {
-        SafeLogger.info({
-          operacion: 'worker.referencia',
-          evento: 'trabajo_procesado',
-          motivo: outcome.estadoFinal,
-        });
-        continue;
-      }
-
       const nowMs = Date.now();
       if (
         !stopController.signal.aborted &&
         nowMs - lastReconcileAt >= RECONCILE_EVERY_MS
       ) {
         lastReconcileAt = nowMs;
-        const cleaned = await worker.reconciliarObjetosPendientes();
+        const cleaned = await referencias.reconciliarObjetosPendientes();
         if (cleaned > 0) {
           SafeLogger.info({
             operacion: 'worker.reconciliacion',
@@ -75,7 +67,27 @@ async function runWorker(): Promise<void> {
         }
       }
 
-      if (!stopController.signal.aborted) {
+      const referencia = await referencias.procesarSiguienteTrabajo();
+      if (referencia.procesado) {
+        SafeLogger.info({
+          operacion: 'worker.referencia',
+          evento: 'trabajo_procesado',
+          motivo: referencia.estadoFinal,
+        });
+      }
+
+      if (stopController.signal.aborted) break;
+
+      const cuadernillo = await cuadernillos.procesarSiguienteTrabajo();
+      if (cuadernillo.procesado) {
+        SafeLogger.info({
+          operacion: 'worker.cuadernillo',
+          evento: 'trabajo_procesado',
+          motivo: cuadernillo.estadoFinal,
+        });
+      }
+
+      if (!referencia.procesado && !cuadernillo.procesado) {
         await sleepUntilOrAbort(
           config.workerPollIntervalMs,
           stopController.signal,

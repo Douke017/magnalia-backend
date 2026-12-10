@@ -1,3 +1,5 @@
+import { ApiError } from '@google/genai';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { validateAppEnv } from '../../../config/app.config.js';
 import {
   ReferenciaProveedorTemporalError,
@@ -20,6 +22,38 @@ describe('GeminiReferenciaSolverAdapter', () => {
     S3_ACCESS_KEY_ID: 'minio-test',
     S3_SECRET_ACCESS_KEY: 'minio-test',
   };
+
+  it('registra solo metadatos técnicos del fallo de Gemini', async () => {
+    const apiKey = 'secreto-sintetico-para-la-prueba';
+    const adapter = new GeminiReferenciaSolverAdapter(validateAppEnv({
+      ...baseEnv,
+      GEMINI_API_KEY: apiKey,
+      REFERENCE_SOLVER_MODEL: 'gemini-4-hydrogen',
+    }));
+    const fallo = new ApiError({ status: 429, message: apiKey });
+    fallo.name = 'Nombre con datos privados';
+    (adapter as unknown as { client: unknown }).client = {
+      interactions: { create: vi.fn().mockRejectedValue(fallo) },
+    };
+
+    const log = vi.spyOn(SafeLogger, 'warn').mockImplementation(() => {});
+    try {
+      await expect(adapter.resolverEnunciado({
+        bytes: Buffer.from('enunciado sintético'),
+        mimeType: 'application/pdf',
+        puntajeMaximo: 100,
+      })).rejects.toBeInstanceOf(ReferenciaProveedorTemporalError);
+      expect(log.mock.calls).toEqual([[{
+        operacion: 'worker.referencia',
+        evento: 'proveedor_referencia_no_disponible',
+        errorName: 'ApiError',
+        statusCode: 429,
+        modelName: 'gemini-4-hydrogen',
+      }]]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 
   it('falla de forma controlada con ReferenciaProveedorTemporalError si no hay GEMINI_API_KEY configurada', async () => {
     const config = validateAppEnv(baseEnv);

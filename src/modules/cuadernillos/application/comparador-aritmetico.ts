@@ -122,20 +122,23 @@ function equivalentes(a: string, b: string): boolean {
   );
 }
 
-function igualdadFalsa(latex: string): boolean {
+function leerIgualdadNumerica(latex: string): [Racional, Racional] | undefined {
   const lados = latex.split('=');
-  if (lados.length !== 2) return false;
+  if (lados.length !== 2) return undefined;
   const a = aritmetica(lados[0]!);
   const b = aritmetica(lados[1]!);
-  return a !== undefined && b !== undefined && !iguales(a, b);
+  return a && b ? [a, b] : undefined;
 }
 
 export function claveEjercicio(ejercicio: string): string {
-  return ejercicio
+  const etiqueta = ejercicio
     .normalize('NFC')
     .trim()
     .toLowerCase()
-    .replace(/^(?:ejercicio|problema)\s+/u, '');
+    .replace(/^(?:ejercicio|problema|inciso)\s+/u, '');
+  return (
+    /^(\d+[a-z]?(?:\.\d+[a-z]?)*)(?:$|\s*[.:)–—-]\s*|\s+)/u.exec(etiqueta)?.[1] ?? etiqueta
+  );
 }
 
 export class ComparadorAritmetico implements ComparadorCuadernillo {
@@ -143,24 +146,25 @@ export class ComparadorAritmetico implements ComparadorCuadernillo {
     referencia,
     transcripcion,
   }: EntradaComparacion): Promise<ResultadoComparacion> {
-    const soluciones = new Map<string, string[]>();
+    const soluciones = new Map<string, string[] | null>();
     for (const ejercicio of referencia) {
       const clave = claveEjercicio(ejercicio.ejercicio);
-      const anteriores = soluciones.get(clave) ?? [];
       soluciones.set(
         clave,
-        anteriores.concat(
-          ejercicio.pasos.map((paso) => normalizar(paso.latex)),
-        ),
+        soluciones.has(clave)
+          ? null
+          : ejercicio.pasos.map(({ latex }) => normalizar(latex)),
       );
     }
 
     const observaciones: ObservacionFase1[] = [];
     for (const { ejercicio, pagina, paso, latex, lectura } of transcripcion) {
       if (lectura === 'DUDOSA' || latex === null) continue;
-      const expresion = normalizar(latex);
-      const ref = soluciones.get(claveEjercicio(ejercicio)) ?? [];
-      if (igualdadFalsa(expresion)) {
+      const expresion = normalizar(latex).replace(/^\d+\)/u, '');
+      const igualdad = leerIgualdadNumerica(expresion);
+      const ref = soluciones.get(claveEjercicio(ejercicio));
+
+      if (igualdad && !iguales(...igualdad)) {
         observaciones.push({
           ejercicio,
           pagina,
@@ -170,7 +174,7 @@ export class ComparadorAritmetico implements ComparadorCuadernillo {
             'La igualdad escrita es incorrecta: sus dos miembros numéricos se evalúan a valores distintos.',
         });
       } else if (
-        !ref.some((pasoReferencia) => equivalentes(expresion, pasoReferencia))
+        !ref?.some((pasoReferencia) => equivalentes(expresion, pasoReferencia))
       ) {
         observaciones.push({
           ejercicio,
@@ -178,14 +182,16 @@ export class ComparadorAritmetico implements ComparadorCuadernillo {
           paso,
           categoria: 'PROCEDIMIENTO_POR_REVISAR',
           detalle:
-            ref.length > 0
-              ? 'Este paso requiere contrastar el método escrito con la solución de referencia.'
-              : 'La referencia no contiene un ejercicio que se pueda asociar con esta etiqueta.',
+            ref === null
+              ? 'Hay más de un ejercicio de referencia que coincide con esta etiqueta.'
+              : ref
+                ? 'Este paso requiere contrastar el método escrito con la solución de referencia.'
+                : 'La referencia no contiene un ejercicio que se pueda asociar con esta etiqueta.',
         });
       }
     }
     return {
-      modelo: 'aritmetica-exacta-v1',
+      modelo: 'aritmetica-exacta-v2',
       observaciones,
       puntajeEstimado: null,
     };

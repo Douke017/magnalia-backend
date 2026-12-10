@@ -48,3 +48,64 @@ describe('Comparación aritmética de cuadernillos', () => {
     ]);
   });
 });
+
+describe('Asociación del ejercicio con su referencia', () => {
+  it('distingue 5, 5a, 5.1 y 5.2 con títulos descriptivos', async () => {
+    const casos = [
+      { ejercicio: '5', etiqueta: '5. Continuidad', valor: 10 },
+      { ejercicio: '5a', etiqueta: 'Inciso 5a. Desarrollo', valor: 20 },
+      { ejercicio: '5.1', etiqueta: 'Ejercicio 5.1: Desarrollo', valor: 30 },
+      { ejercicio: '5.2', etiqueta: 'Problema 5.2. Desarrollo', valor: 40 },
+    ];
+    const resultado = await new ComparadorAritmetico().comparar({
+      referencia: casos.map(({ etiqueta, valor }) => ({
+        ejercicio: etiqueta,
+        pasos: [{ numero: 1, latex: `${valor}=${valor}` }],
+      })),
+      transcripcion: casos.map(({ ejercicio, valor }, index) => ({
+        ...transcripcion(`${valor}=${valor - 1}+1`, index + 1),
+        ejercicio,
+      })),
+      puntajeMaximo: 20,
+    });
+
+    expect(resultado.observaciones).toEqual([]);
+    expect(resultado.puntajeEstimado).toBeNull();
+  });
+
+  it('distingue un método por revisar, una referencia ausente y una asociación ambigua', async () => {
+    const resultado = await new ComparadorAritmetico().comparar({
+      referencia: [
+        { ejercicio: 'Ejercicio 1', pasos: [{ numero: 1, latex: 'y=x+1' }] },
+        { ejercicio: 'Inciso 4: A', pasos: [{ numero: 1, latex: '4=4' }] },
+        { ejercicio: 'Problema 4: B', pasos: [{ numero: 1, latex: '5=5' }] },
+      ],
+      transcripcion: [
+        transcripcion('x=y-1', 1),
+        { ...transcripcion('2=2', 2), ejercicio: '2' },
+        { ...transcripcion('4=4', 3), ejercicio: '4' },
+        { ...transcripcion('3=4', 4), latex: null, lectura: 'DUDOSA' },
+      ],
+      puntajeMaximo: 20,
+    });
+
+    expect(resultado.observaciones).toEqual([
+      expect.objectContaining({
+        paso: 1,
+        categoria: 'PROCEDIMIENTO_POR_REVISAR',
+        detalle: expect.stringContaining('contrastar el método'),
+      }),
+      expect.objectContaining({
+        paso: 2,
+        categoria: 'PROCEDIMIENTO_POR_REVISAR',
+        detalle: expect.stringContaining('se pueda asociar'),
+      }),
+      expect.objectContaining({
+        paso: 3,
+        categoria: 'PROCEDIMIENTO_POR_REVISAR',
+        detalle: expect.stringContaining('más de un ejercicio'),
+      }),
+    ]);
+    expect(resultado.puntajeEstimado).toBeNull();
+  });
+});

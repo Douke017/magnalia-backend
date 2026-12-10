@@ -12,8 +12,10 @@ import {
   DatabaseService,
   openSqliteDatabase,
 } from '../src/database/database.service.js';
-import { migration010ProcesoCuadernillos } from '../src/database/migrations/010_proceso_cuadernillos.js';
-import { runMigrations } from '../src/database/migrator.js';
+import {
+  REGISTERED_MIGRATIONS,
+  runMigrations,
+} from '../src/database/migrator.js';
 import { SEED_EMAILS, SEED_IDS, seedDemoData } from '../src/database/seed.js';
 import { IDENTITY_PROVIDER_PORT } from '../src/modules/auth/application/ports/identity-provider.port.js';
 import { CuadernillosWorkerService } from '../src/modules/cuadernillos/application/cuadernillos-worker.service.js';
@@ -191,9 +193,7 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
     }
     const cuadernillo = await subida.expect(202);
     if (migrar) {
-      expect(
-        runMigrations(db, [migration010ProcesoCuadernillos]).applied,
-      ).toEqual(['010']);
+      expect(runMigrations(db).applied).toEqual(['010', '011']);
       expect(db.pragma('foreign_key_check')).toEqual([]);
     }
     return {
@@ -227,7 +227,10 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
     inscripcion = randomUUID();
     const inicial = openSqliteDatabase(dbPath);
     try {
-      runMigrations(inicial);
+      runMigrations(
+        inicial,
+        REGISTERED_MIGRATIONS.filter(({ version }) => version <= '009'),
+      );
       seedDemoData(inicial);
       const ahora = new Date().toISOString();
       inicial
@@ -428,6 +431,14 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
       [1, 2, 'ERROR_SUSTENTADO'],
       [2, 3, 'PROCEDIMIENTO_POR_REVISAR'],
     ]);
+    expect(antes.observaciones[0].detalle).toContain('en la página indicada');
+    expect(antes.transcripcion[3]).toEqual({
+      ejercicio: '1',
+      pagina: 2,
+      paso: 4,
+      latex: null,
+      lectura: 'DUDOSA',
+    });
     expect(
       db
         .prepare(
@@ -435,7 +446,7 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
         )
         .get(id),
     ).toMatchObject({
-      modelo_comparacion: 'aritmetica-exacta-v1',
+      modelo_comparacion: 'aritmetica-exacta-v2',
       referencia_comparada_id: expect.any(String),
     });
 
@@ -543,6 +554,118 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
     await agente.post(ruta + '/reintentos').expect(409);
   });
 
+  async function fallarIntentoReferencia(
+    { agente, examenId }: Awaited<ReturnType<typeof recibir>>,
+    statusReintento: 202 | 409,
+  ) {
+    solver.enqueue({ kind: 'DEPENDENCIA_TEMPORAL' });
+    expect(
+      await app!.get(ReferenciaWorkerService).procesarSiguienteTrabajo(),
+    ).toMatchObject({ estadoFinal: 'FALLIDA' });
+    const intento = await agente
+      .post(`${examenes}/${examenId}/reintentos`)
+      .expect(statusReintento);
+    if (statusReintento === 409) {
+      expect(intento.body.codigo).toBe('REINTENTO_NO_DISPONIBLE');
+    }
+  }
+
+  async function comprobarRevisionPorReferenciaFallida(
+    { agente, ruta, id }: Awaited<ReturnType<typeof recibir>>,
+  ) {
+    const detalle = await agente.get(ruta).expect(200);
+    expect(detalle.body).toMatchObject({
+      estado: 'REQUIERE_REVISION',
+      informeDisponible: false,
+      observaciones: [],
+      puntajeEstimado: null,
+      incidencia: [{
+        codigo: 'REFERENCIA_INCOMPLETA',
+        mensaje: 'La solucion de referencia no pudo completarse y el cuadernillo requiere revision docente.',
+        reintentable: false,
+      }],
+    });
+    expect(detalle.body.transcripcion).toHaveLength(4);
+    expect(db.prepare(
+      'SELECT estado, ultimo_error_codigo, lease_token FROM trabajo_cola WHERE recurso_id = ?',
+    ).get(id)).toEqual({
+      estado: 'REQUIERE_REVISION',
+      ultimo_error_codigo: 'REFERENCIA_INCOMPLETA',
+      lease_token: null,
+    });
+    await agente.post(ruta + '/reintentos').expect(409).expect(({ body }) => {
+      expect(body.codigo).toBe('REINTENTO_NO_DISPONIBLE');
+    });
+    expect(await worker().procesarSiguienteTrabajo()).toEqual({ procesado: false });
+  }
+
+  it('cierra el cuadernillo que esperaba al fallar el último intento de referencia', async () => {
+    const cuadernillo = await recibir(100);
+    pasosIniciales();
+    await worker().procesarSiguienteTrabajo();
+    await fallarIntentoReferencia(cuadernillo, 202);
+    await cuadernillo.agente.get(cuadernillo.ruta).expect(200).expect(({ body }) => {
+      expect(body.estado).toBe('ESPERA_REFERENCIA');
+    });
+    await fallarIntentoReferencia(cuadernillo, 202);
+    await fallarIntentoReferencia(cuadernillo, 409);
+    await comprobarRevisionPorReferenciaFallida(cuadernillo);
+  });
+
+  it('cierra el cuadernillo que esperaba al vencer el último lease de referencia', async () => {
+    const cuadernillo = await recibir(100);
+    pasosIniciales();
+    await worker().procesarSiguienteTrabajo();
+    await fallarIntentoReferencia(cuadernillo, 202);
+    await fallarIntentoReferencia(cuadernillo, 202);
+
+    const repo = new ExamenesSqliteRepository(app!.get(DatabaseService));
+    const reclamadoEn = Date.now() + 1_000;
+    const ultimo = repo.reclamarSiguienteTrabajoReferencia(
+      new Date(reclamadoEn).toISOString(), 1,
+    );
+    expect(ultimo).toMatchObject({
+      examenId: cuadernillo.examenId,
+      intentos: 3,
+      maxIntentos: 3,
+    });
+    expect(repo.reclamarSiguienteTrabajoReferencia(
+      new Date(reclamadoEn + 1_000).toISOString(), 1,
+    )).toBeNull();
+    await cuadernillo.agente
+      .post(`${examenes}/${cuadernillo.examenId}/reintentos`)
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('REINTENTO_NO_DISPONIBLE'));
+    await comprobarRevisionPorReferenciaFallida(cuadernillo);
+  });
+
+  it('conserva la transcripción que termina después del fallo definitivo de referencia', async () => {
+    const cuadernillo = await recibir(100);
+    pasosIniciales();
+    const paginaDos = aviso();
+    const terminar = aviso();
+    transcriptor.antesDeResponder = async (marca) => {
+      if (marca === 2) {
+        paginaDos.resolve();
+        await terminar.promise;
+      }
+    };
+    const proceso = worker().procesarSiguienteTrabajo();
+    try {
+      await paginaDos.promise;
+      await fallarIntentoReferencia(cuadernillo, 202);
+      await fallarIntentoReferencia(cuadernillo, 202);
+      await fallarIntentoReferencia(cuadernillo, 409);
+      await cuadernillo.agente.get(cuadernillo.ruta).expect(200).expect(({ body }) => {
+        expect(body.estado).toBe('TRANSCRIBIENDO');
+      });
+    } finally {
+      terminar.resolve();
+      await proceso;
+    }
+    await comprobarRevisionPorReferenciaFallida(cuadernillo);
+  });
+
   it('sube desde 009 con análisis heredado y mantiene estimación nula sin escala ni confirmación del objeto', async () => {
     const { agente, ruta, id, examenId } = await recibir(null, false, [1]);
     await resolverReferencia();
@@ -572,12 +695,11 @@ describe('4.1 · Transcripción, comparación y etapa PDF', () => {
     db.prepare(
       "UPDATE cuadernillo SET estado = 'ESPERA_REFERENCIA' WHERE id = ?",
     ).run(id);
-    expect(
-      runMigrations(db, [migration010ProcesoCuadernillos]).applied,
-    ).toEqual(['010']);
-    expect(
-      runMigrations(db, [migration010ProcesoCuadernillos]).skipped,
-    ).toEqual(['010']);
+    expect(runMigrations(db).applied).toEqual(['010', '011']);
+    expect(runMigrations(db)).toEqual({
+      applied: [],
+      skipped: REGISTERED_MIGRATIONS.map(({ version }) => version),
+    });
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
     comparador.puntajePropuesto = 50;

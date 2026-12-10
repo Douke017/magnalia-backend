@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { ApiError, GoogleGenAI } from '@google/genai';
 import { Inject, Injectable } from '@nestjs/common';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
@@ -48,6 +48,14 @@ const REFERENCIA_RESPONSE_SCHEMA = {
   },
   required: ['estado'],
 } as const;
+
+const CODIGOS_RED_GEMINI = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
 
 const SYSTEM_INSTRUCTION =
   'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto. Devuelve exclusivamente JSON valido segun el esquema. Usa estado "INCOMPLETA" si el documento es ilegible, borroso o carece de enunciados resolubles. Cuando estado sea "COMPLETA", incluye cada ejercicio con pasos numerados desde 1 expresados en LaTeX limpio.';
@@ -113,11 +121,29 @@ export class GeminiReferenciaSolverAdapter implements ReferenciaSolverPort {
         },
       });
       outputText = interaction.output_text;
-    } catch {
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : undefined;
+      const codigo = error instanceof Error && 'code' in error
+        ? error.code
+        : undefined;
+      const modeloValido =
+        /^(?:models\/)?gemini-[a-z0-9][a-z0-9.-]{0,78}$/u.test(this.modelName) &&
+        this.apiKey !== undefined &&
+        !this.modelName.includes(this.apiKey);
       SafeLogger.warn({
         operacion: 'worker.referencia',
         evento: 'proveedor_referencia_no_disponible',
-        motivo: 'gemini_interaction_failed',
+        errorName: error instanceof ApiError ? 'ApiError' : 'Error',
+        statusCode:
+          typeof status === 'number' && Number.isInteger(status) &&
+          status >= 100 && status <= 599
+            ? status
+            : undefined,
+        code:
+          typeof codigo === 'string' && CODIGOS_RED_GEMINI.has(codigo)
+            ? codigo
+            : undefined,
+        modelName: modeloValido ? this.modelName : undefined,
       });
       throw new ReferenciaProveedorTemporalError();
     }

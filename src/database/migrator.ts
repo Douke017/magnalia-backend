@@ -12,6 +12,8 @@ import { migration006SemestreVigente } from './migrations/006_semestre_vigente.j
 import { migration007ReconciliacionAtomica } from './migrations/007_reconciliacion_atomica.js';
 import { migration008CuadernillosYPaginas } from './migrations/008_cuadernillos_y_paginas.js';
 import { migration009ReservaLoteObjetos } from './migrations/009_reserva_lote_objetos.js';
+import { migration010ProcesoCuadernillos } from './migrations/010_proceso_cuadernillos.js';
+import { migration011InformesCuadernillo } from './migrations/011_informes_cuadernillo.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001OfertaAcademicaYSesiones,
@@ -23,6 +25,8 @@ export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration007ReconciliacionAtomica,
   migration008CuadernillosYPaginas,
   migration009ReservaLoteObjetos,
+  migration010ProcesoCuadernillos,
+  migration011InformesCuadernillo,
 ];
 
 export interface MigrationRunResult {
