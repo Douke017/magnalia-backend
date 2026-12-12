@@ -39,6 +39,9 @@ const CANDIDATE_021_PATH = resolve(
   process.cwd(),
   '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
 );
+const publishedContract = JSON.parse(
+  readFileSync(resolve('contracts/openapi.json'), 'utf8'),
+) as OpenApiDocumentSpec;
 
 const SAMPLE_PDF = Buffer.from(
   '%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n',
@@ -364,13 +367,12 @@ describe('Phase 1 durable booklet intake and queue recovery', () => {
     expect(listed.body).toHaveLength(1);
     expect(listed.body[0].id).toBe(bookletId);
 
-    // The booklet detail returns 200 with every field required by DetalleCuadernilloFase1.
     const detail = await teacherOne
       .get(`${baseRoute}/${bookletId}`)
       .expect(200);
     expect(
       validateResponseAgainstOpenApi({
-        doc: candidateDoc,
+        doc: publishedContract,
         method: 'get',
         routePath:
           '/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}',
@@ -389,6 +391,7 @@ describe('Phase 1 durable booklet intake and queue recovery', () => {
       ],
       transcripcion: [],
       observaciones: [],
+      referenciaComparada: null,
       puntajeEstimado: null,
       puntajeMaximo: 100,
       incidencia: [],
@@ -1646,7 +1649,7 @@ describe('Phase 1 durable booklet intake and queue recovery', () => {
       // 2. Run the full migrator to apply migrations after 008.
       const upgraded = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(upgraded).toEqual({
-        applied: ['009', '010', '011'],
+        applied: ['009', '010', '011', '012'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
     } finally {

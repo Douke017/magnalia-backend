@@ -6,6 +6,7 @@ import type {
   StepReading,
 } from '../../../../common/constants/app.constants.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
+import type { ReferenceEntry } from '../../../exams/application/types/exams.types.js';
 
 export const BOOKLET_IDEMPOTENCY_OPERATION = 'RECIBIR_CUADERNILLO';
 export const PROCESS_BOOKLET_JOB_TYPE = 'PROCESAR_CUADERNILLO';
@@ -45,10 +46,17 @@ export interface BookletIssue {
   readonly reintentable: boolean;
 }
 
+export interface ComparedReference {
+  readonly referenceVersionId: string;
+  readonly bookletVersion: number;
+  readonly exercises: readonly ReferenceEntry[];
+}
+
 export interface BookletDetail extends BookletSummary {
   readonly paginas: readonly ReceivedPage[];
   readonly transcripcion: readonly TranscribedStep[];
   readonly observaciones: readonly Phase1Observation[];
+  readonly comparedReference: ComparedReference | null;
   readonly puntajeEstimado: number | null;
   readonly puntajeMaximo: number | null;
   readonly incidencia: readonly BookletIssue[];

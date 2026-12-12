@@ -342,6 +342,19 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
       categoria: obs.categoria,
       detalle: obs.detalle,
     })),
+    referenciaComparada: detail.comparedReference
+      ? {
+          referenciaVersion: detail.comparedReference.referenceVersionId,
+          cuadernilloVersion: detail.comparedReference.bookletVersion,
+          ejercicios: detail.comparedReference.exercises.map((exercise) => ({
+            ejercicioId: exercise.ejercicioId,
+            claveEjercicio: exercise.claveEjercicio,
+            clavePadre: exercise.clavePadre,
+            ejercicio: exercise.ejercicio,
+            pasos: exercise.pasos.map(({ numero, latex }) => ({ numero, latex })),
+          })),
+        }
+      : null,
     puntajeEstimado: detail.puntajeEstimado,
     puntajeMaximo: detail.puntajeMaximo,
     incidencia: detail.incidencia.map((inc) => ({

@@ -30,6 +30,7 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
+  ApiCreatedResponse,
   ApiConsumes,
   ApiCookieAuth,
   ApiHeader,
@@ -83,6 +84,13 @@ import {
   Phase1ExamDetailDto,
   Phase1ExamDto,
 } from './dto/exams.dto.js';
+
+import {
+  parseReferenceConfirmation,
+  ReferenceConfirmationDto,
+  ReferenceConfirmationConflictDto,
+  ReferenceValidationErrorDto,
+} from './dto/reference-confirmation.dto.js';
 
 let privateStatementTempDir: string | null = null;
 
@@ -254,6 +262,9 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
     referenciaVersion: detail.referenciaVersion,
     referencia: detail.referencia.map((exercise) => ({
       ejercicio: exercise.ejercicio,
+      ejercicioId: exercise.ejercicioId,
+      claveEjercicio: exercise.claveEjercicio,
+      clavePadre: exercise.clavePadre,
       pasos: exercise.pasos.map((step) => ({
         numero: step.numero,
         latex: step.latex,
@@ -273,6 +284,65 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
 @Controller('paralelos/:id/examenes')
 export class ExamsController implements OnApplicationShutdown {
   constructor(private readonly examsService: ExamsService) {}
+
+  @Post(':examenId/referencia/confirmaciones')
+  @ApiOperation({ operationId: 'confirmarReferenciaFase1', summary: 'Confirmar una edición de la referencia del examen' })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiParam({ name: 'examenId', schema: { type: 'string', format: 'uuid' } })
+  @ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string', format: 'uuid' },
+    description: 'Repita esta clave y el mismo contenido si se pierde la respuesta. Alcance por docente y examen.' })
+  @ApiBody({ type: ReferenceConfirmationDto })
+  @ApiCreatedResponse({ type: Phase1ExamDetailDto, headers: {
+    Location: { description: 'Ubicación del detalle vigente.', schema: { type: 'string' } },
+  } })
+  @ApiBadRequestResponse({ type: ReferenceValidationErrorDto })
+  @ApiUnauthorizedResponse({ type: CodedApiErrorDto })
+  @ApiNotFoundResponse({ type: CodedApiErrorDto })
+  @ApiPayloadTooLargeResponse({ type: CodedApiErrorDto })
+  @ApiConflictResponse({ type: ReferenceConfirmationConflictDto })
+  @ApiServiceUnavailableResponse({ type: CodedApiErrorDto })
+  confirmReference(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', UuidParamPipe) examId: string,
+    @Headers('idempotency-key') key: string | undefined,
+    @Body() value: unknown,
+    @Res({ passthrough: true }) response: Response,
+  ): Phase1ExamDetailDto {
+    if (!isValidUuid(key)) {
+      throw buildApiErrorException(
+        400, 'SOLICITUD_INVALIDA', 'La cabecera Idempotency-Key es obligatoria y debe ser un UUID valido.',
+      );
+    }
+    const body = parseReferenceConfirmation(value);
+    try {
+      const result = this.examsService.confirmReference({
+        teacherId: teacher.id, sectionId, examId, key: key.toLowerCase(),
+        exerciseId: body.ejercicioId, baseVersionId: body.referenciaVersionBase, steps: body.pasos,
+      });
+      switch (result.kind) {
+        case 'confirmed':
+          response.setHeader('Location', buildExamLocation(sectionId, examId));
+          return mapDetailDto(result.exam);
+        case 'missing':
+          throw new ExamNotFoundError();
+        case 'key_reused':
+          throw new IdempotencyKeyReusedError();
+        case 'unavailable':
+          throw new HttpException({
+            codigo: 'REFERENCIA_NO_DISPONIBLE', message: 'El examen aún no tiene una referencia vigente.',
+          }, 409);
+        case 'stale':
+          throw new HttpException({
+            codigo: 'REFERENCIA_VERSION_OBSOLETA',
+            message: 'La referencia cambió. Consulte la versión vigente antes de confirmar.',
+            referenciaVersion: result.versionId,
+          }, 409);
+      }
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
 
   onApplicationShutdown(): void {
     cleanupPrivateStatementTempDir();

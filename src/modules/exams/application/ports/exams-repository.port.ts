@@ -2,6 +2,7 @@ import type { ProcessingIssueCode } from '../../../../common/constants/app.const
 import type { StatementMimeType } from '../../../../common/validation/file-magic.js';
 import type {
   ReferenceExercise,
+  ReferenceStep,
   StatementDownloadMetadata,
   ExamDetail,
   ExamSummary,
@@ -70,7 +71,33 @@ export interface ReconcilablePendingObject {
   readonly reconciliationAt: string;
 }
 
+export interface ConfirmReferenceInput {
+  readonly teacherId: string;
+  readonly sectionId: string;
+  readonly examId: string;
+  readonly exerciseId: string;
+  readonly baseVersionId: string;
+  readonly key: string;
+  readonly fingerprint: string;
+  readonly steps: readonly ReferenceStep[];
+  readonly nowIso: string;
+}
+
+export type ConfirmReferenceResult =
+  | { readonly kind: 'confirmed'; readonly exam: ExamDetail }
+  | { readonly kind: 'stale'; readonly versionId: string }
+  | { readonly kind: 'missing' | 'unavailable' | 'key_reused' };
+
+export type ExamEvent =
+  | { readonly tipo: 'referencia'; readonly examenId: string; readonly cambio: 'estado' | 'version' }
+  | { readonly tipo: 'cuadernillo'; readonly examenId: string; readonly cuadernilloId: string;
+      readonly cambio: 'recepcion' | 'avance' | 'estado' | 'informe' };
+
 export interface ExamsRepositoryPort {
+  isExamOwner(teacherId: string, sectionId: string, examId: string): boolean;
+  getExamEventCursor(examId: string): number;
+  listExamEvents(examId: string, after: number): readonly { id: number; event: ExamEvent }[];
+  confirmReference(input: ConfirmReferenceInput): ConfirmReferenceResult;
   isSectionOwner(teacherId: string, sectionId: string): boolean;
   itemBelongsToSection(
     teacherId: string,

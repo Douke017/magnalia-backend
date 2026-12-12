@@ -1,4 +1,4 @@
-import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiSchema, getSchemaPath } from '@nestjs/swagger';
 import { IsString, Matches } from 'class-validator';
 import {
   OBSERVATION_CATEGORIES,
@@ -11,6 +11,7 @@ import {
 import { ProcessingIssueDto } from '../../../../common/dto/processing-issue.dto.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import { UUID_REGEX } from '../../../../common/validation/uuid.js';
+import { ReferenceExerciseDto } from '../../../exams/presentation/dto/exams.dto.js';
 
 const PAGE_MIMES = ['image/jpeg', 'image/png'] as const;
 
@@ -176,6 +177,26 @@ export class Phase1BookletDetailDto extends Phase1BookletDto {
     type: [Phase1ObservationDto],
   })
   observaciones: Phase1ObservationDto[];
+
+  @ApiProperty({
+    type: 'object',
+    nullable: true,
+    selfRequired: true,
+    required: ['referenciaVersion', 'cuadernilloVersion', 'ejercicios'],
+    properties: {
+      referenciaVersion: { type: 'string', format: 'uuid' },
+      cuadernilloVersion: { type: 'integer', minimum: 1 },
+      ejercicios: {
+        type: 'array',
+        items: { $ref: getSchemaPath(ReferenceExerciseDto) },
+      },
+    },
+  })
+  referenciaComparada: {
+    referenciaVersion: string;
+    cuadernilloVersion: number;
+    ejercicios: ReferenceExerciseDto[];
+  } | null;
 
   @ApiProperty({
     type: 'number',

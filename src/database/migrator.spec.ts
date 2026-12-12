@@ -17,7 +17,7 @@ import { migration008BookletsAndPages } from './migrations/008_booklets_and_page
 import { REGISTERED_MIGRATIONS, runMigrations } from './migrator.js';
 import { loadAcademicOffer, SEED_IDS, seedDemoData } from './seed.js';
 
-describe('Incremental SQLite migrations from 001 through 011', () => {
+describe('Incremental SQLite migrations from 001 through 012', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -155,6 +155,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
         '009',
         '010',
         '011',
+        '012',
       ]);
       expect(upgradeRun.skipped).toEqual(['001', '002']);
 
@@ -174,6 +175,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
           '009',
           '010',
           '011',
+        '012',
         ],
       });
 
@@ -328,7 +330,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
       // Apply migrations from 003 to a database with 001 and 002 applied.
       const applied = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(applied).toEqual({
-        applied: ['003', '004', '005', '006', '007', '008', '009', '010', '011'],
+        applied: ['003', '004', '005', '006', '007', '008', '009', '010', '011', '012'],
         skipped: ['001', '002'],
       });
 
@@ -400,6 +402,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
           '009',
           '010',
           '011',
+        '012',
         ],
       });
 
@@ -521,6 +524,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
         '009',
         '010',
         '011',
+        '012',
       ]);
       const tables = emptyDb
         .prepare(
@@ -605,7 +609,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
       // Apply the current chain to the populated 007 database.
       const apply008And009 = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(apply008And009).toEqual({
-        applied: ['008', '009', '010', '011'],
+        applied: ['008', '009', '010', '011', '012'],
         skipped: ['001', '002', '003', '004', '005', '006', '007'],
       });
 
@@ -624,6 +628,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
           '009',
           '010',
           '011',
+        '012',
         ],
       });
 
@@ -698,7 +703,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
 
       const apply009 = runMigrations(first008Db, REGISTERED_MIGRATIONS);
       expect(apply009).toEqual({
-        applied: ['009', '010', '011'],
+        applied: ['009', '010', '011', '012'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
       const colsAfter009 = first008Db
@@ -729,7 +734,7 @@ describe('Incremental SQLite migrations from 001 through 011', () => {
       );
       const apply009Compat = runMigrations(second008Db, REGISTERED_MIGRATIONS);
       expect(apply009Compat).toEqual({
-        applied: ['009', '010', '011'],
+        applied: ['009', '010', '011', '012'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
       expect(second008Db.pragma('foreign_key_check')).toEqual([]);

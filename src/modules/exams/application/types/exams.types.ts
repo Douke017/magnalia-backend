@@ -17,6 +17,12 @@ export interface ReferenceExercise {
   readonly pasos: readonly ReferenceStep[];
 }
 
+export interface ReferenceEntry extends ReferenceExercise {
+  readonly ejercicioId: string;
+  readonly claveEjercicio: string;
+  readonly clavePadre: string | null;
+}
+
 export interface ProcessingIssue {
   readonly codigo: ProcessingIssueCode;
   readonly mensaje: string;
@@ -34,7 +40,7 @@ export interface ExamSummary {
 
 export interface ExamDetail extends ExamSummary {
   readonly referenciaVersion: string | null;
-  readonly referencia: readonly ReferenceExercise[];
+  readonly referencia: readonly ReferenceEntry[];
   readonly incidencia: readonly ProcessingIssue[];
 }
 

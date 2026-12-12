@@ -15,6 +15,8 @@ import { migration009ObjectBatchReservation } from './migrations/009_object_batc
 import { migration010BookletProcessing } from './migrations/010_booklet_processing.js';
 import { migration011BookletReports } from './migrations/011_booklet_reports.js';
 
+import { migration012ReferenceVersionsAndEvents } from './migrations/012_reference_versions_and_events.js';
+
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001AcademicOfferAndSessions,
   migration002NonNullKeysAndUuidFormat,
@@ -27,6 +29,7 @@ export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration009ObjectBatchReservation,
   migration010BookletProcessing,
   migration011BookletReports,
+  migration012ReferenceVersionsAndEvents,
 ];
 
 export interface MigrationRunResult {

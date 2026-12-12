@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resumeBookletsForReference } from '../../booklets/infrastructure/resume-booklets.js';
 import { Injectable } from '@nestjs/common';
 import type Database from 'better-sqlite3';
+import { readReferenceEntries } from '../application/reference-identity.js';
 import type {
   ProcessingIssueCode,
   ReferenceStatus,
@@ -14,6 +15,9 @@ import {
 } from '../../../database/database.service.js';
 import type {
   ConfirmExamWithJobInput,
+  ConfirmReferenceInput,
+  ConfirmReferenceResult,
+  ExamEvent,
   ConfirmExamWithJobResult,
   ExamsRepositoryPort,
   ExamIdempotencyHit,
@@ -89,10 +93,9 @@ function mapSummary(row: ExamRow): ExamSummary {
 }
 
 function mapDetail(row: ExamDetailRow): ExamDetail {
-  let reference: ReferenceExercise[] = [];
-  if (row.estado_referencia === 'LISTA' && row.ejercicios_json) {
-    reference = JSON.parse(row.ejercicios_json) as ReferenceExercise[];
-  }
+  const reference = row.estado_referencia === 'LISTA' && row.referencia_version && row.ejercicios_json
+    ? readReferenceEntries(row.referencia_version, row.ejercicios_json)
+    : [];
 
   const issue: ProcessingIssue[] = [];
   if (row.incidencia_codigo && row.incidencia_mensaje) {
@@ -187,6 +190,88 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     return rows.map(mapSummary);
   }
 
+  isExamOwner(teacherId: string, sectionId: string, examId: string): boolean {
+    return Boolean(this.databaseService.getConnection().prepare(`
+      SELECT 1 FROM examen e JOIN paralelo p ON p.id = e.paralelo_id
+      WHERE e.id = ? AND p.id = ? AND p.docente_id = ?
+    `).get(examId, sectionId, teacherId));
+  }
+
+  getExamEventCursor(examId: string): number {
+    const row = this.databaseService.getConnection().prepare(`
+      SELECT COALESCE(MAX(id), 0) AS id FROM evento_examen WHERE examen_id = ?
+    `).get(examId) as { id: number };
+    return row.id;
+  }
+
+  listExamEvents(examId: string, after: number): readonly { id: number; event: ExamEvent }[] {
+    const rows = this.databaseService.getConnection().prepare(`
+      SELECT id, cuadernillo_id, cambio FROM evento_examen WHERE examen_id = ? AND id > ?
+      ORDER BY id LIMIT 100
+    `).all(examId, after) as Array<
+      { id: number; cuadernillo_id: null; cambio: 'estado' | 'version' } |
+      { id: number; cuadernillo_id: string; cambio: 'recepcion' | 'avance' | 'estado' | 'informe' }
+    >;
+    return rows.map((row) => ({
+      id: row.id,
+      event: row.cuadernillo_id === null
+        ? { tipo: 'referencia', examenId: examId, cambio: row.cambio }
+        : { tipo: 'cuadernillo', examenId: examId, cuadernilloId: row.cuadernillo_id, cambio: row.cambio },
+    }));
+  }
+
+  confirmReference(input: ConfirmReferenceInput): ConfirmReferenceResult {
+    const db = this.databaseService.getConnection();
+    try {
+      return runImmediateTransaction(db, (): ConfirmReferenceResult => {
+        const detail = this.getExamDetail(input.teacherId, input.sectionId, input.examId);
+        if (!detail) return { kind: 'missing' };
+        const replay = db.prepare(`
+          SELECT c.huella, r.id, r.ejercicios_json, r.creado_en FROM confirmacion_referencia c
+          JOIN referencia_examen r ON r.id = c.referencia_id AND r.examen_id = c.examen_id
+          WHERE c.examen_id = ? AND c.docente_id = ? AND c.clave = ?
+        `).get(input.examId, input.teacherId, input.key) as
+          { huella: string; id: string; ejercicios_json: string; creado_en: string } | undefined;
+        if (replay) {
+          if (replay.huella !== input.fingerprint) return { kind: 'key_reused' };
+          return { kind: 'confirmed', exam: {
+            ...detail, actualizadoEn: replay.creado_en, referenciaVersion: replay.id,
+            referencia: readReferenceEntries(replay.id, replay.ejercicios_json),
+          } };
+        }
+        if (!detail.referenciaVersion) return { kind: 'unavailable' };
+        if (detail.referenciaVersion !== input.baseVersionId) {
+          return { kind: 'stale', versionId: detail.referenciaVersion };
+        }
+        if (!detail.referencia.some((entry) => entry.ejercicioId === input.exerciseId)) {
+          return { kind: 'missing' };
+        }
+
+        const referenceId = randomUUID();
+        const entries = detail.referencia.map((entry) =>
+          entry.ejercicioId === input.exerciseId ? { ...entry, pasos: input.steps } : entry,
+        );
+        db.prepare('UPDATE referencia_examen SET vigente = 0 WHERE id = ?').run(input.baseVersionId);
+        db.prepare(`
+          INSERT INTO referencia_examen (id, examen_id, objeto_enunciado_id, enunciado_sha256, modelo, ejercicios_json, creado_en)
+          SELECT ?, examen_id, objeto_enunciado_id, enunciado_sha256, modelo, ?, ?
+          FROM referencia_examen WHERE id = ?
+        `).run(referenceId, JSON.stringify(entries), input.nowIso, input.baseVersionId);
+        db.prepare(`
+          INSERT INTO confirmacion_referencia (examen_id, docente_id, clave, huella, referencia_id)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(input.examId, input.teacherId, input.key, input.fingerprint, referenceId);
+        db.prepare('UPDATE examen SET actualizado_en = ? WHERE id = ?').run(input.nowIso, input.examId);
+        return { kind: 'confirmed', exam: {
+          ...detail, actualizadoEn: input.nowIso, referenciaVersion: referenceId, referencia: entries,
+        } };
+      });
+    } catch (error) {
+      if (isSqliteBusyError(error)) throw new ExamDependencyUnavailableError();
+      throw error;
+    }
+  }
+
   getExamDetail(
     teacherId: string,
     sectionId: string,
@@ -211,7 +296,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            tc.max_intentos AS trabajo_max_intentos
          FROM examen ex
          INNER JOIN paralelo p ON p.id = ex.paralelo_id
-         LEFT JOIN referencia_examen ref ON ref.examen_id = ex.id
+         LEFT JOIN referencia_examen ref ON ref.examen_id = ex.id AND ref.vigente = 1
          LEFT JOIN trabajo_cola tc
            ON tc.recurso_id = ex.id AND tc.tipo = ?
          WHERE ex.id = ? AND ex.paralelo_id = ? AND p.docente_id = ?

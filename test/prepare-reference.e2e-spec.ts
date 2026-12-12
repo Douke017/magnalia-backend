@@ -743,12 +743,13 @@ describe('Phase 1 private exam statements and LaTeX reference solutions', () => 
       finalStatus: 'DESCARTADO',
     });
 
+    const publishedDoc = JSON.parse(readFileSync('contracts/openapi.json', 'utf8')) as OpenApiDocumentSpec;
     const readyDetail = await teacherOneB
       .get(`/api/paralelos/${sectionOwned}/examenes/${examId}`)
       .expect(200);
     expect(
       validateResponseAgainstOpenApi({
-        doc: candidateDoc,
+        doc: publishedDoc,
         method: 'get',
         routePath: '/api/paralelos/{id}/examenes/{examenId}',
         statusCode: 200,
@@ -762,6 +763,9 @@ describe('Phase 1 private exam statements and LaTeX reference solutions', () => 
     expect(readyDetail.body.referencia).toEqual([
       {
         ejercicio: 'Ejercicio 1',
+        ejercicioId: expect.any(String),
+        claveEjercicio: '1',
+        clavePadre: null,
         pasos: [{ numero: 1, latex: '\\int_0^1 x\\,dx = \\frac{1}{2}' }],
       },
     ]);

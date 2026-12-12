@@ -216,6 +216,12 @@ export class AuthService {
     };
   }
 
+  isSessionActive(teacher: AuthenticatedTeacher): boolean {
+    return this.authRepository.findActiveSessionByTokenHash(
+      teacher.sessionTokenHash, new Date().toISOString(),
+    )?.teacherId === teacher.id;
+  }
+
   closeSession(sessionTokenHash: string): void {
     this.authRepository.revokeSessionByTokenHash(
       sessionTokenHash,

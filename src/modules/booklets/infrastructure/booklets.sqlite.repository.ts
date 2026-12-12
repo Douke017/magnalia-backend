@@ -12,6 +12,7 @@ import {
   isSqliteBusyError,
   runImmediateTransaction,
 } from '../../../database/database.service.js';
+import { readReferenceEntries } from '../../exams/application/reference-identity.js';
 import type {
   ConfirmBookletWithJobInput,
   ConfirmBookletWithJobResult,
@@ -50,6 +51,9 @@ interface BookletDetailRow extends BookletRow {
   puntaje_maximo: number | null;
   transcripcion_json: string;
   observaciones_json: string;
+  version_cuadernillo_comparada: number | null;
+  referencia_version: string | null;
+  ejercicios_referencia_json: string | null;
   incidencia_codigo: ProcessingIssueCode | null;
   incidencia_mensaje: string | null;
   incidencia_reintentable: number;
@@ -139,6 +143,19 @@ function mapDetail(
     paginas: pages,
     transcripcion: transcription,
     observaciones: observations,
+    comparedReference:
+      row.referencia_version !== null &&
+      row.ejercicios_referencia_json !== null &&
+      row.version_cuadernillo_comparada !== null
+        ? {
+            referenceVersionId: row.referencia_version,
+            bookletVersion: row.version_cuadernillo_comparada,
+            exercises: readReferenceEntries(
+              row.referencia_version,
+              row.ejercicios_referencia_json,
+            ),
+          }
+        : null,
     puntajeEstimado: row.puntaje_estimado,
     puntajeMaximo: row.puntaje_maximo,
     incidencia: issue,
@@ -236,6 +253,9 @@ export class BookletsSqliteRepository
            ex.puntaje_maximo,
            c.transcripcion_json,
            c.observaciones_json,
+           c.version_cuadernillo_comparada,
+           ref.id AS referencia_version,
+           ref.ejercicios_json AS ejercicios_referencia_json,
            c.incidencia_codigo,
            c.incidencia_mensaje,
            c.incidencia_reintentable,
@@ -245,6 +265,8 @@ export class BookletsSqliteRepository
          FROM cuadernillo c
          INNER JOIN examen ex ON ex.id = c.examen_id
          INNER JOIN paralelo p ON p.id = ex.paralelo_id
+         LEFT JOIN referencia_examen ref
+           ON ref.id = c.referencia_comparada_id AND ref.examen_id = c.examen_id
          LEFT JOIN trabajo_cola tc
            ON tc.recurso_id = c.id AND tc.tipo = ?
          WHERE c.id = ?
@@ -1066,6 +1088,17 @@ export class BookletsSqliteRepository
       }
 
       const stage = candidate.stage ?? 'TRANSCRIBIENDO';
+      if (stage === 'COMPARANDO') {
+        // Fix the version pair in the same transaction that grants the first comparison lease.
+        db.prepare(`
+          UPDATE cuadernillo SET referencia_comparada_id = (
+            SELECT r.id FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = 1
+          ), version_cuadernillo_comparada = version
+          WHERE id = ? AND referencia_comparada_id IS NULL AND EXISTS (
+            SELECT 1 FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = 1
+          )
+        `).run(candidate.recurso_id);
+      }
       db.prepare(
         `UPDATE cuadernillo
          SET estado = ?,

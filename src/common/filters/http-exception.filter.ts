@@ -133,6 +133,12 @@ export class ApiExceptionFilter implements ExceptionFilter {
         body['filas'] = rows;
       }
 
+      if (rawObject && 'paso' in rawObject && Number.isSafeInteger(rawObject.paso)) {
+        body['paso'] = rawObject.paso;
+      }
+      if (rawObject && 'referenciaVersion' in rawObject && typeof rawObject.referenciaVersion === 'string') {
+        body['referenciaVersion'] = rawObject.referenciaVersion;
+      }
       response.status(statusCode).json(body);
       return;
     }

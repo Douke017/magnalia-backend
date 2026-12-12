@@ -110,6 +110,15 @@ export class ReferenceStepDto {
 
 @ApiSchema({ name: 'EjercicioReferencia' })
 export class ReferenceExerciseDto {
+  @ApiProperty({ type: String, format: 'uuid' })
+  ejercicioId: string;
+
+  @ApiProperty({ type: String })
+  claveEjercicio: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  clavePadre: string | null;
+
   @ApiProperty({
     type: 'string',
     minLength: 1,

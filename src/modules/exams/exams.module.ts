@@ -6,11 +6,12 @@ import { REFERENCE_SOLVER_PORT } from './application/ports/reference-solver.port
 import { ReferenceWorkerService } from './application/reference-worker.service.js';
 import { ExamsSqliteRepository } from './infrastructure/exams.sqlite.repository.js';
 import { GeminiReferenceSolverAdapter } from './infrastructure/gemini-reference-solver.adapter.js';
+import { ExamEventsController } from './presentation/exam-events.controller.js';
 import { ExamsController } from './presentation/exams.controller.js';
 
 @Module({
   imports: [AuthModule],
-  controllers: [ExamsController],
+  controllers: [ExamsController, ExamEventsController],
   providers: [
     ExamsService,
     ReferenceWorkerService,

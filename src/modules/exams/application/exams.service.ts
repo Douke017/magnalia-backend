@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { ConfirmReferenceInput, ConfirmReferenceResult } from './ports/exams-repository.port.js';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -106,6 +107,15 @@ export class ExamsService {
       throw new ExamNotFoundError();
     }
     return items;
+  }
+
+  confirmReference(input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>): ConfirmReferenceResult {
+    const fingerprint = createHash('sha256').update(JSON.stringify([
+      input.exerciseId, input.baseVersionId, input.steps,
+    ])).digest('hex');
+    return this.repository.confirmReference({
+      ...input, fingerprint, nowIso: new Date().toISOString(),
+    });
   }
 
   getExamDetail(
