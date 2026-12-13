@@ -7,6 +7,7 @@ import type { ReferenceEntry } from '../../../exams/application/types/exams.type
 import type {
   Phase1Observation,
   ResultAssessment,
+  ResultAssessmentItem,
   TranscribedStep,
 } from '../types/booklets.types.js';
 import type { ClaimedBookletJob } from './booklets-repository.port.js';
@@ -40,17 +41,33 @@ export interface BookletTranscriber {
   }): Promise<{ readonly model: string; readonly steps: unknown }>;
 }
 
-export type ComparisonInput = Pick<
-  GenerateReportPdfInput,
-  'reference' | 'transcription'
->;
+export interface ModelItemVerdict {
+  readonly ejercicioId: string;
+  readonly estado: ResultAssessmentItem['estado'];
+  readonly motivo: string;
+  readonly resultadoLeido: string | null;
+  readonly evidencia: {
+    readonly pagina: number;
+    readonly paso: number;
+    readonly ejercicio?: string;
+  } | null;
+}
+
+export interface ComparisonInput {
+  readonly referenceEntries: readonly ReferenceEntry[];
+  readonly transcription: readonly TranscribedStep[];
+  readonly completePages: boolean;
+}
 
 export interface ComparisonResult {
   readonly model: string;
   readonly observations: readonly Phase1Observation[];
+  readonly verdicts: readonly ModelItemVerdict[];
 }
 
-export interface ScoredComparisonResult extends ComparisonResult {
+export interface ScoredComparisonResult {
+  readonly model: string;
+  readonly observations: readonly Phase1Observation[];
   readonly estimatedScore: number | null;
   readonly assessment: ResultAssessment;
 }

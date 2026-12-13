@@ -85,7 +85,6 @@ describe('Reference exercise validation', () => {
         ejercicio: 'Ejercicio 3',
         pasos: [{ numero: 1, latex: '\\text{Calcular los límites}' }],
         criterioResultado: {
-          objetivo: { tipo: 'VALOR' },
           resultadoEsperado: '1',
           puntajeMaximo: 2,
         },
@@ -94,35 +93,23 @@ describe('Reference exercise validation', () => {
         ejercicio: '3a',
         pasos: [{ numero: 1, latex: '1' }],
         criterioResultado: {
-          objetivo: { tipo: 'VALOR', nombre: 'ignored' },
-          resultadoEsperado: '1',
+          resultadoEsperado: '  1  ',
           puntajeMaximo: 1.9,
         },
       },
       {
         ejercicio: '3c',
-        pasos: [{ numero: 1, latex: 'e^{2/3}' }],
+        pasos: [{ numero: 1, latex: '\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}' }],
         criterioResultado: {
-          objetivo: { tipo: 'EXPONENCIAL' },
-          resultadoEsperado: 'exp(2/3)',
-          puntajeMaximo: 1.9,
-        },
-      },
-      {
-        ejercicio: '5',
-        pasos: [{ numero: 1, latex: 'a=-5, b=-16' }],
-        criterioResultado: {
-          objetivo: { tipo: 'ASIGNACIONES', nombres: ['b', 'a'] },
-          resultadoEsperado: 'a=-5; b=-16',
-          puntajeMaximo: 4.2,
+          resultadoEsperado: '\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}',
+          puntajeMaximo: null,
         },
       },
       {
         ejercicio: '6',
         pasos: [{ numero: 1, latex: 'x=1' }],
         criterioResultado: {
-          objetivo: { tipo: 'VALOR' },
-          resultadoEsperado: 'no-es-un-numero',
+          resultadoEsperado: '   ',
           puntajeMaximo: 3,
         },
       },
@@ -130,20 +117,13 @@ describe('Reference exercise validation', () => {
 
     expect(result[0]?.criterioResultado).toBeUndefined();
     expect(result[1]?.criterioResultado).toEqual({
-      objetivo: { tipo: 'VALOR' },
       resultadoEsperado: '1',
       puntajeMaximo: 1.9,
     });
     expect(result[2]?.criterioResultado).toEqual({
-      objetivo: { tipo: 'EXPONENCIAL' },
-      resultadoEsperado: 'exp(2/3)',
-      puntajeMaximo: 1.9,
+      resultadoEsperado: '\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}',
+      puntajeMaximo: null,
     });
-    expect(result[3]?.criterioResultado).toEqual({
-      objetivo: { tipo: 'ASIGNACIONES', nombres: ['a', 'b'] },
-      resultadoEsperado: 'a=-5; b=-16',
-      puntajeMaximo: 4.2,
-    });
-    expect(result[4]?.criterioResultado).toBeUndefined();
+    expect(result[3]?.criterioResultado).toBeUndefined();
   });
 });

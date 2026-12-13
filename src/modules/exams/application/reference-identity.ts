@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
+import { normalizeStoredResultCriterion } from './result-criterion-parser.js';
 import type { ReferenceEntry, ReferenceExercise } from './types/exams.types.js';
 
 export function parentExerciseKeys(reference: readonly ReferenceEntry[]): Set<string> {
@@ -21,7 +22,7 @@ export function readReferenceEntries(versionId: string, json: string): Reference
       ejercicioId: exercise.ejercicioId ?? stableExerciseId(versionId, index),
       claveEjercicio: key,
       clavePadre: parentKey,
-      criterioResultado: exercise.criterioResultado ?? null,
+      criterioResultado: normalizeStoredResultCriterion(exercise.criterioResultado),
     };
   });
 }

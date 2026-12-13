@@ -44,34 +44,10 @@ const REFERENCE_RESPONSE_SCHEMA = {
           criterioResultado: {
             type: ['object', 'null'],
             properties: {
-              objetivo: {
-                type: 'object',
-                properties: {
-                  tipo: {
-                    type: 'string',
-                    enum: [
-                      'VALOR',
-                      'VARIABLE',
-                      'FUNCION',
-                      'EXPONENCIAL',
-                      'FUNCION_DOMINIO',
-                      'ASIGNACIONES',
-                      'DEMOSTRACION',
-                    ],
-                  },
-                  nombre: { type: 'string' },
-                  argumento: { type: 'string' },
-                  expresion: { type: 'string' },
-                  variable: { type: 'string' },
-                  nombres: { type: 'array', items: { type: 'string' } },
-                  valorEnunciado: { type: 'string' },
-                },
-                required: ['tipo'],
-              },
               resultadoEsperado: { type: 'string' },
               puntajeMaximo: { type: ['number', 'null'] },
             },
-            required: ['objetivo', 'resultadoEsperado', 'puntajeMaximo'],
+            required: ['resultadoEsperado', 'puntajeMaximo'],
           },
         },
         required: ['ejercicio', 'pasos'],
@@ -90,19 +66,11 @@ const GEMINI_NETWORK_CODES = new Set([
 ]);
 
 const SYSTEM_INSTRUCTION = [
-  'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto. Devuelve exclusivamente JSON valido segun el esquema.',
+  'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto (Cálculo, Álgebra Lineal, Investigación Operativa, Física u otra materia). Devuelve exclusivamente JSON válido según el esquema.',
   'Usa estado "INCOMPLETA" si el documento es ilegible, borroso o carece de enunciados resolubles.',
   'Cuando estado sea "COMPLETA", incluye cada ejercicio o subinciso calificable (por ejemplo "1", "2", "3a", "3b", "3c", "4", "5") con pasos numerados desde 1 en LaTeX limpio.',
-  'Para cada ejercicio o subinciso calificable, propone tambien criterioResultado usando exactamente uno de estos objetivos:',
-  'VALOR (resultadoEsperado: escalar racional exacto como "1" o "1/2"),',
-  'VARIABLE (nombre de variable como "a", resultadoEsperado: escalar racional como "5"),',
-  'FUNCION (nombre como "f", argumento escalar como "2", resultadoEsperado: escalar racional),',
-  'EXPONENCIAL (resultadoEsperado: exponencial base e como "exp(2/3)" o "e^(2/3)"),',
-  'FUNCION_DOMINIO (expresion como "f(g(x))", variable como "x", resultadoEsperado: "formula_racional; R-{exclusiones}" separados por punto y coma),',
-  'ASIGNACIONES (nombres: arreglo de 2 a 8 variables como ["a","b"], resultadoEsperado: "a=-5; b=-16" separados por punto y coma),',
-  'DEMOSTRACION (valorEnunciado: valor escalar dado en el enunciado como "-2", resultadoEsperado: descripcion breve de la demostracion esperada).',
-  'Para puntajeMaximo, usa el puntaje indicado en el enunciado para ese item (o reparte proporcionalmente el puntaje maximo referencial si el enunciado indica porcentajes o pesos iguales; usa null si no se puede determinar).',
-  'Usa criterioResultado null si el item es solo un encabezado agrupador sin calificacion propia o no encaja en los siete tipos.',
+  'Para cada ítem calificable, incluye criterioResultado con: (a) resultadoEsperado: la respuesta final exacta en LaTeX o texto matemático conciso (número, función y dominio, matriz, vector, tabla/valor óptimo, demostración esperada, etc.), y (b) puntajeMaximo: únicamente si el enunciado indica explícitamente puntos o porcentajes para ese ítem; si el enunciado NO indica el puntaje por ejercicio, devuelve puntajeMaximo en null sin inventarlo.',
+  'Usa criterioResultado en null si la entrada es únicamente un encabezado agrupador sin calificación propia.',
 ].join(' ');
 
 @Injectable()
@@ -136,8 +104,8 @@ export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
 
     const prompt =
       input.maximumScore !== null
-        ? `Analiza el enunciado adjunto (puntaje maximo referencial del examen: ${input.maximumScore}) y genera la solucion de referencia estructurada en LaTeX por ejercicio o subinciso, proponiendo criterioResultado y puntajeMaximo por item cuando sea determinable.`
-        : 'Analiza el enunciado adjunto y genera la solucion de referencia estructurada en LaTeX por ejercicio o subinciso, proponiendo criterioResultado cuando sea determinable.';
+        ? `Analiza el enunciado adjunto (escala global referencial del examen: ${input.maximumScore} puntos). Genera la solución de referencia paso a paso en LaTeX por ejercicio o subinciso e incluye resultadoEsperado. Extrae puntajeMaximo solo si el enunciado especifica puntos o porcentajes por pregunta; en caso contrario usa null.`
+        : 'Analiza el enunciado adjunto y genera la solución de referencia paso a paso en LaTeX por ejercicio o subinciso, incluyendo resultadoEsperado y puntajeMaximo (solo si consta explícitamente en el enunciado; de lo contrario null).';
 
     const mediaPart =
       input.mimeType === 'application/pdf'

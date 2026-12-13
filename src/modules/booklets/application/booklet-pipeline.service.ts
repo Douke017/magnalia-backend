@@ -24,9 +24,10 @@ import {
 } from './ports/booklets-repository.port.js';
 import {
   uncertainReadingObservations,
+  validateComparison,
   validatePage,
 } from './pipeline-validation.js';
-import { compareBookletSteps, numberExerciseSteps } from './booklet-step-identity.js';
+import { numberExerciseSteps } from './booklet-step-identity.js';
 import { assessBookletResults } from './result-assessment.js';
 
 type StageResult = 'CONSOLIDADO' | 'DESCARTADO' | 'REQUIERE_REVISION';
@@ -61,27 +62,36 @@ export class BookletPipelineService {
       case 'TRANSCRIBIENDO':
         return this.transcribe(lease, lostLease);
       case 'COMPARANDO': {
-        const { referenceId, completePages, referenceEntries, report } = this.repository.getInput(
-          lease.bookletId,
-        );
+        const { referenceId, completePages, referenceEntries, report } =
+          this.repository.getInput(lease.bookletId);
         const {
           transcription,
-          reference,
           exam: { maximumScore },
         } = report;
-        const comparison = await compareBookletSteps(this.comparator, { reference, transcription });
-        const { assessment, total } = assessBookletResults({
-          reference: referenceEntries, transcription, referenceId, version: report.version, maximum: maximumScore, completePages,
+        const rawEvaluation = await this.comparator.compare({
+          referenceEntries,
+          transcription,
+          completePages,
         });
-        const verifiedClosings = assessment.items.flatMap(({ estado, evidencia, ejercicio }) =>
-          estado === 'CORRECTO' && evidencia
-            ? [{ ejercicio: evidencia.ejercicio ?? ejercicio, pagina: evidencia.pagina, paso: evidencia.paso }]
-            : []);
-        const observations = comparison.observations.filter((observation) =>
-          observation.categoria !== 'PROCEDIMIENTO_POR_REVISAR' ||
-          !verifiedClosings.some(({ ejercicio, pagina, paso }) =>
-            observation.ejercicio === ejercicio && observation.pagina === pagina && observation.paso === paso));
-        const result = { ...comparison, observations, assessment, estimatedScore: total };
+        const validatedComparison = validateComparison(
+          rawEvaluation,
+          transcription,
+        );
+        const { assessment, total } = assessBookletResults({
+          reference: referenceEntries,
+          transcription,
+          verdicts: rawEvaluation.verdicts,
+          referenceId,
+          version: report.version,
+          maximum: maximumScore,
+          completePages,
+        });
+        const result = {
+          model: validatedComparison.model,
+          observations: validatedComparison.observations,
+          assessment,
+          estimatedScore: total,
+        };
         return !lostLease() &&
           this.repository.finalizeComparison(
             lease,

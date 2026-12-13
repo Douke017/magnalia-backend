@@ -3,7 +3,6 @@ import { AuthModule } from '../auth/auth.module.js';
 import { ReportStorageService } from '../reports/application/report-storage.service.js';
 import { ReportsModule } from '../reports/reports.module.js';
 import { confirmBookletReport } from '../reports/infrastructure/reports.sqlite.repository.js';
-import { ArithmeticComparator } from './application/arithmetic-comparator.js';
 import { BookletPipelineService } from './application/booklet-pipeline.service.js';
 import {
   BOOKLET_COMPARATOR,
@@ -15,6 +14,7 @@ import {
   BookletPipelineSqliteRepository,
   CONFIRM_BOOKLET_REPORT_OBJECT,
 } from './infrastructure/booklet-pipeline.sqlite.repository.js';
+import { GeminiBookletEvaluatorAdapter } from './infrastructure/gemini-booklet-evaluator.adapter.js';
 import { GeminiTranscriberAdapter } from './infrastructure/gemini-transcriber.adapter.js';
 import { BookletsService } from './application/booklets.service.js';
 import { BookletsWorkerService } from './application/booklets-worker.service.js';
@@ -31,7 +31,7 @@ import { BookletsController } from './presentation/booklets.controller.js';
     BookletsWorkerService,
     BookletPipelineService,
     { provide: BOOKLET_TRANSCRIBER, useClass: GeminiTranscriberAdapter },
-    { provide: BOOKLET_COMPARATOR, useClass: ArithmeticComparator },
+    { provide: BOOKLET_COMPARATOR, useClass: GeminiBookletEvaluatorAdapter },
     {
       provide: BOOKLET_PIPELINE_REPOSITORY,
       useClass: BookletPipelineSqliteRepository,

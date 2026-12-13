@@ -4,9 +4,9 @@ import {
   DatabaseService,
   runImmediateTransaction,
 } from '../../../database/database.service.js';
+import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
 import { readReferenceEntries } from '../../exams/application/reference-identity.js';
 import type { ReferenceExercise } from '../../exams/application/types/exams.types.js';
-import { exerciseKey } from '../application/arithmetic-comparator.js';
 import type {
   BookletPipelineRepository,
   PageStep,
@@ -131,7 +131,7 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
     const lastByExercise = new Map<string, number>();
     return pages.flatMap(({ numero: number, pasos_json }) =>
       (JSON.parse(pasos_json) as PageStep[]).map((input) => {
-        const key = exerciseKey(input.ejercicio);
+        const { key } = exerciseIdentity(input.ejercicio);
         const step = (lastByExercise.get(key) ?? 0) + 1;
         lastByExercise.set(key, step);
         return { ...input, pagina: number, paso: step };

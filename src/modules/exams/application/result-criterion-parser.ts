@@ -1,204 +1,68 @@
-import { parseExactScalar } from '../../../common/validation/exact-rational.js';
-import {
-  definedOnDomain,
-  parseAssignment,
-  parseDomain,
-  parseExponential,
-  parseRationalFunction,
-} from '../../../common/validation/exact-result-expression.js';
-import type { ResultCriterion, ResultTarget } from './types/exams.types.js';
+import type { ResultCriterion } from './types/exams.types.js';
+
+const MAX_EXPECTED_RESULT_LENGTH = 512;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isScalar(value: unknown): value is string {
+function isValidMaximum(value: unknown): value is number | null {
+  if (value === null) {
+    return true;
+  }
   return (
-    typeof value === 'string' &&
-    value.length <= 128 &&
-    parseExactScalar(value) !== undefined
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= 1000
   );
 }
 
-function parseTarget(value: unknown): ResultTarget | undefined {
-  if (!isRecord(value)) return;
-  const size = Object.keys(value).length;
-  if (value.tipo === 'VALOR' && size === 1) return { tipo: 'VALOR' };
-  if (value.tipo === 'EXPONENCIAL' && size === 1) return { tipo: 'EXPONENCIAL' };
-  if (
-    value.tipo === 'FUNCION_DOMINIO' &&
-    size === 3 &&
-    typeof value.expresion === 'string' &&
-    value.expresion.length <= 32 &&
-    typeof value.variable === 'string' &&
-    /^[a-zA-Z]$/u.test(value.variable)
-  ) {
-    const expression =
-      /^(?:[a-zA-Z]+\(([a-zA-Z])\)|[a-zA-Z]+\([a-zA-Z]+\(([a-zA-Z])\)\))$/u.exec(
-        value.expresion,
-      );
-    if ((expression?.[1] ?? expression?.[2]) === value.variable) {
-      return {
-        tipo: 'FUNCION_DOMINIO',
-        expresion: value.expresion,
-        variable: value.variable,
-      };
-    }
+export function parseResultCriterion(
+  value: unknown,
+): ResultCriterion | undefined {
+  if (!isRecord(value) || Object.keys(value).length !== 2) {
+    return undefined;
   }
-  if (
-    value.tipo === 'ASIGNACIONES' &&
-    size === 2 &&
-    Array.isArray(value.nombres) &&
-    value.nombres.length >= 2 &&
-    value.nombres.length <= 8 &&
-    new Set(value.nombres).size === value.nombres.length
-  ) {
-    const names: unknown[] = value.nombres;
-    if (
-      names.every(
-        (name): name is string =>
-          typeof name === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,15}$/u.test(name),
-      )
-    ) {
-      return { tipo: 'ASIGNACIONES', nombres: [...names].sort() };
-    }
+  if (typeof value.resultadoEsperado !== 'string') {
+    return undefined;
   }
-  if (value.tipo === 'DEMOSTRACION' && size === 2 && isScalar(value.valorEnunciado)) {
-    return { tipo: 'DEMOSTRACION', valorEnunciado: value.valorEnunciado.trim() };
+  const expected = value.resultadoEsperado.trim();
+  const expectedLength = Array.from(expected).length;
+  if (expectedLength < 1 || expectedLength > MAX_EXPECTED_RESULT_LENGTH) {
+    return undefined;
   }
-  if (
-    typeof value.nombre !== 'string' ||
-    !/^[a-zA-Z][a-zA-Z0-9]{0,15}$/u.test(value.nombre)
-  ) {
-    return;
-  }
-  if (value.tipo === 'VARIABLE' && size === 2) {
-    return { tipo: 'VARIABLE', nombre: value.nombre };
-  }
-  if (value.tipo === 'FUNCION' && size === 3 && isScalar(value.argumento)) {
-    return {
-      tipo: 'FUNCION',
-      nombre: value.nombre,
-      argumento: value.argumento.trim(),
-    };
-  }
-}
-
-function validExpected(target: ResultTarget, expected: string): boolean {
-  switch (target.tipo) {
-    case 'EXPONENCIAL':
-      return parseExponential(expected) !== undefined;
-    case 'FUNCION_DOMINIO': {
-      const parts = expected.split(';');
-      if (parts.length !== 2) return false;
-      const formula = parseRationalFunction(parts[0]!, target.variable);
-      const domain = parseDomain(parts[1]!);
-      return (
-        formula !== undefined &&
-        domain !== undefined &&
-        definedOnDomain(formula, domain)
-      );
-    }
-    case 'ASIGNACIONES': {
-      const names = expected
-        .split(';')
-        .map((part) => parseAssignment(part)?.name);
-      return (
-        names.length === target.nombres.length &&
-        target.nombres.every((name) => names.includes(name))
-      );
-    }
-    case 'DEMOSTRACION':
-      return expected.length > 0;
-    default:
-      return isScalar(expected);
-  }
-}
-
-export function parseResultCriterion(value: unknown): ResultCriterion | undefined {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 3 ||
-    typeof value.resultadoEsperado !== 'string' ||
-    value.resultadoEsperado.length > 128
-  ) {
-    return;
-  }
-  const target = parseTarget(value.objetivo);
-  const maximum = value.puntajeMaximo;
-  if (
-    !target ||
-    !validExpected(target, value.resultadoEsperado.trim()) ||
-    (maximum !== null &&
-      (typeof maximum !== 'number' ||
-        !Number.isFinite(maximum) ||
-        maximum <= 0 ||
-        maximum > 1000))
-  ) {
-    return;
+  if (!isValidMaximum(value.puntajeMaximo)) {
+    return undefined;
   }
   return {
-    objetivo: target,
-    resultadoEsperado: value.resultadoEsperado.trim(),
-    puntajeMaximo: maximum,
+    resultadoEsperado: expected,
+    puntajeMaximo: value.puntajeMaximo,
   };
-}
-
-function projectFlatTarget(raw: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(raw) || typeof raw.tipo !== 'string') return;
-  const tipo = raw.tipo.trim().toUpperCase();
-  switch (tipo) {
-    case 'VALOR':
-    case 'EXPONENCIAL':
-      return { tipo };
-    case 'VARIABLE':
-      return typeof raw.nombre === 'string'
-        ? { tipo, nombre: raw.nombre.trim() }
-        : undefined;
-    case 'FUNCION':
-      return typeof raw.nombre === 'string' && typeof raw.argumento === 'string'
-        ? { tipo, nombre: raw.nombre.trim(), argumento: raw.argumento.trim() }
-        : undefined;
-    case 'FUNCION_DOMINIO':
-      return typeof raw.expresion === 'string' && typeof raw.variable === 'string'
-        ? {
-            tipo,
-            expresion: raw.expresion.trim(),
-            variable: raw.variable.trim(),
-          }
-        : undefined;
-    case 'ASIGNACIONES':
-      return Array.isArray(raw.nombres)
-        ? {
-            tipo,
-            nombres: raw.nombres.map((n) =>
-              typeof n === 'string' ? n.trim() : n,
-            ),
-          }
-        : undefined;
-    case 'DEMOSTRACION':
-      return typeof raw.valorEnunciado === 'string'
-        ? { tipo, valorEnunciado: raw.valorEnunciado.trim() }
-        : undefined;
-    default:
-      return undefined;
-  }
 }
 
 export function parseProposedResultCriterion(
   value: unknown,
 ): ResultCriterion | undefined {
-  if (!isRecord(value)) return;
-  const objetivo = projectFlatTarget(value.objetivo);
-  if (!objetivo) return;
+  if (!isRecord(value) || typeof value.resultadoEsperado !== 'string') {
+    return undefined;
+  }
   const rawMax = value.puntajeMaximo;
   const puntajeMaximo =
-    typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0 && rawMax <= 1000
+    typeof rawMax === 'number' &&
+    Number.isFinite(rawMax) &&
+    rawMax > 0 &&
+    rawMax <= 1000
       ? Math.round(rawMax * 100) / 100
       : null;
   return parseResultCriterion({
-    objetivo,
     resultadoEsperado: value.resultadoEsperado,
     puntajeMaximo,
   });
+}
+
+export function normalizeStoredResultCriterion(
+  value: unknown,
+): ResultCriterion | null {
+  return parseProposedResultCriterion(value) ?? null;
 }

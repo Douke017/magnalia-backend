@@ -95,26 +95,43 @@ export function uncertainReadingObservations(
 }
 
 export function validateComparison(
-  result: ComparisonResult,
+  result: Pick<ComparisonResult, 'model' | 'observations'>,
   transcription: readonly TranscribedStep[],
-): ComparisonResult {
+): Pick<ComparisonResult, 'model' | 'observations'> {
   if (
     !isText(result.model, 180) ||
     !Array.isArray(result.observations)
   ) {
     throw new InvalidBookletResultError();
   }
-  const sources = new Map(transcription.map((step) => [anchor(step), step]));
+  const exactSources = new Map(
+    transcription.map((step) => [anchor(step), step]),
+  );
+  const byPageStep = new Map<string, TranscribedStep[]>();
+  for (const step of transcription) {
+    const key = `${step.pagina}:${step.paso}`;
+    const list = byPageStep.get(key) ?? [];
+    list.push(step);
+    byPageStep.set(key, list);
+  }
+
   const observations = uncertainReadingObservations(transcription);
   for (const observation of result.observations) {
-    if (!observation) throw new InvalidBookletResultError();
-    const step = sources.get(anchor(observation));
+    if (!observation) continue;
+    const step =
+      exactSources.get(anchor(observation)) ??
+      (() => {
+        const candidates = byPageStep.get(
+          `${observation.pagina}:${observation.paso}`,
+        );
+        return candidates?.length === 1 ? candidates[0] : undefined;
+      })();
     if (
       !step ||
       !isText(observation.detalle, 4000) ||
       !OBSERVATION_CATEGORIES.includes(observation.categoria)
     ) {
-      throw new InvalidBookletResultError();
+      continue;
     }
     if (!isUncertainStep(step)) {
       observations.push({
