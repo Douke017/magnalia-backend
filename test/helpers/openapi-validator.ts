@@ -153,7 +153,7 @@ function validateValue(
       return;
     }
     const textValue: string = value;
-    if (schema.format === 'uuid' && !isValidUuid(textValue)) {
+    if (schema.format === 'uuid' && !isValidUuid(value)) {
       errors.push(
         `${pathLabel}: se esperaba formato uuid y se recibio "${textValue}".`,
       );
