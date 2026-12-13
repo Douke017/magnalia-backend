@@ -81,7 +81,7 @@ function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[]
       card.status = item.estado;
       card.points = item.puntos;
       card.maximum = item.puntajeMaximo;
-      card.reason = item.motivo ? latexToRichTypst(item.motivo) : null;
+      card.reason = item.motivo ? latexToRichTypst(item.motivo, 'prose') : null;
       card.readFormula =
         item.resultadoLeido === null ? null : latexToRichTypst(item.resultadoLeido);
       card.expectedFormula =
@@ -99,15 +99,16 @@ function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[]
 
   for (const obs of input.observations) {
     const card = ensureCard(obs.ejercicio);
+    const renderedDetail = latexToRichTypst(obs.detalle, 'prose');
     const alreadyDuplicate = card.observations.some(
       (existing) =>
         existing.category === obs.categoria &&
-        JSON.stringify(existing.detail) === JSON.stringify(latexToRichTypst(obs.detalle)),
+        JSON.stringify(existing.detail) === JSON.stringify(renderedDetail),
     );
     if (!alreadyDuplicate) {
       card.observations.push({
         category: obs.categoria,
-        detail: latexToRichTypst(obs.detalle),
+        detail: renderedDetail,
       });
     }
   }

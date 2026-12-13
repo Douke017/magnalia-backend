@@ -88,6 +88,12 @@ describe('Formula conversion for Typst', () => {
         { kind: 'prose', value: '.' },
       ],
     });
+    expect(
+      latexToRichTypst('La función compuesta coincide con el resultado esperado.', 'prose'),
+    ).toEqual({
+      kind: 'literal',
+      value: 'La función compuesta coincide con el resultado esperado.',
+    });
   });
 
   it.each([

@@ -74,6 +74,10 @@
       t: if sup != none { formula-parts(sup) },
       b: if sub != none { formula-parts(sub) },
     )
+  } else if (part.kind == "cases") {
+    math.cases(
+      ..part.rows.map(row => row.map(formula-parts).join([, #h(0.6em)])),
+    )
   } else {
     math.mat(
       delim: part.delimiter,
@@ -258,7 +262,7 @@
     #let m = status-meta(ex.status)
     #block(
       width: 100%,
-      breakable: true,
+      breakable: ex.procedure.len() > 8,
       fill: white,
       stroke: (left: 3.5pt + m.border, rest: 0.6pt + border-subtle),
       radius: 5pt,

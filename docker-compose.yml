@@ -78,6 +78,24 @@ services:
       - magnalia_sqlite_data:/data
     restart: unless-stopped
 
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    depends_on:
+      - api
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Define API_DOMAIN para habilitar TLS automático}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - magnalia_caddy_data:/data
+      - magnalia_caddy_config:/config
+    restart: unless-stopped
+
 volumes:
   magnalia_minio_data:
   magnalia_sqlite_data:
+  magnalia_caddy_data:
+  magnalia_caddy_config:

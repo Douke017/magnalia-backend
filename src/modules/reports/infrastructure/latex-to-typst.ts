@@ -5,7 +5,8 @@ export type Formula =
   | { kind: 'group' | 'delimited'; value: Formula[] }
   | { kind: 'accent'; accent: 'overline' | 'hat' | 'vec' | 'bar'; value: Formula[] }
   | { kind: 'scripts'; base: Formula; sub?: Formula[]; sup?: Formula[] }
-  | { kind: 'matrix'; delimiter: string | null; rows: Formula[][][] };
+  | { kind: 'matrix'; delimiter: string | null; rows: Formula[][][] }
+  | { kind: 'cases'; rows: Formula[][][] };
 
 export type TypstFormula =
   | { kind: 'math'; items: Formula[] }
@@ -302,7 +303,10 @@ export function latexToTypst(latex: string): TypstFormula {
   }
 }
 
-export function latexToRichTypst(source: string): RichContent {
+export function latexToRichTypst(
+  source: string,
+  defaultMode: 'math' | 'prose' = 'math',
+): RichContent {
   const trimmed = source.trim();
   if (!trimmed) return { kind: 'literal', value: '' };
 
@@ -310,6 +314,12 @@ export function latexToRichTypst(source: string): RichContent {
   const matches = [...trimmed.matchAll(pattern)];
 
   if (matches.length === 0) {
+    if (
+      defaultMode === 'prose' ||
+      (!/[\\$^_{}=]/u.test(trimmed) && /\p{L}{2,}\s+\p{L}{2,}/u.test(trimmed))
+    ) {
+      return { kind: 'literal', value: trimmed };
+    }
     return latexToTypst(trimmed);
   }
 
@@ -564,6 +574,9 @@ class LatexParser {
       if (!flexible && row.length !== rows[0]!.length) throw new SyntaxError();
       if (this.consume('\\end')) {
         if (this.readGroupLiteral() !== environment) throw new SyntaxError();
+        if (environment === 'cases') {
+          return { kind: 'cases', rows };
+        }
         if (flexible) {
           const maxCols = Math.max(...rows.map((r) => r.length));
           for (const r of rows) {
@@ -577,6 +590,9 @@ class LatexParser {
       if (flexible && this.source.startsWith('\\end', this.position)) {
         this.consume('\\end');
         if (this.readGroupLiteral() !== environment) throw new SyntaxError();
+        if (environment === 'cases') {
+          return { kind: 'cases', rows };
+        }
         const maxCols = Math.max(...rows.map((r) => r.length));
         for (const r of rows) {
           while (r.length < maxCols) r.push([]);

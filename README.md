@@ -5,9 +5,9 @@ API REST y trabajador asíncrono en NestJS + TypeScript + SQLite WAL + S3/MinIO 
 ## Arquitectura (12-Factor)
 
 - **API HTTP (`dist/main.js`):** autenticación Google OpenID Connect, gestión de paralelos, elementos de competencia, nómina CSV/XLSX, exámenes, referencias versionadas, seguimiento por SSE, recepción de cuadernillos y descarga privada de informes PDF (`GET /api/health` para healthchecks).
-- **Trabajador asíncrono (`dist/worker.main.js`):** resolución de referencia, transcripción de páginas manuscritas vía Gemini API, evaluación determinista de resultados, comparación por pasos y compilación PDF con Typst `0.15.1`.
+- **Trabajador asíncrono (`dist/worker.main.js`):** resolución de referencia, transcripción de páginas manuscritas vía Gemini API, evaluación de resultados por modelo sobre contexto cerrado con validación determinista de integridad y compilación PDF con Typst `0.15.1`.
 - **Almacenamiento privado (`S3ObjectStorageAdapter`):** compatible con Amazon S3 y MinIO.
-- **Contrato OpenAPI `0.5.0`:** publicado en `contracts/openapi.json` (`25` operaciones).
+- **Contrato OpenAPI `0.6.0`:** publicado en `contracts/openapi.json` (`25` operaciones).
 
 ## Requisitos
 
@@ -48,6 +48,9 @@ npm run worker:start   # terminal 2 (Worker)
 
 # Stack completo en Docker Compose (MinIO + migrate + API + Worker)
 docker compose --profile app up -d --build
+
+# Producción con HTTPS automático (Caddy + Let's Encrypt, ideal para proxy de AWS Amplify)
+API_DOMAIN=api.tu-dominio.com docker compose --profile app --profile tls up -d --build
 
 # Despliegue en Docker Swarm
 docker stack deploy -c docker-stack.yml magnalia
