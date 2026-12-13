@@ -3,6 +3,7 @@ import type { StatementMimeType } from '../../../../common/validation/file-magic
 import type {
   ReferenceExercise,
   ReferenceStep,
+  ResultCriterion,
   StatementDownloadMetadata,
   ExamDetail,
   ExamSummary,
@@ -80,13 +81,14 @@ export interface ConfirmReferenceInput {
   readonly key: string;
   readonly fingerprint: string;
   readonly steps: readonly ReferenceStep[];
+  readonly criterion?: ResultCriterion | null;
   readonly nowIso: string;
 }
 
 export type ConfirmReferenceResult =
   | { readonly kind: 'confirmed'; readonly exam: ExamDetail }
   | { readonly kind: 'stale'; readonly versionId: string }
-  | { readonly kind: 'missing' | 'unavailable' | 'key_reused' };
+  | { readonly kind: 'missing' | 'unavailable' | 'key_reused' | 'grouping_exercise' };
 
 export type ExamEvent =
   | { readonly tipo: 'referencia'; readonly examenId: string; readonly cambio: 'estado' | 'version' }

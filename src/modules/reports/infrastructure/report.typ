@@ -59,10 +59,65 @@
 *Estudiante:* #data.student.name (#data.student.email) \
 *Versión del cuadernillo:* #data.version
 
+#if data.at("referenceVersion", default: none) != none [
+  *Versión de referencia:* #data.referenceVersion
+]
+
 #if data.estimatedScore == none or data.exam.maximumScore == none [
   *Estimación orientativa: pendiente / no emitida (requiere revisión docente)*
 ] else [
   *Estimación orientativa:* #data.estimatedScore / #data.exam.maximumScore
+]
+
+#if data.assessment != none [
+  #let score = data.assessment
+  #let statuses = (
+    CORRECTO: "Correcto",
+    INCORRECTO: "Incorrecto",
+    INCONCLUSO: "Inconcluso",
+    PENDIENTE: "Pendiente",
+  )
+  #let points(value) = if value == none [Pendiente] else [#value]
+
+  = Valoración por resultado
+  #if score.subtotal == none [
+    *Subtotal de ítems valorados:* Pendiente
+  ] else [
+    *Subtotal de ítems valorados:* #score.subtotal.puntos / #score.subtotal.puntajeMaximo
+  ]
+
+  #if score.items.len() == 0 [Sin ítems calificables registrados.] else {
+    table(
+      columns: (2fr, 1.2fr, 0.8fr, 0.8fr),
+      align: (left, left, right, right),
+      table.header(repeat: true, [*Ejercicio o inciso*], [*Estado*], [*Puntos*], [*Máximo*]),
+      ..score.items.map(item => (
+        [#item.ejercicio],
+        [#statuses.at(item.estado)],
+        points(item.puntos),
+        points(item.puntajeMaximo),
+      )).flatten(),
+    )
+  }
+
+  #for item in score.items [
+    *#item.ejercicio · #statuses.at(item.estado)*
+    #linebreak()
+    #item.motivo
+    #if item.evidencia != none [ · Página #item.evidencia.pagina, paso #item.evidencia.paso.]
+    #if item.evidencia != none and item.evidencia.at("ejercicio", default: none) != none [
+      Etiqueta transcrita: #item.evidencia.ejercicio.
+    ]
+    #parbreak()
+    #if item.readFormula != none [
+      *Resultado leído:* #formula(item.readFormula)
+      #parbreak()
+    ]
+    #if item.expectedFormula != none [
+      *Resultado esperado:* #formula(item.expectedFormula)
+      #parbreak()
+    ]
+  ]
 ]
 
 #for issue in data.issues [

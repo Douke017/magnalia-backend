@@ -31,10 +31,8 @@ describe('Booklet arithmetic comparison', () => {
         transcription('1 / 0 = 2', 5),
         transcription('x = y + z', 6),
       ],
-      maximumScore: 100,
     });
 
-    expect(result.estimatedScore).toBeNull();
     expect(
       result.observations.map(({ pagina: page, paso: step, categoria: category }) => [
         page,
@@ -66,11 +64,9 @@ describe('Exercise-to-reference matching', () => {
         ...transcription(`${value}=${value - 1}+1`, index + 1),
         ejercicio: exercise,
       })),
-      maximumScore: 20,
     });
 
     expect(result.observations).toEqual([]);
-    expect(result.estimatedScore).toBeNull();
   });
 
   it('distinguishes method review, a missing reference, and an ambiguous match', async () => {
@@ -86,7 +82,6 @@ describe('Exercise-to-reference matching', () => {
         { ...transcription('4=4', 3), ejercicio: '4' },
         { ...transcription('3=4', 4), latex: null, lectura: 'DUDOSA' },
       ],
-      maximumScore: 20,
     });
 
     expect(result.observations).toEqual([
@@ -106,6 +101,5 @@ describe('Exercise-to-reference matching', () => {
         detalle: expect.stringContaining('más de un ejercicio'),
       }),
     ]);
-    expect(result.estimatedScore).toBeNull();
   });
 });

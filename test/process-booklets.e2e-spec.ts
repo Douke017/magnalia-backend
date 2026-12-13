@@ -1649,7 +1649,7 @@ describe('Phase 1 durable booklet intake and queue recovery', () => {
       // 2. Run the full migrator to apply migrations after 008.
       const upgraded = runMigrations(db, REGISTERED_MIGRATIONS);
       expect(upgraded).toEqual({
-        applied: ['009', '010', '011', '012'],
+        applied: ['009', '010', '011', '012', '013'],
         skipped: ['001', '002', '003', '004', '005', '006', '007', '008'],
       });
     } finally {

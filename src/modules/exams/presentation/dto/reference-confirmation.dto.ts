@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import { HttpException } from '@nestjs/common';
 import { isValidUuid } from '../../../../common/validation/uuid.js';
 import { ReferenceStepDto } from './exams.dto.js';
+import type { ResultCriterion } from '../../application/types/exams.types.js';
+import { parseResultCriterion, resultCriterionSchema } from './reference-criterion.schema.js';
 
 const MAX_STEPS = 100;
 const MAX_TOTAL_CHARACTERS = 32_000;
@@ -17,6 +19,9 @@ export class ReferenceConfirmationDto {
   @ApiProperty({ type: [ReferenceStepDto], minItems: 1, maxItems: MAX_STEPS,
     description: 'Pasos consecutivos desde 1, en orden de envío, con hasta 32000 caracteres en total.' })
   pasos: ReferenceStepDto[];
+
+  @ApiProperty({ ...resultCriterionSchema, selfRequired: false })
+  criterioResultado?: ResultCriterion | null;
 }
 
 @ApiSchema({ name: 'ConflictoConfirmacionReferencia' })
@@ -61,7 +66,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function parseReferenceConfirmation(value: unknown): ReferenceConfirmationDto {
-  if (!isRecord(value) || Object.keys(value).length !== 3 ||
+  if (!isRecord(value) || Object.keys(value).some((key) =>
+        !['ejercicioId', 'referenciaVersionBase', 'pasos', 'criterioResultado'].includes(key)) ||
       !isValidUuid(value.ejercicioId) || !isValidUuid(value.referenciaVersionBase) ||
       !Array.isArray(value.pasos) || value.pasos.length < 1 || value.pasos.length > MAX_STEPS) {
     return invalid('Envíe el ejercicio, la versión base y entre 1 y 100 pasos.');
@@ -81,9 +87,15 @@ export function parseReferenceConfirmation(value: unknown): ReferenceConfirmatio
     }
     return { numero: number, latex: step.latex };
   });
+  const criterion = value.criterioResultado === null
+    ? null : parseResultCriterion(value.criterioResultado);
+  if ('criterioResultado' in value && criterion === undefined) {
+    return invalid('El criterio requiere un objetivo permitido, un resultado en el formato del objetivo y un máximo válido o nulo.');
+  }
   return {
     ejercicioId: value.ejercicioId.toLowerCase(),
     referenciaVersionBase: value.referenciaVersionBase.toLowerCase(),
     pasos: steps,
+    ...(criterion === undefined ? {} : { criterioResultado: criterion }),
   };
 }

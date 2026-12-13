@@ -16,6 +16,8 @@ import {
 } from '../../../../common/constants/app.constants.js';
 import { ProcessingIssueDto } from '../../../../common/dto/processing-issue.dto.js';
 import { UUID_REGEX } from '../../../../common/validation/uuid.js';
+import type { ResultCriterion } from '../../application/types/exams.types.js';
+import { resultCriterionSchema } from './reference-criterion.schema.js';
 
 const STRICT_DECIMAL_REGEX = /^[+-]?\d+(\.\d+)?$/;
 
@@ -110,6 +112,9 @@ export class ReferenceStepDto {
 
 @ApiSchema({ name: 'EjercicioReferencia' })
 export class ReferenceExerciseDto {
+  @ApiProperty({ ...resultCriterionSchema, selfRequired: true })
+  criterioResultado: ResultCriterion | null;
+
   @ApiProperty({ type: String, format: 'uuid' })
   ejercicioId: string;
 

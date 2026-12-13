@@ -109,13 +109,24 @@ describe('Typst CLI compiler', () => {
 
   const typst = process.env['TEST_TYPST_BIN'];
 
-  it.runIf(Boolean(typst)).each([0, null])(
-    'compiles with real Typst and estimate %s',
-    async (estimatedScore) => {
+  it.runIf(Boolean(typst)).each([
+    { estimatedScore: 0, assessment: { puntajeMaximo: 10 }, scenario: 'a persisted zero' },
+    { estimatedScore: null, assessment: { puntajeMaximo: null }, scenario: 'a persisted absent scale' },
+    { estimatedScore: null, assessment: null, scenario: 'a historical report without assessment' },
+  ])(
+    'compiles with real Typst for $scenario',
+    async ({ estimatedScore, assessment }) => {
       const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
       const output = await compiler.generate({
         ...input,
-        estimatedScore: estimatedScore,
+        estimatedScore,
+        assessment: assessment && {
+          referenciaVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1',
+          cuadernilloVersion: input.version,
+          puntajeMaximo: assessment.puntajeMaximo,
+          items: [],
+          subtotal: null,
+        },
         issues:
           estimatedScore === null
             ? [

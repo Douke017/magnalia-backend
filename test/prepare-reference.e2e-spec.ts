@@ -763,6 +763,7 @@ describe('Phase 1 private exam statements and LaTeX reference solutions', () => 
     expect(readyDetail.body.referencia).toEqual([
       {
         ejercicio: 'Ejercicio 1',
+        criterioResultado: null,
         ejercicioId: expect.any(String),
         claveEjercicio: '1',
         clavePadre: null,

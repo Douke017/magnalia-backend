@@ -112,6 +112,7 @@ export class ExamsService {
   confirmReference(input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>): ConfirmReferenceResult {
     const fingerprint = createHash('sha256').update(JSON.stringify([
       input.exerciseId, input.baseVersionId, input.steps,
+      ...(input.criterion === undefined ? [] : [input.criterion]),
     ])).digest('hex');
     return this.repository.confirmReference({
       ...input, fingerprint, nowIso: new Date().toISOString(),

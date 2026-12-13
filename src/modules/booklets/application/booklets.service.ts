@@ -53,6 +53,7 @@ function buildPageFingerprint(
   examId: string,
   enrollmentId: string,
   pages: readonly InspectedPage[],
+  completePages: boolean,
 ): string {
   return createHash('sha256')
     .update(
@@ -65,6 +66,7 @@ function buildPageFingerprint(
           p.sizeBytes,
           p.sha256,
         ]),
+        ...(completePages ? { hojasCompletas: true } : {}),
       }),
     )
     .digest('hex');
@@ -75,6 +77,7 @@ function buildRequestFingerprint(
   examId: string,
   enrollmentId: string,
   pages: readonly InspectedPage[],
+  completePages: boolean,
 ): string {
   return createHash('sha256')
     .update(
@@ -88,6 +91,7 @@ function buildRequestFingerprint(
           p.sizeBytes,
           p.sha256,
         ]),
+        ...(completePages ? { hojasCompletas: true } : {}),
       }),
     )
     .digest('hex');
@@ -260,6 +264,7 @@ export class BookletsService {
       examId,
       enrollmentId,
       inspectedPages,
+      input.completePages === true,
     );
 
     const existingHit = this.repository.findIdempotencyBooklet(
@@ -287,6 +292,7 @@ export class BookletsService {
       examId,
       enrollmentId,
       inspectedPages,
+      input.completePages === true,
     );
 
     const fastDedup = this.repository.linkIdempotencyToDeduplicatedBooklet({
@@ -387,6 +393,7 @@ export class BookletsService {
         idempotencyKey,
         requestFingerprint,
         pageFingerprint,
+        completePages: input.completePages === true,
         bookletId,
         jobId,
         pages: confirmedPages,

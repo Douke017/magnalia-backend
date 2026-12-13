@@ -191,7 +191,7 @@ class LatexParser {
     const character = this.source[this.position++];
     if (
       !character ||
-      !/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|'-]$/u.test(character)
+      !/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|/'-]$/u.test(character)
     ) {
       throw new SyntaxError();
     }

@@ -265,6 +265,7 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
       ejercicioId: exercise.ejercicioId,
       claveEjercicio: exercise.claveEjercicio,
       clavePadre: exercise.clavePadre,
+      criterioResultado: exercise.criterioResultado,
       pasos: exercise.pasos.map((step) => ({
         numero: step.numero,
         latex: step.latex,
@@ -319,6 +320,7 @@ export class ExamsController implements OnApplicationShutdown {
       const result = this.examsService.confirmReference({
         teacherId: teacher.id, sectionId, examId, key: key.toLowerCase(),
         exerciseId: body.ejercicioId, baseVersionId: body.referenciaVersionBase, steps: body.pasos,
+        criterion: body.criterioResultado,
       });
       switch (result.kind) {
         case 'confirmed':
@@ -326,6 +328,9 @@ export class ExamsController implements OnApplicationShutdown {
           return mapDetailDto(result.exam);
         case 'missing':
           throw new ExamNotFoundError();
+        case 'grouping_exercise':
+          throw buildApiErrorException(400, 'SOLICITUD_INVALIDA',
+            'Confirme el criterio en los incisos. El ejercicio que los agrupa no admite un criterio de puntaje.');
         case 'key_reused':
           throw new IdempotencyKeyReusedError();
         case 'unavailable':

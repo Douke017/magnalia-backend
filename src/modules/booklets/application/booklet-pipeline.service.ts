@@ -24,9 +24,10 @@ import {
 } from './ports/booklets-repository.port.js';
 import {
   uncertainReadingObservations,
-  validateComparison,
   validatePage,
 } from './pipeline-validation.js';
+import { compareBookletSteps, numberExerciseSteps } from './booklet-step-identity.js';
+import { assessBookletResults } from './result-assessment.js';
 
 type StageResult = 'CONSOLIDADO' | 'DESCARTADO' | 'REQUIERE_REVISION';
 
@@ -60,7 +61,7 @@ export class BookletPipelineService {
       case 'TRANSCRIBIENDO':
         return this.transcribe(lease, lostLease);
       case 'COMPARANDO': {
-        const { referenceId, report } = this.repository.getInput(
+        const { referenceId, completePages, referenceEntries, report } = this.repository.getInput(
           lease.bookletId,
         );
         const {
@@ -68,15 +69,19 @@ export class BookletPipelineService {
           reference,
           exam: { maximumScore },
         } = report;
-        const result = validateComparison(
-          await this.comparator.compare({
-            reference,
-            transcription,
-            maximumScore,
-          }),
-          transcription,
-          maximumScore,
-        );
+        const comparison = await compareBookletSteps(this.comparator, { reference, transcription });
+        const { assessment, total } = assessBookletResults({
+          reference: referenceEntries, transcription, referenceId, version: report.version, maximum: maximumScore, completePages,
+        });
+        const verifiedClosings = assessment.items.flatMap(({ estado, evidencia, ejercicio }) =>
+          estado === 'CORRECTO' && evidencia
+            ? [{ ejercicio: evidencia.ejercicio ?? ejercicio, pagina: evidencia.pagina, paso: evidencia.paso }]
+            : []);
+        const observations = comparison.observations.filter((observation) =>
+          observation.categoria !== 'PROCEDIMIENTO_POR_REVISAR' ||
+          !verifiedClosings.some(({ ejercicio, pagina, paso }) =>
+            observation.ejercicio === ejercicio && observation.pagina === pagina && observation.paso === paso));
+        const result = { ...comparison, observations, assessment, estimatedScore: total };
         return !lostLease() &&
           this.repository.finalizeComparison(
             lease,
@@ -145,9 +150,7 @@ export class BookletPipelineService {
     }
 
     if (lostLease()) return 'DESCARTADO';
-    const transcription = this.repository.getTranscription(
-      lease.bookletId,
-    );
+    const transcription = numberExerciseSteps(this.repository.getTranscription(lease.bookletId));
     const nowIso = new Date().toISOString();
     if (!transcription.some((step) => step.lectura === 'LEGIBLE')) {
       return this.jobs.markBookletJobForReview({

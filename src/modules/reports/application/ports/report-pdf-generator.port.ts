@@ -1,6 +1,7 @@
 import type {
   BookletIssue,
   Phase1Observation,
+  ResultAssessment,
   TranscribedStep,
 } from '../../../booklets/application/types/booklets.types.js';
 import type { ReferenceExercise } from '../../../exams/application/types/exams.types.js';
@@ -28,6 +29,8 @@ export interface GenerateReportPdfInput {
   readonly transcription: readonly TranscribedStep[];
   readonly observations: readonly Phase1Observation[];
   readonly estimatedScore: number | null;
+  readonly assessment?: ResultAssessment | null;
+  readonly referenceVersion?: string;
   readonly issues: readonly BookletIssue[];
 }
 

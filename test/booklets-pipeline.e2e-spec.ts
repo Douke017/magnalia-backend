@@ -42,7 +42,10 @@ import {
 import { REFERENCE_SOLVER_PORT } from '../src/modules/exams/application/ports/reference-solver.port.js';
 import { ReferenceWorkerService } from '../src/modules/exams/application/reference-worker.service.js';
 import { ExamsSqliteRepository } from '../src/modules/exams/infrastructure/exams.sqlite.repository.js';
+import type { ReferenceExercise, ResultCriterion } from '../src/modules/exams/application/types/exams.types.js';
+import type { PageStep } from '../src/modules/booklets/application/ports/booklet-pipeline.port.js';
 import { REPORT_PDF_GENERATOR_PORT } from '../src/modules/reports/application/ports/report-pdf-generator.port.js';
+import { TypstCliCompilerAdapter } from '../src/modules/reports/infrastructure/typst-cli-compiler.adapter.js';
 import { OBJECT_STORAGE_PORT } from '../src/storage/object-storage.port.js';
 import { ControlledComparison } from './doubles/controlled-comparison.js';
 import { ControlledIdentityProvider } from './doubles/controlled-identity-provider.js';
@@ -67,6 +70,7 @@ const pdf = Buffer.from(
 );
 const png = (marker: number) =>
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, marker]);
+const localReplay = process.env['TEST_ANONYMIZED_BOOKLET_REPLAY'];
 
 function signal() {
   let resolve!: () => void;
@@ -205,7 +209,7 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     const examId = await createExam(agent, maximum);
     const booklet = await uploadBooklet(agent, examId, pages);
     if (migrate) {
-      expect(runMigrations(db).applied).toEqual(['010', '011', '012']);
+      expect(runMigrations(db).applied).toEqual(['010', '011', '012', '013']);
       expect(db.pragma('foreign_key_check')).toEqual([]);
     }
     return booklet;
@@ -226,6 +230,113 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
       await app!.get(ReferenceWorkerService).processNextJob(),
     ).toMatchObject({ finalStatus: 'LISTA' });
   }
+
+  it.skipIf(!localReplay)('replays an anonymized booklet with a checked transcription and real Typst', async () => {
+    const directory = resolve(localReplay!);
+    const input = JSON.parse(readFileSync(join(directory, 'replay.json'), 'utf8')) as {
+      maximum: number;
+      reference: ReferenceExercise[];
+      criteria: Record<string, ResultCriterion>;
+      transcription: PageStep[][];
+      expected: {
+        total: number | null;
+        subtotal?: { puntos: number; puntajeMaximo: number };
+        points: Record<string, number | null>;
+      };
+    };
+    const typst = process.env['TEST_TYPST_BIN'];
+    expect(typst).toBeTruthy();
+    expect(runMigrations(db).applied).toEqual(['010', '011', '012', '013']);
+    await app!.close();
+    app = await mount(true);
+    db.prepare('UPDATE persona SET nombre_completo = ?, correo_universitario = ? WHERE id = ?')
+      .run('Identidad de prueba', 'estudiante@example.invalid', SEED_IDS.people.studentWithoutAccess);
+    const actualCompiler = new TypstCliCompilerAdapter(typst!);
+    vi.spyOn(compiler, 'generate').mockImplementation(async (report) => {
+      compiler.calls.push(report);
+      return actualCompiler.generate(report);
+    });
+    const agent = await login(app);
+    const created = await agent.post(exams).set('Idempotency-Key', randomUUID())
+      .field('elementoId', item).field('titulo', 'Cuadernillo anonimizado de aceptación')
+      .field('puntajeMaximo', String(input.maximum))
+      .attach('archivo', join(directory, 'enunciado.pdf')).expect(202);
+    const examPath = exams + '/' + String(created.body.id);
+    solver.enqueue({ kind: 'COMPLETA', ejercicios: input.reference });
+    expect(await app.get(ReferenceWorkerService).processNextJob()).toMatchObject({ finalStatus: 'LISTA' });
+    let exam = (await agent.get(examPath).expect(200)).body;
+    for (const exercise of exam.referencia as (ReferenceExercise & { ejercicioId: string })[]) {
+      const criterion = input.criteria[exercise.ejercicio];
+      expect(criterion).toBeDefined();
+      exam = (await agent.post(examPath + '/referencia/confirmaciones').set('Idempotency-Key', randomUUID())
+        .send({ ejercicioId: exercise.ejercicioId, referenciaVersionBase: exam.referenciaVersion,
+          pasos: exercise.pasos, criterioResultado: criterion }).expect(201)).body;
+    }
+
+    const upload = agent.post(examPath + '/cuadernillos').set('Idempotency-Key', randomUUID())
+      .field('inscripcionId', enrollment).field('hojasCompletas', 'true');
+    const pages = input.transcription.map((steps, index) => ({
+      steps, bytes: readFileSync(join(directory, 'hoja-' + String(index + 1) + '.png')),
+    }));
+    vi.spyOn(transcriber, 'transcribe').mockImplementation(async ({ bytes }) => {
+      const page = pages.find((candidate) => candidate.bytes.equals(bytes));
+      if (!page) throw new Error('Unexpected page in the anonymized replay.');
+      return { model: 'transcripcion-local-cotejada', steps: page.steps };
+    });
+    for (const [index, { bytes }] of pages.entries()) {
+      upload.attach('paginas', bytes,
+        { filename: 'hoja-' + String(index + 1) + '.png', contentType: 'image/png' });
+    }
+    const received = await upload.expect(202);
+    const path = String(received.headers['location']);
+    for (let index = 0; index < 3; index++) {
+      expect(await worker().processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+    }
+    const detail = await agent.get(path).expect(200);
+    expect(validateResponseAgainstOpenApi({
+      doc: publishedContract, method: 'get', routePath: template, statusCode: 200, body: detail.body,
+    })).toEqual([]);
+    const { valoracionPorResultado: assessment, puntajeEstimado, puntajeMaximo, referenciaComparada, version, estado } = detail.body;
+    const stored = db.prepare(
+      'SELECT referencia_comparada_id, version_cuadernillo_comparada, valoracion_resultado_json, puntaje_estimado FROM cuadernillo WHERE id = ?',
+    ).get(received.body.id) as {
+      referencia_comparada_id: string;
+      version_cuadernillo_comparada: number;
+      valoracion_resultado_json: string;
+      puntaje_estimado: number | null;
+    };
+    expect(stored.referencia_comparada_id).toBe(exam.referenciaVersion);
+    expect(stored.version_cuadernillo_comparada).toBe(version);
+    expect(stored.puntaje_estimado).toBe(puntajeEstimado);
+    expect(JSON.parse(stored.valoracion_resultado_json)).toEqual(assessment);
+    const evidence = { assessment, puntajeEstimado, puntajeMaximo, version, estado,
+      referenciaVersion: referenciaComparada?.referenciaVersion, hojasCompletas: detail.body.hojasCompletas,
+      informeDisponible: detail.body.informeDisponible };
+    writeFileSync(join(directory, 'detalle-anonimizado.json'), JSON.stringify(evidence, null, 2));
+    const report = await agent.get(path + '/informe').expect(200).expect('Content-Type', /application\/pdf/u);
+    writeFileSync(join(directory, 'informe.pdf'), report.body as Buffer);
+    expect(detail.body).toMatchObject({
+      hojasCompletas: true, informeDisponible: true, puntajeEstimado: input.expected.total,
+      puntajeMaximo: input.maximum,
+      referenciaComparada: { referenciaVersion: exam.referenciaVersion, cuadernilloVersion: version },
+      valoracionPorResultado: { referenciaVersion: exam.referenciaVersion, cuadernilloVersion: version,
+        subtotal: input.expected.subtotal ?? { puntos: input.expected.total, puntajeMaximo: input.maximum } },
+    });
+    expect(Object.fromEntries((assessment.items as { ejercicio: string; puntos: number | null }[])
+      .map(({ ejercicio, puntos }) => [ejercicio, puntos]))).toEqual(input.expected.points);
+    expect(compiler.calls.at(-1)?.assessment).toEqual(assessment);
+    const verified = assessment.items.find(({ ejercicio }: { ejercicio: string }) => ejercicio === '3c');
+    expect(verified).toMatchObject({ estado: 'CORRECTO', evidencia: { pagina: 2, paso: 7 } });
+    expect(detail.body.observaciones).not.toContainEqual(expect.objectContaining({
+      ejercicio: '3c', pagina: 2, paso: 7, categoria: 'PROCEDIMIENTO_POR_REVISAR',
+    }));
+    expect(detail.body.observaciones).toContainEqual(expect.objectContaining({
+      ejercicio: '3c', pagina: 1, categoria: 'PROCEDIMIENTO_POR_REVISAR',
+    }));
+    const other = await login(app, SEED_EMAILS.teacherTwo);
+    await other.get(path).expect(404);
+    await other.get(path + '/informe').expect(404);
+  }, 35_000);
 
   beforeEach(async () => {
     tempRoot = mkdtempSync(join(tmpdir(), 'magnalia-pipeline-'));
@@ -397,7 +508,6 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
   it('resumes when the reference completes and retries PDF generation with stored observations and reading uncertainty', async () => {
     const { agent, path, id } = await receive(100);
     initialSteps();
-    comparator.proposedScore = 75;
     expect(await worker().processNextJob()).toMatchObject({
       finalStatus: 'CONSOLIDADO',
     });
@@ -693,7 +803,7 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     const before = db.prepare('SELECT id, ejercicios_json FROM referencia_examen WHERE examen_id = ?').get(examId) as {
       id: string; ejercicios_json: string;
     };
-    expect(runMigrations(db).applied).toEqual(['012']);
+    expect(runMigrations(db).applied).toEqual(['012', '013']);
     expect(getStoredVersions()).toEqual([{ ...before, vigente: 1 }]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
@@ -720,7 +830,9 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     const comparison = vi.spyOn(comparator, 'compare').mockImplementationOnce(async (input) => {
       started.resolve();
       await finish.promise;
-      expect(input.reference).toEqual(JSON.parse(before.ejercicios_json));
+      expect(input.reference.map(({ pasos }) => pasos)).toEqual(
+        (JSON.parse(before.ejercicios_json) as typeof input.reference).map(({ pasos }) => pasos),
+      );
       throw new Error('Controlled interruption after claiming the comparison');
     });
     const execution = worker().processNextJob();
@@ -773,7 +885,9 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     await editor.post(inProgress.path + '/reintentos').expect(202);
     await worker().processNextJob();
     await worker().processNextJob();
-    expect(comparator.calls.at(-1)?.reference).toEqual(JSON.parse(before.ejercicios_json));
+    expect(comparator.calls.at(-1)?.reference.map(({ pasos }) => pasos)).toEqual(
+      (JSON.parse(before.ejercicios_json) as readonly { pasos: unknown }[]).map(({ pasos }) => pasos),
+    );
     await editor.get(previous.path + '/informe').expect(200).expect(({ body }) => expect(body).toEqual(report.body));
     const fresh = await uploadBooklet(editor, examId, [1, 2]);
     await worker().processNextJob();
@@ -792,7 +906,7 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
 
 
   it('returns each booklet’s compared reference after publishing a new version and preserves unlinked historical reports', async () => {
-    expect(runMigrations(db).applied).toEqual(['010', '011', '012']);
+    expect(runMigrations(db).applied).toEqual(['010', '011', '012', '013']);
     await app!.close();
     app = await mount(true);
     const owner = await login(app);
@@ -825,6 +939,11 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     expect(secondReference.referenciaVersion).not.toBe(firstReference.referenciaVersion);
     expect(secondReference.referencia).not.toEqual(firstReference.referencia);
 
+    const replay = await uploadBooklet(owner, examId, [1]);
+    expect(replay.id).toBe(firstBooklet.id);
+    await owner.post(firstBooklet.path + '/reintentos').expect(409).expect(({ body }) =>
+      expect(body.codigo).toBe('REINTENTO_NO_DISPONIBLE'));
+
     const firstDetail = (await owner.get(firstBooklet.path).expect(200)).body;
     expect(firstDetail.referenciaComparada).toEqual({
       referenciaVersion: firstReference.referenciaVersion,
@@ -851,11 +970,11 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     expect(firstDetail.observaciones.length).toBeGreaterThan(0);
     db.prepare(`
       UPDATE cuadernillo
-      SET referencia_comparada_id = NULL, version_cuadernillo_comparada = NULL
+      SET referencia_comparada_id = NULL, version_cuadernillo_comparada = NULL, valoracion_resultado_json = NULL
       WHERE id = ?
     `).run(firstBooklet.id);
     const historicalDetail = (await owner.get(firstBooklet.path).expect(200)).body;
-    expect(historicalDetail).toEqual({ ...firstDetail, referenciaComparada: null });
+    expect(historicalDetail).toEqual({ ...firstDetail, referenciaComparada: null, valoracionPorResultado: null });
     await owner.get(firstBooklet.path + '/informe').expect(200)
       .expect(({ body }) => expect(body).toEqual(firstReport.body));
     await other.get(firstBooklet.path).expect(404)
@@ -872,6 +991,235 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
         statusCode: 200,
         body,
       })).toEqual([]);
+    }
+  });
+
+  it('scores confirmed rational targets, preserves the input across PDF retry, and versions page confirmation', async () => {
+    runMigrations(db);
+    await app!.close();
+    app = await mount(true);
+    const agent = await login(app);
+    const other = await login(app, SEED_EMAILS.teacherTwo);
+    const examId = await createExam(agent, 10);
+    const examPath = `${exams}/${examId}`;
+    const bookletPath = examPath + '/cuadernillos';
+    const confirmationPath = examPath + '/referencia/confirmaciones';
+    solver.enqueue({
+      kind: 'COMPLETA',
+      ejercicios: ['1', '2', '3a', '3b'].map((ejercicio) => ({
+        ejercicio, pasos: [{ numero: 1, latex: '1=1' }],
+      })),
+    });
+    await app.get(ReferenceWorkerService).processNextJob();
+    let detail = (await agent.get(examPath).expect(200)).body;
+    const criteria = [
+      { objetivo: { tipo: 'VARIABLE', nombre: 'x' }, resultadoEsperado: '1/2', puntajeMaximo: 3 },
+      { objetivo: { tipo: 'FUNCION', nombre: 'f', argumento: '3' }, resultadoEsperado: '5', puntajeMaximo: 2 },
+      { objetivo: { tipo: 'VALOR' }, resultadoEsperado: '1', puntajeMaximo: 4 },
+      { objetivo: { tipo: 'VARIABLE', nombre: 'z' }, resultadoEsperado: '4', puntajeMaximo: 1 },
+    ];
+    for (const [index, criterion] of criteria.entries()) {
+      const exercise = detail.referencia[index];
+      const key = randomUUID();
+      const body = {
+        ejercicioId: exercise.ejercicioId, referenciaVersionBase: detail.referenciaVersion,
+        pasos: exercise.pasos, criterioResultado: criterion,
+      };
+      const confirm = (input: object) => agent.post(confirmationPath).set('Idempotency-Key', key).send(input);
+      if (index === 0) {
+        await confirm({ ...body, criterioResultado: { ...criterion, resultadoEsperado: '1/0' } }).expect(400);
+      }
+      detail = (await confirm(body).expect(201)).body;
+      expect(detail.referencia[index].criterioResultado).toEqual(criterion);
+      await confirm(body).expect(201).expect(({ body }) => expect(body.referenciaVersion).toBe(detail.referenciaVersion));
+      await confirm({ ...body, criterioResultado: null }).expect(409);
+    }
+    const oldReference = detail.referenciaVersion;
+    transcriber.pages.set(30, [
+      { ejercicio: '1', latex: 'x=0.5', lectura: 'LEGIBLE', marcaCierre: 'RESPUESTA' },
+      { ejercicio: '2', latex: 'f(3)=4', lectura: 'LEGIBLE', marcaCierre: 'RESPUESTA' },
+      { ejercicio: '3a', latex: null, lectura: 'DUDOSA', marcaCierre: 'RESPUESTA' },
+      { ejercicio: '3b', latex: 'z+2=6', lectura: 'LEGIBLE', marcaCierre: 'LIMITE_VISIBLE' },
+    ]);
+    const upload = (key: string, complete?: string, marker = 30) => {
+      const call = agent.post(bookletPath).set('Idempotency-Key', key).field('inscripcionId', enrollment);
+      if (complete !== undefined) call.field('hojasCompletas', complete);
+      return call.attach('paginas', png(marker), { filename: 'hoja.png', contentType: 'image/png' });
+    };
+    const firstKey = randomUUID();
+    const first = await upload(firstKey).expect(202);
+    const firstPath = String(first.headers['location']);
+    await upload(firstKey, 'false').expect(202).expect(({ body }) => expect(body.id).toBe(first.body.id));
+    await upload(firstKey, 'true').expect(409);
+    await upload(randomUUID(), 'yes').expect(400);
+    await worker().processNextJob();
+    await worker().processNextJob();
+    const firstDetail = (await agent.get(firstPath).expect(200)).body;
+    expect(firstDetail).toMatchObject({
+      hojasCompletas: false, puntajeEstimado: null,
+      valoracionPorResultado: {
+        referenciaVersion: oldReference, cuadernilloVersion: 1, puntajeMaximo: 10,
+        items: [
+          { estado: 'CORRECTO', puntos: 3, evidencia: { pagina: 1, paso: 1 } },
+          { estado: 'INCORRECTO', puntos: 0, evidencia: { pagina: 1, paso: 1 } },
+          { estado: 'PENDIENTE', puntos: null, evidencia: { pagina: 1, paso: 1 } },
+          { estado: 'PENDIENTE', puntos: null, evidencia: { pagina: 1, paso: 1 } },
+        ],
+        subtotal: { puntos: 3, puntajeMaximo: 5 },
+      },
+    });
+    expect(validateResponseAgainstOpenApi({
+      doc: publishedContract, method: 'get', routePath: template, statusCode: 200, body: firstDetail,
+    })).toEqual([]);
+
+    compiler.failNext = true;
+    expect(await worker().processNextJob()).toMatchObject({ finalStatus: 'FALLIDO' });
+    const next = (await agent.post(confirmationPath).set('Idempotency-Key', randomUUID()).send({
+      ejercicioId: detail.referencia[0].ejercicioId, referenciaVersionBase: oldReference,
+      pasos: detail.referencia[0].pasos,
+      criterioResultado: { ...criteria[0], resultadoEsperado: '2/4' },
+    }).expect(201)).body;
+    expect(next.referenciaVersion).not.toBe(oldReference);
+    const typst = process.env['TEST_TYPST_BIN'];
+    if (typst) {
+      const actualCompiler = new TypstCliCompilerAdapter(typst);
+      vi.spyOn(compiler, 'generate').mockImplementation(async (input) => {
+        compiler.calls.push(input);
+        return actualCompiler.generate(input);
+      });
+    }
+    await agent.post(firstPath + '/reintentos').expect(202);
+    expect(await worker().processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+    const firstPdf = await agent.get(firstPath + '/informe').expect(200);
+    expect(firstPdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(compiler.calls.at(-1)?.assessment).toEqual(firstDetail.valoracionPorResultado);
+    await other.get(firstPath).expect(404);
+    await other.get(firstPath + '/informe').expect(404);
+
+    const second = await upload(randomUUID(), 'true').expect(202);
+    const secondPath = String(second.headers['location']);
+    expect(second.body.version).toBe(2);
+    await upload(randomUUID(), 'true').expect(202).expect(({ body }) => expect(body.id).toBe(second.body.id));
+    for (let stage = 0; stage < 3; stage++) {
+      expect(await worker().processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+    }
+    const secondDetail = (await agent.get(secondPath).expect(200)).body;
+    expect(secondDetail).toMatchObject({
+      version: 2, hojasCompletas: true, puntajeMaximo: 10, puntajeEstimado: null,
+      referenciaComparada: { referenciaVersion: next.referenciaVersion, cuadernilloVersion: 2 },
+      valoracionPorResultado: {
+        referenciaVersion: next.referenciaVersion, cuadernilloVersion: 2, puntajeMaximo: 10,
+        items: [
+          { ejercicio: '1', estado: 'CORRECTO', resultadoEsperado: '2/4', puntos: 3, puntajeMaximo: 3, evidencia: { pagina: 1, paso: 1 } },
+          { ejercicio: '2', estado: 'INCORRECTO', puntos: 0, puntajeMaximo: 2, evidencia: { pagina: 1, paso: 1 } },
+          { ejercicio: '3a', estado: 'PENDIENTE', puntos: null, puntajeMaximo: 4, evidencia: { pagina: 1, paso: 1 } },
+          { ejercicio: '3b', estado: 'INCONCLUSO', puntos: 0, puntajeMaximo: 1, evidencia: { pagina: 1, paso: 1 } },
+        ],
+        subtotal: { puntos: 3, puntajeMaximo: 6 },
+      },
+    });
+    expect(compiler.calls.at(-1)).toMatchObject({
+      referenceVersion: next.referenciaVersion,
+      version: secondDetail.version,
+      exam: { maximumScore: secondDetail.puntajeMaximo },
+      estimatedScore: secondDetail.puntajeEstimado,
+      assessment: secondDetail.valoracionPorResultado,
+    });
+    const secondPdf = await agent.get(secondPath + '/informe').expect(200)
+      .expect('Content-Type', /application\/pdf/).expect('Cache-Control', 'no-store');
+    expect(secondPdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+    await other.get(secondPath + '/informe').expect(404);
+    await agent.get(firstPath).expect(200).expect(({ body }) =>
+      expect(body.valoracionPorResultado).toEqual(firstDetail.valoracionPorResultado));
+    await agent.get(firstPath + '/informe').expect(200).expect(({ body }) =>
+      expect(body).toEqual(firstPdf.body));
+    vi.restoreAllMocks();
+  });
+
+  it('rejects criteria for a grouping exercise and uses the same score and observations for subitem aliases', async () => {
+    runMigrations(db);
+    await app!.close();
+    app = await mount(true);
+    const agent = await login(app);
+    const examId = await createExam(agent, 2);
+    const examPath = `${exams}/${examId}`;
+    const confirmationPath = examPath + '/referencia/confirmaciones';
+    solver.enqueue({
+      kind: 'COMPLETA',
+      ejercicios: [
+        { ejercicio: '3', pasos: [{ numero: 1, latex: '2+2=4' }] },
+        { ejercicio: '3a', pasos: [{ numero: 1, latex: 'x=3' }] },
+      ],
+    });
+    await app.get(ReferenceWorkerService).processNextJob();
+    const original = (await agent.get(examPath).expect(200)).body;
+    const [parent, child] = original.referencia;
+    const criterion = { objetivo: { tipo: 'VARIABLE', nombre: 'x' }, resultadoEsperado: '3', puntajeMaximo: 2 };
+    const confirm = (exercise: typeof child, criterioResultado: unknown) => agent.post(confirmationPath)
+      .set('Idempotency-Key', randomUUID()).send({
+        ejercicioId: exercise.ejercicioId, referenciaVersionBase: original.referenciaVersion,
+        pasos: exercise.pasos, criterioResultado,
+      });
+    await confirm(parent, criterion).expect(400).expect(({ body }) => {
+      expect(body.codigo).toBe('SOLICITUD_INVALIDA');
+      expect(body.message).toContain('agrupa');
+    });
+    await confirm(child, { ...criterion, objetivo: { tipo: 'FUNCION' } }).expect(400);
+    const updated = (await confirm(child, criterion).expect(201)).body;
+    expect(updated.referencia).toHaveLength(2);
+    expect(updated.referencia[0]).toMatchObject({ ejercicio: '3', criterioResultado: null });
+    const typst = process.env['TEST_TYPST_BIN'];
+    const actualCompiler = typst ? new TypstCliCompilerAdapter(typst) : null;
+    const originalGenerate = compiler.generate.bind(compiler);
+    const generate = vi.spyOn(compiler, 'generate').mockImplementation(async (input) => {
+      if (!actualCompiler) return originalGenerate(input);
+      compiler.calls.push(input);
+      return actualCompiler.generate(input);
+    });
+    try {
+      for (const [index, label] of ['3a', '3 (a)', '3.a'].entries()) {
+        const marker = 31 + index;
+        transcriber.pages.set(marker, [
+          { ejercicio: '3', latex: '2+2=5', lectura: 'LEGIBLE' },
+          { ejercicio: label, latex: 'x=3', lectura: 'LEGIBLE', marcaCierre: 'RESPUESTA' },
+          { ejercicio: '3a', latex: '2+2=5', lectura: 'LEGIBLE' },
+          { ejercicio: '3 (a/b)', latex: 'z=8', lectura: 'LEGIBLE' },
+        ]);
+        const booklet = await uploadBooklet(agent, examId, [marker]);
+        for (let stage = 0; stage < 3; stage++) {
+          expect(await worker().processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        }
+        const detail = (await agent.get(booklet.path).expect(200)).body;
+        expect(detail).toMatchObject({
+          puntajeEstimado: 2,
+          valoracionPorResultado: {
+            items: [{ ejercicio: '3a', estado: 'CORRECTO', puntos: 2 }],
+            subtotal: { puntos: 2, puntajeMaximo: 2 },
+          },
+          transcripcion: [
+            { ejercicio: '3', pagina: 1, paso: 1 },
+            { ejercicio: label, pagina: 1, paso: 1 },
+            { ejercicio: '3a', pagina: 1, paso: 2 },
+            { ejercicio: '3 (a/b)', pagina: 1, paso: 1 },
+          ],
+        });
+        expect(detail.observaciones).toEqual([
+          expect.objectContaining({ ejercicio: '3', pagina: 1, paso: 1, categoria: 'ERROR_SUSTENTADO' }),
+          expect.objectContaining({ ejercicio: '3a', pagina: 1, paso: 2, categoria: 'ERROR_SUSTENTADO' }),
+          expect.objectContaining({
+            ejercicio: '3 (a/b)', pagina: 1, paso: 1, categoria: 'PROCEDIMIENTO_POR_REVISAR',
+            detalle: expect.stringContaining('ambigua'),
+          }),
+        ]);
+        const pdf = await agent.get(booklet.path + '/informe').expect(200);
+        expect(pdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+        expect(compiler.calls.at(-1)).toMatchObject({
+          estimatedScore: 2, exam: { maximumScore: 2 }, assessment: detail.valoracionPorResultado,
+          observations: detail.observaciones,
+        });
+      }
+    } finally {
+      generate.mockRestore();
     }
   });
 
@@ -1084,14 +1432,13 @@ describe('Booklet transcription, comparison, and PDF processing', () => {
     db.prepare(
       "UPDATE cuadernillo SET estado = 'ESPERA_REFERENCIA' WHERE id = ?",
     ).run(id);
-    expect(runMigrations(db).applied).toEqual(['010', '011', '012']);
+    expect(runMigrations(db).applied).toEqual(['010', '011', '012', '013']);
     expect(runMigrations(db)).toEqual({
       applied: [],
       skipped: REGISTERED_MIGRATIONS.map(({ version }) => version),
     });
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
-    comparator.proposedScore = 50;
     await agent
       .get(path)
       .expect(200)

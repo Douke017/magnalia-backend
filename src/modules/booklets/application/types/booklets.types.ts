@@ -30,6 +30,7 @@ export interface TranscribedStep {
   readonly paso: number;
   readonly latex: string | null;
   readonly lectura: StepReading;
+  readonly marcaCierre?: 'RESPUESTA' | 'INCONCLUSO' | 'LIMITE_VISIBLE';
 }
 
 export interface Phase1Observation {
@@ -57,6 +58,8 @@ export interface BookletDetail extends BookletSummary {
   readonly transcripcion: readonly TranscribedStep[];
   readonly observaciones: readonly Phase1Observation[];
   readonly comparedReference: ComparedReference | null;
+  readonly hojasCompletas: boolean;
+  readonly valoracionPorResultado: ResultAssessment | null;
   readonly puntajeEstimado: number | null;
   readonly puntajeMaximo: number | null;
   readonly incidencia: readonly BookletIssue[];
@@ -86,7 +89,30 @@ export interface ReceiveBookletInput {
   readonly examId: string;
   readonly idempotencyKey: string;
   readonly enrollmentId: string;
+  readonly completePages?: boolean;
   readonly pages: readonly PageFileInput[];
+}
+
+export const RESULT_ASSESSMENT_STATUSES = ['CORRECTO', 'INCORRECTO', 'INCONCLUSO', 'PENDIENTE'] as const;
+
+export interface ResultAssessmentItem {
+  readonly ejercicioId: string;
+  readonly ejercicio: string;
+  readonly estado: typeof RESULT_ASSESSMENT_STATUSES[number];
+  readonly motivo: string;
+  readonly resultadoEsperado: string | null;
+  readonly resultadoLeido: string | null;
+  readonly puntajeMaximo: number | null;
+  readonly puntos: number | null;
+  readonly evidencia: { readonly pagina: number; readonly paso: number; readonly ejercicio?: string } | null;
+}
+
+export interface ResultAssessment {
+  readonly referenciaVersion: string;
+  readonly cuadernilloVersion: number;
+  readonly puntajeMaximo: number | null;
+  readonly items: readonly ResultAssessmentItem[];
+  readonly subtotal: { readonly puntos: number; readonly puntajeMaximo: number } | null;
 }
 
 export class BookletNotFoundError extends Error {

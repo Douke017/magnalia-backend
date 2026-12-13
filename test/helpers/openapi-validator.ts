@@ -3,6 +3,8 @@ import { isValidUuid } from '../../src/common/validation/uuid.js';
 export interface OpenApiSchemaNode {
   $ref?: string;
   allOf?: OpenApiSchemaNode[];
+  oneOf?: OpenApiSchemaNode[];
+  enum?: unknown[];
   type?: string;
   format?: string;
   required?: string[];
@@ -69,6 +71,23 @@ function validateValue(
     if (!schema.nullable) {
       errors.push(`${pathLabel}: valor null no permitido por el esquema.`);
     }
+    return;
+  }
+
+  if (schema.oneOf) {
+    const matches = schema.oneOf.filter((branch) => {
+      const failures: string[] = [];
+      validateValue(doc, branch, value, pathLabel, failures);
+      return failures.length === 0;
+    });
+    if (matches.length !== 1) {
+      errors.push(`${pathLabel}: se esperaba exactamente una alternativa del esquema.`);
+    }
+    return;
+  }
+
+  if (schema.enum && !schema.enum.includes(value)) {
+    errors.push(`${pathLabel}: valor fuera de las opciones declaradas.`);
     return;
   }
 

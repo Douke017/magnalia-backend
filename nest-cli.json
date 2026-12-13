@@ -4,6 +4,6 @@
   "sourceRoot": "src",
   "compilerOptions": {
     "deleteOutDir": true,
-    "assets": ["modules/reports/infrastructure/report.typ"]
+    "assets": ["modules/reports/infrastructure/review-report.typ"]
   }
 }

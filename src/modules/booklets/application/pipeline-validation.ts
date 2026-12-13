@@ -3,6 +3,7 @@ import {
   InvalidBookletResultError,
   type ComparisonResult,
   type PageTranscription,
+  type PageStep,
 } from './ports/booklet-pipeline.port.js';
 import type {
   BookletIssue,
@@ -32,14 +33,16 @@ export function validatePage(result: {
   if (!isText(result.model, 180) || !Array.isArray(result.steps)) {
     throw new InvalidBookletResultError();
   }
-  const steps = (result.steps as unknown[]).map((input) => {
+  const steps = (result.steps as unknown[]).map((input): PageStep => {
     if (input === null || typeof input !== 'object')
       throw new InvalidBookletResultError();
-    const { ejercicio: exercise, latex, lectura: reading } = input as Record<string, unknown>;
+    const { ejercicio: exercise, latex, lectura: reading, marcaCierre: ending } = input as Record<string, unknown>;
     if (
       !isText(exercise, 80) ||
       (reading !== 'LEGIBLE' && reading !== 'DUDOSA') ||
       (latex !== null && !isText(latex, 9000)) ||
+      (ending !== undefined && ending !== 'RESPUESTA' && ending !== 'INCONCLUSO' && ending !== 'LIMITE_VISIBLE') ||
+      (ending === 'LIMITE_VISIBLE' && reading !== 'LEGIBLE') ||
       (reading === 'LEGIBLE' && latex === null)
     ) {
       throw new InvalidBookletResultError();
@@ -48,6 +51,7 @@ export function validatePage(result: {
       ejercicio: exercise.trim(),
       latex: reading === 'DUDOSA' ? null : latex!.trim(),
       lectura: reading,
+      ...(ending === undefined ? {} : { marcaCierre: ending }),
     } as const;
   });
   return { model: result.model.trim(), steps };
@@ -93,7 +97,6 @@ export function uncertainReadingObservations(
 export function validateComparison(
   result: ComparisonResult,
   transcription: readonly TranscribedStep[],
-  maximum: number | null,
 ): ComparisonResult {
   if (
     !isText(result.model, 180) ||
@@ -124,17 +127,8 @@ export function validateComparison(
     }
   }
 
-  const hasDoubt = observations.some((o) => o.categoria === 'DUDA_DE_LECTURA');
-  const score = maximum === null || hasDoubt ? null : result.estimatedScore;
-  if (
-    score !== null &&
-    (!Number.isFinite(score) || score < 0 || score > maximum!)
-  ) {
-    throw new InvalidBookletResultError();
-  }
   return {
     model: result.model.trim(),
     observations,
-    estimatedScore: score,
   };
 }

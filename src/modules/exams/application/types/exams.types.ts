@@ -21,6 +21,25 @@ export interface ReferenceEntry extends ReferenceExercise {
   readonly ejercicioId: string;
   readonly claveEjercicio: string;
   readonly clavePadre: string | null;
+  readonly criterioResultado: ResultCriterion | null;
+}
+
+export type ResultTarget =
+  | { readonly tipo: 'VALOR' }
+  | { readonly tipo: 'VARIABLE'; readonly nombre: string }
+  | { readonly tipo: 'FUNCION'; readonly nombre: string; readonly argumento: string }
+  | ExtendedResultTarget;
+
+export type ExtendedResultTarget =
+  | { readonly tipo: 'EXPONENCIAL' }
+  | { readonly tipo: 'FUNCION_DOMINIO'; readonly expresion: string; readonly variable: string }
+  | { readonly tipo: 'ASIGNACIONES'; readonly nombres: readonly string[] }
+  | { readonly tipo: 'DEMOSTRACION'; readonly valorEnunciado: string };
+
+export interface ResultCriterion {
+  readonly objetivo: ResultTarget;
+  readonly resultadoEsperado: string;
+  readonly puntajeMaximo: number | null;
 }
 
 export interface ProcessingIssue {

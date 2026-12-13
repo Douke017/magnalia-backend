@@ -4,18 +4,20 @@ import {
   DatabaseService,
   runImmediateTransaction,
 } from '../../../database/database.service.js';
+import { readReferenceEntries } from '../../exams/application/reference-identity.js';
 import type { ReferenceExercise } from '../../exams/application/types/exams.types.js';
 import { exerciseKey } from '../application/arithmetic-comparator.js';
 import type {
   BookletPipelineRepository,
   PageStep,
-  ComparisonResult,
+  ScoredComparisonResult,
   PageTranscription,
 } from '../application/ports/booklet-pipeline.port.js';
 import type { ClaimedBookletJob } from '../application/ports/booklets-repository.port.js';
 import {
   PROCESS_BOOKLET_JOB_TYPE,
   type Phase1Observation,
+  type ResultAssessment,
   type TranscribedStep,
 } from '../application/types/booklets.types.js';
 import {
@@ -64,6 +66,8 @@ interface InputRow {
   transcripcion_json: string;
   observaciones_json: string;
   puntaje_estimado: number | null;
+  hojas_completas: number;
+  valoracion_resultado_json: string | null;
 }
 
 @Injectable()
@@ -141,19 +145,20 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
       .prepare<[string], InputRow>(
         `
       SELECT c.version, r.id AS referencia_id, r.ejercicios_json,
+        c.hojas_completas, c.valoracion_resultado_json,
         m.codigo AS materia_codigo, m.nombre AS materia_nombre, s.periodo AS semestre_periodo,
         p.designacion, e.titulo, e.puntaje_maximo, per.nombre_completo AS estudiante,
         per.correo_universitario AS correo, c.transcripcion_json, c.observaciones_json, c.puntaje_estimado
       FROM cuadernillo c
       JOIN examen e ON e.id = c.examen_id
-      JOIN referencia_examen r ON r.examen_id = e.id
+      JOIN referencia_examen r ON r.examen_id = e.id AND (
+        r.id = c.referencia_comparada_id OR (c.referencia_comparada_id IS NULL AND r.vigente = 1))
       JOIN paralelo p ON p.id = e.paralelo_id
       JOIN materia m ON m.id = p.materia_id
       JOIN semestre s ON s.id = p.semestre_id
       JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
       JOIN persona per ON per.id = i.persona_id
-      WHERE c.id = ? AND e.estado_referencia = 'LISTA'
-        AND (c.referencia_comparada_id IS NULL OR c.referencia_comparada_id = r.id)
+      WHERE c.id = ? AND (c.referencia_comparada_id IS NOT NULL OR e.estado_referencia = 'LISTA')
     `,
       )
       .get(bookletId);
@@ -167,8 +172,12 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
     const observations = JSON.parse(
       row.observaciones_json,
     ) as Phase1Observation[];
+    const assessment = row.valoracion_resultado_json === null
+      ? null : JSON.parse(row.valoracion_resultado_json) as ResultAssessment;
     return {
       referenceId: row.referencia_id,
+      completePages: row.hojas_completas === 1,
+      referenceEntries: readReferenceEntries(row.referencia_id, row.ejercicios_json),
       report: {
         bookletId,
         version: row.version,
@@ -178,12 +187,14 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
           termPeriod: row.semestre_periodo,
           designation: row.designacion,
         },
-        exam: { title: row.titulo, maximumScore: row.puntaje_maximo },
+        exam: { title: row.titulo, maximumScore: assessment ? assessment.puntajeMaximo : row.puntaje_maximo },
         student: { name: row.estudiante, email: row.correo },
         reference: JSON.parse(row.ejercicios_json) as ReferenceExercise[],
+        referenceVersion: row.referencia_id,
         transcription,
         observations,
         estimatedScore: row.puntaje_estimado,
+        assessment,
         issues: uncertainReadingIssue(transcription, observations),
       },
     };
@@ -192,7 +203,7 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
   finalizeComparison(
     lease: ClaimedBookletJob,
     referenceId: string,
-    result: ComparisonResult,
+    result: ScoredComparisonResult,
     uncertainReading: boolean,
     nowIso: string,
   ): boolean {
@@ -214,6 +225,7 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
         `
         UPDATE cuadernillo SET estado = 'GENERANDO_PDF', referencia_comparada_id = ?,
           modelo_comparacion = ?, observaciones_json = ?, puntaje_estimado = ?,
+          version_cuadernillo_comparada = version, valoracion_resultado_json = ?,
           incidencia_codigo = ?, incidencia_mensaje = ?, incidencia_reintentable = 0, actualizado_en = ?
         WHERE id = ?
       `,
@@ -222,6 +234,7 @@ export class BookletPipelineSqliteRepository implements BookletPipelineRepositor
         result.model,
         JSON.stringify(result.observations),
         result.estimatedScore,
+        JSON.stringify(result.assessment),
         uncertainReading ? 'LECTURA_DUDOSA' : null,
         uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
         nowIso,

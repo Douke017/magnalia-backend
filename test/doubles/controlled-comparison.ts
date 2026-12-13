@@ -8,13 +8,9 @@ import type {
 export class ControlledComparison implements BookletComparator {
   readonly calls: ComparisonInput[] = [];
   private readonly arithmetic = new ArithmeticComparator();
-  proposedScore: number | null = null;
 
   async compare(input: ComparisonInput): Promise<ComparisonResult> {
     this.calls.push(input);
-    return {
-      ...(await this.arithmetic.compare(input)),
-      estimatedScore: this.proposedScore,
-    };
+    return this.arithmetic.compare(input);
   }
 }

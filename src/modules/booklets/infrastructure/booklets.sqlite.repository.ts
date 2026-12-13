@@ -32,6 +32,7 @@ import {
   type Phase1Observation,
   type PageDownloadMetadata,
   type ReceivedPage,
+  type ResultAssessment,
   type TranscribedStep,
   BOOKLET_IDEMPOTENCY_OPERATION,
   PROCESS_BOOKLET_JOB_TYPE,
@@ -54,6 +55,8 @@ interface BookletDetailRow extends BookletRow {
   version_cuadernillo_comparada: number | null;
   referencia_version: string | null;
   ejercicios_referencia_json: string | null;
+  hojas_completas: number;
+  valoracion_resultado_json: string | null;
   incidencia_codigo: ProcessingIssueCode | null;
   incidencia_mensaje: string | null;
   incidencia_reintentable: number;
@@ -157,6 +160,9 @@ function mapDetail(
           }
         : null,
     puntajeEstimado: row.puntaje_estimado,
+    hojasCompletas: row.hojas_completas === 1,
+    valoracionPorResultado: row.valoracion_resultado_json === null
+      ? null : JSON.parse(row.valoracion_resultado_json) as ResultAssessment,
     puntajeMaximo: row.puntaje_maximo,
     incidencia: issue,
     informeDisponible: row.estado === 'LISTO' && row.informe_disponible === 1,
@@ -254,6 +260,8 @@ export class BookletsSqliteRepository
            c.transcripcion_json,
            c.observaciones_json,
            c.version_cuadernillo_comparada,
+           c.hojas_completas,
+           c.valoracion_resultado_json,
            ref.id AS referencia_version,
            ref.ejercicios_json AS ejercicios_referencia_json,
            c.incidencia_codigo,
@@ -768,6 +776,9 @@ export class BookletsSqliteRepository
             input.nowIso,
             input.nowIso,
           );
+          if (input.completePages) {
+            db.prepare('UPDATE cuadernillo SET hojas_completas = 1 WHERE id = ?').run(input.bookletId);
+          }
 
           const insertPageStmt = db.prepare(
             `INSERT INTO cuadernillo_pagina (

@@ -25,11 +25,12 @@ describe('Shared DATABASE_PATH resolution for CLI and NestJS', () => {
 
   it('parses inline .env comments like NestJS without requiring Google credentials in CLI commands', async () => {
     const envPath = join(tempDir, '.env');
-    const targetDb = join(tempDir, 'oferta.sqlite');
+    const targetDb = join(tempDir, 'oferta # piloto.sqlite').replaceAll('\\', '/');
+    const databaseSetting = `DATABASE_PATH="${targetDb}" # piloto`;
 
     writeFileSync(
       envPath,
-      `DATABASE_PATH=${targetDb.replaceAll('\\', '/')} # piloto\n`,
+      `${databaseSetting}\n`,
       'utf8',
     );
 
@@ -37,7 +38,7 @@ describe('Shared DATABASE_PATH resolution for CLI and NestJS', () => {
       env: {},
       envFilePath: envPath,
     });
-    expect(cliResolved).toBe(targetDb.replaceAll('\\', '/'));
+    expect(cliResolved).toBe(targetDb);
 
     const db = openSqliteDatabase(cliResolved);
     try {
@@ -50,7 +51,7 @@ describe('Shared DATABASE_PATH resolution for CLI and NestJS', () => {
     writeFileSync(
       envPath,
       [
-        `DATABASE_PATH=${targetDb.replaceAll('\\', '/')} # piloto`,
+        databaseSetting,
         'ALLOWED_EMAIL_DOMAIN=ucb.edu.bo',
         'SESSION_SECRET=secreto-ficticio',
         'GOOGLE_CLIENT_ID=id-ficticio',

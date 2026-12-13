@@ -203,7 +203,7 @@ class BookletUploadInterceptor implements NestInterceptor {
     limits: {
       fileSize: BOOKLET_MAX_PHOTO_BYTES,
       files: BOOKLET_MAX_PAGES,
-      fields: 1,
+      fields: 2,
       fieldSize: 4096,
     },
   }).array('paginas', BOOKLET_MAX_PAGES);
@@ -350,12 +350,15 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
             ejercicioId: exercise.ejercicioId,
             claveEjercicio: exercise.claveEjercicio,
             clavePadre: exercise.clavePadre,
+            criterioResultado: exercise.criterioResultado,
             ejercicio: exercise.ejercicio,
             pasos: exercise.pasos.map(({ numero, latex }) => ({ numero, latex })),
           })),
         }
       : null,
     puntajeEstimado: detail.puntajeEstimado,
+    hojasCompletas: detail.hojasCompletas,
+    valoracionPorResultado: detail.valoracionPorResultado,
     puntajeMaximo: detail.puntajeMaximo,
     incidencia: detail.incidencia.map((inc) => ({
       codigo: inc.codigo,
@@ -518,6 +521,7 @@ export class BookletsController implements OnApplicationShutdown {
         examId,
         idempotencyKey: rawIdempotencyKey.trim(),
         enrollmentId: body.inscripcionId,
+        completePages: body.hojasCompletas === 'true',
         pages: files.map((file) => ({
           filePath: file.path,
           declaredMimeType: file.mimetype,

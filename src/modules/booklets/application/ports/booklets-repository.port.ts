@@ -42,6 +42,7 @@ export interface ConfirmBookletWithJobInput {
   readonly idempotencyKey: string;
   readonly requestFingerprint: string;
   readonly pageFingerprint: string;
+  readonly completePages: boolean;
   readonly bookletId: string;
   readonly jobId: string;
   readonly pages: readonly ConfirmedPageInput[];

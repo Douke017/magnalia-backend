@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
+import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
 import type { ReferenceEntry, ReferenceExercise } from './types/exams.types.js';
+
+export function parentExerciseKeys(reference: readonly ReferenceEntry[]): Set<string> {
+  return new Set(reference.flatMap(({ clavePadre }) => clavePadre === null ? [] : [clavePadre]));
+}
 
 function stableExerciseId(versionId: string, index: number): string {
   const hash = createHash('sha256').update(`${versionId}:${index}`).digest('hex');
@@ -9,21 +14,14 @@ function stableExerciseId(versionId: string, index: number): string {
 export function readReferenceEntries(versionId: string, json: string): ReferenceEntry[] {
   const exercises = JSON.parse(json) as (ReferenceExercise & Partial<ReferenceEntry>)[];
   return exercises.map((exercise, index) => {
-    if (exercise.ejercicioId && exercise.claveEjercicio) return exercise as ReferenceEntry;
-
-    const label = exercise.ejercicio.normalize('NFC').trim().toLowerCase();
-    const unprefixed = label.replace(/^(?:ejercicio|problema|inciso)\s+/u, '');
-    const numbered = /^(\d+[a-z]?(?:\.\d+[a-z]?)*)(?:$|\s*[.:)–—-]\s*|\s+)/u.exec(unprefixed)?.[1];
-    const parent = numbered?.includes('.')
-      ? numbered.slice(0, numbered.lastIndexOf('.'))
-      : numbered && /[a-z]$/u.test(numbered) ? numbered.slice(0, -1) : null;
-
+    const { key, parentKey } = exerciseIdentity(exercise.ejercicio);
     return {
       ejercicio: exercise.ejercicio,
       pasos: exercise.pasos,
-      ejercicioId: stableExerciseId(versionId, index),
-      claveEjercicio: numbered ?? unprefixed,
-      clavePadre: parent,
+      ejercicioId: exercise.ejercicioId ?? stableExerciseId(versionId, index),
+      claveEjercicio: key,
+      clavePadre: parentKey,
+      criterioResultado: exercise.criterioResultado ?? null,
     };
   });
 }

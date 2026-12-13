@@ -3,8 +3,10 @@ import type {
   GenerateReportPdfOutput,
 } from '../../../reports/application/ports/report-pdf-generator.port.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
+import type { ReferenceEntry } from '../../../exams/application/types/exams.types.js';
 import type {
   Phase1Observation,
+  ResultAssessment,
   TranscribedStep,
 } from '../types/booklets.types.js';
 import type { ClaimedBookletJob } from './booklets-repository.port.js';
@@ -23,7 +25,7 @@ export type BookletStage =
 
 export type PageStep = Pick<
   TranscribedStep,
-  'ejercicio' | 'latex' | 'lectura'
+  'ejercicio' | 'latex' | 'lectura' | 'marcaCierre'
 >;
 
 export interface PageTranscription {
@@ -41,14 +43,16 @@ export interface BookletTranscriber {
 export type ComparisonInput = Pick<
   GenerateReportPdfInput,
   'reference' | 'transcription'
-> & {
-  readonly maximumScore: number | null;
-};
+>;
 
 export interface ComparisonResult {
   readonly model: string;
   readonly observations: readonly Phase1Observation[];
+}
+
+export interface ScoredComparisonResult extends ComparisonResult {
   readonly estimatedScore: number | null;
+  readonly assessment: ResultAssessment;
 }
 
 export interface BookletComparator {
@@ -73,12 +77,14 @@ export interface BookletPipelineRepository {
   getTranscription(bookletId: string): TranscribedStep[];
   getInput(bookletId: string): {
     referenceId: string;
+    completePages: boolean;
+    referenceEntries: readonly ReferenceEntry[];
     report: GenerateReportPdfInput;
   };
   finalizeComparison(
     lease: ClaimedBookletJob,
     referenceId: string,
-    result: ComparisonResult,
+    result: ScoredComparisonResult,
     uncertainReading: boolean,
     nowIso: string,
   ): boolean;

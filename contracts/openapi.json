@@ -2268,7 +2268,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.3.1",
+    "version": "0.5.0",
     "contact": {}
   },
   "tags": [],
@@ -2632,6 +2632,184 @@
             "items": {
               "$ref": "#/components/schemas/PasoReferencia"
             }
+          },
+          "criterioResultado": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "objetivo",
+              "resultadoEsperado",
+              "puntajeMaximo"
+            ],
+            "properties": {
+              "objetivo": {
+                "type": "object",
+                "properties": {},
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "VALOR"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombre"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "VARIABLE"
+                        ]
+                      },
+                      "nombre": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombre",
+                      "argumento"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "FUNCION"
+                        ]
+                      },
+                      "nombre": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                      },
+                      "argumento": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "EXPONENCIAL"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "expresion",
+                      "variable"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "FUNCION_DOMINIO"
+                        ]
+                      },
+                      "expresion": {
+                        "type": "string",
+                        "pattern": "^(?:[a-zA-Z]+\\([a-zA-Z]\\)|[a-zA-Z]+\\([a-zA-Z]+\\([a-zA-Z]\\)\\))$",
+                        "maxLength": 32
+                      },
+                      "variable": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z]$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombres"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "ASIGNACIONES"
+                        ]
+                      },
+                      "nombres": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 8,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "valorEnunciado"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "DEMOSTRACION"
+                        ]
+                      },
+                      "valorEnunciado": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "description": "Valor escalar racional dado en el enunciado."
+                      }
+                    }
+                  }
+                ]
+              },
+              "resultadoEsperado": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Escalar racional, exponencial de base e con exponente racional, fórmula y dominio separados por punto y coma, asignaciones separadas por punto y coma, o indicación de la demostración esperada según el objetivo."
+              },
+              "puntajeMaximo": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "maximum": 1000
+              }
+            }
           }
         },
         "required": [
@@ -2653,6 +2831,184 @@
       "EjercicioReferencia": {
         "type": "object",
         "properties": {
+          "criterioResultado": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "objetivo",
+              "resultadoEsperado",
+              "puntajeMaximo"
+            ],
+            "properties": {
+              "objetivo": {
+                "type": "object",
+                "properties": {},
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "VALOR"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombre"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "VARIABLE"
+                        ]
+                      },
+                      "nombre": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombre",
+                      "argumento"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "FUNCION"
+                        ]
+                      },
+                      "nombre": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                      },
+                      "argumento": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "EXPONENCIAL"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "expresion",
+                      "variable"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "FUNCION_DOMINIO"
+                        ]
+                      },
+                      "expresion": {
+                        "type": "string",
+                        "pattern": "^(?:[a-zA-Z]+\\([a-zA-Z]\\)|[a-zA-Z]+\\([a-zA-Z]+\\([a-zA-Z]\\)\\))$",
+                        "maxLength": 32
+                      },
+                      "variable": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z]$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "nombres"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "ASIGNACIONES"
+                        ]
+                      },
+                      "nombres": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 8,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,15}$"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tipo",
+                      "valorEnunciado"
+                    ],
+                    "properties": {
+                      "tipo": {
+                        "type": "string",
+                        "enum": [
+                          "DEMOSTRACION"
+                        ]
+                      },
+                      "valorEnunciado": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "description": "Valor escalar racional dado en el enunciado."
+                      }
+                    }
+                  }
+                ]
+              },
+              "resultadoEsperado": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Escalar racional, exponencial de base e con exponente racional, fórmula y dominio separados por punto y coma, asignaciones separadas por punto y coma, o indicación de la demostración esperada según el objetivo."
+              },
+              "puntajeMaximo": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "maximum": 1000
+              }
+            }
+          },
           "ejercicioId": {
             "type": "string",
             "format": "uuid"
@@ -2678,6 +3034,7 @@
           }
         },
         "required": [
+          "criterioResultado",
           "ejercicioId",
           "claveEjercicio",
           "clavePadre",
@@ -3023,6 +3380,13 @@
       "CargaCuadernillo": {
         "type": "object",
         "properties": {
+          "hojasCompletas": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
           "inscripcionId": {
             "type": "string",
             "format": "uuid"
@@ -3162,6 +3526,126 @@
             "type": "string",
             "format": "date-time"
           },
+          "hojasCompletas": {
+            "type": "boolean"
+          },
+          "valoracionPorResultado": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "referenciaVersion",
+              "cuadernilloVersion",
+              "puntajeMaximo",
+              "items",
+              "subtotal"
+            ],
+            "properties": {
+              "referenciaVersion": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "cuadernilloVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "puntajeMaximo": {
+                "type": "number",
+                "nullable": true
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "ejercicioId",
+                    "ejercicio",
+                    "estado",
+                    "motivo",
+                    "resultadoEsperado",
+                    "resultadoLeido",
+                    "puntajeMaximo",
+                    "puntos",
+                    "evidencia"
+                  ],
+                  "properties": {
+                    "ejercicioId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "ejercicio": {
+                      "type": "string"
+                    },
+                    "estado": {
+                      "type": "string",
+                      "enum": [
+                        "CORRECTO",
+                        "INCORRECTO",
+                        "INCONCLUSO",
+                        "PENDIENTE"
+                      ]
+                    },
+                    "motivo": {
+                      "type": "string"
+                    },
+                    "resultadoEsperado": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "resultadoLeido": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "puntajeMaximo": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "puntos": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "evidencia": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "pagina",
+                        "paso"
+                      ],
+                      "properties": {
+                        "pagina": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "paso": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "ejercicio": {
+                          "type": "string",
+                          "description": "Etiqueta de la transcripción cuando la línea no se pudo asociar con certeza."
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "subtotal": {
+                "type": "object",
+                "nullable": true,
+                "required": [
+                  "puntos",
+                  "puntajeMaximo"
+                ],
+                "properties": {
+                  "puntos": {
+                    "type": "number"
+                  },
+                  "puntajeMaximo": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          },
           "paginas": {
             "minItems": 1,
             "type": "array",
@@ -3236,6 +3720,8 @@
           "version",
           "estado",
           "actualizadoEn",
+          "hojasCompletas",
+          "valoracionPorResultado",
           "paginas",
           "transcripcion",
           "observaciones",

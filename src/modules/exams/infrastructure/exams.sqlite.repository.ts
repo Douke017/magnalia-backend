@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resumeBookletsForReference } from '../../booklets/infrastructure/resume-booklets.js';
 import { Injectable } from '@nestjs/common';
 import type Database from 'better-sqlite3';
-import { readReferenceEntries } from '../application/reference-identity.js';
+import { parentExerciseKeys, readReferenceEntries } from '../application/reference-identity.js';
 import type {
   ProcessingIssueCode,
   ReferenceStatus,
@@ -243,13 +243,21 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         if (detail.referenciaVersion !== input.baseVersionId) {
           return { kind: 'stale', versionId: detail.referenciaVersion };
         }
-        if (!detail.referencia.some((entry) => entry.ejercicioId === input.exerciseId)) {
-          return { kind: 'missing' };
+        const exercise = detail.referencia.find((entry) => entry.ejercicioId === input.exerciseId);
+        if (!exercise) return { kind: 'missing' };
+        if (input.criterion && parentExerciseKeys(detail.referencia).has(exercise.claveEjercicio)) {
+          return { kind: 'grouping_exercise' };
         }
 
         const referenceId = randomUUID();
         const entries = detail.referencia.map((entry) =>
-          entry.ejercicioId === input.exerciseId ? { ...entry, pasos: input.steps } : entry,
+          entry.ejercicioId === input.exerciseId
+            ? {
+                ...entry, pasos: input.steps,
+                criterioResultado: input.criterion === undefined
+                  ? entry.criterioResultado : input.criterion,
+              }
+            : entry,
         );
         db.prepare('UPDATE referencia_examen SET vigente = 0 WHERE id = ?').run(input.baseVersionId);
         db.prepare(`

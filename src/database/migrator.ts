@@ -16,6 +16,7 @@ import { migration010BookletProcessing } from './migrations/010_booklet_processi
 import { migration011BookletReports } from './migrations/011_booklet_reports.js';
 
 import { migration012ReferenceVersionsAndEvents } from './migrations/012_reference_versions_and_events.js';
+import { migration013BookletResultAssessment } from './migrations/013_booklet_result_assessment.js';
 
 export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration001AcademicOfferAndSessions,
@@ -30,6 +31,7 @@ export const REGISTERED_MIGRATIONS: readonly Migration[] = [
   migration010BookletProcessing,
   migration011BookletReports,
   migration012ReferenceVersionsAndEvents,
+  migration013BookletResultAssessment,
 ];
 
 export interface MigrationRunResult {

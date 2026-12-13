@@ -14,7 +14,21 @@ import {
 import { latexToTypst } from './latex-to-typst.js';
 
 const run = promisify(execFile);
-const template = new URL('./report.typ', import.meta.url);
+const template = new URL('./review-report.typ', import.meta.url);
+const reportMathSymbols = new Map([
+  ['\\mathbb{C}', 'ℂ'], ['\\mathbb{N}', 'ℕ'], ['\\mathbb{Q}', 'ℚ'],
+  ['\\mathbb{R}', 'ℝ'], ['\\mathbb{Z}', 'ℤ'], ['\\setminus', '∖'], ['\\implies', '⇒'],
+  ['\\lim', '\\operatorname{lim}'],
+]);
+
+function convertReportFormula(source: string) {
+  const normalized = source.replace(
+    /\\\\|\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}|\\mathbb\{[CNQRZ]\}|\\(?:setminus|implies|lim)(?![a-zA-Z])/gu,
+    (token) => reportMathSymbols.get(token) ?? token,
+  );
+  const formula = latexToTypst(normalized);
+  return formula.kind === 'literal' ? { ...formula, value: source.trim() } : formula;
+}
 
 export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
   constructor(
@@ -33,16 +47,24 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
         const target = join(root, 'report.pdf');
         const data = {
           ...input,
+          assessment: input.assessment ? {
+            ...input.assessment,
+            items: input.assessment.items.map((item) => ({
+              ...item,
+              expectedFormula: item.resultadoEsperado === null ? null : convertReportFormula(item.resultadoEsperado),
+              readFormula: item.resultadoLeido === null ? null : convertReportFormula(item.resultadoLeido),
+            })),
+          } : null,
           reference: input.reference.map(({ ejercicio: exercise, pasos: steps }) => ({
             ejercicio: exercise,
             pasos: steps.map(({ numero: number, latex }) => ({
               numero: number,
-              formula: latexToTypst(latex),
+              formula: convertReportFormula(latex),
             })),
           })),
           transcription: input.transcription.map(({ latex, ...step }) => ({
             ...step,
-            formula: latex === null ? null : latexToTypst(latex),
+            formula: latex === null ? null : convertReportFormula(latex),
           })),
         };
 
