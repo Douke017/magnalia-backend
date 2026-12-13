@@ -15,8 +15,24 @@ import { createOpenApiDocument } from './openapi/openapi-document.js';
 
 export function configureApplication(app: INestApplication): AppConfig {
   const config = app.get<AppConfig>(APP_CONFIG_KEY);
+  const expressApp = app.getHttpAdapter().getInstance() as express.Express;
+
+  expressApp.set('trust proxy', 1);
+
+  if (config.corsOrigin) {
+    app.enableCors({
+      origin: config.corsOrigin,
+      credentials: true,
+      exposedHeaders: ['Location', 'Content-Disposition'],
+    });
+  }
 
   app.use(cookieParser());
+
+  expressApp.get(`/${API_PREFIX}/health`, (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ status: 'ok' });
+  });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const isSwaggerDoc =

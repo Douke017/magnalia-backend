@@ -286,7 +286,7 @@ export class AuthController {
 
     response.cookie(SESSION_COOKIE_NAME, outcome.session.sessionToken, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: this.config.sessionCookieSameSite,
       secure: this.config.sessionCookieSecure,
       path: '/',
       maxAge: outcome.session.sessionMaxAgeMs,
@@ -299,10 +299,14 @@ export class AuthController {
       provider: 'google',
     });
 
-    response.redirect(
-      HttpStatus.FOUND,
-      ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
-    );
+    const redirectTarget = this.config.corsOrigin
+      ? new URL(
+          ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
+          this.config.corsOrigin,
+        ).toString()
+      : ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME;
+
+    response.redirect(HttpStatus.FOUND, redirectTarget);
   }
 
   @Post('logout')
@@ -344,7 +348,7 @@ export class AuthController {
 
     response.clearCookie(SESSION_COOKIE_NAME, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: this.config.sessionCookieSameSite,
       secure: this.config.sessionCookieSecure,
       path: '/',
     });

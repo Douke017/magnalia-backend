@@ -7,7 +7,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22.22.3 <23.0.0",
+    "node": ">=22.0.0 <23.0.0",
     "npm": ">=10.0.0"
   },
   "scripts": {
@@ -24,6 +24,8 @@
     "openapi:export": "npm run build && node dist/openapi/export-openapi.cli.js",
     "openapi:check": "npm run build && node dist/openapi/export-openapi.cli.js --check",
     "lint": "oxlint --type-aware src/ test/",
+    "typecheck": "tsc --noEmit",
+    "ci": "npm run lint && npm run typecheck && npm run openapi:check && npm test",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",

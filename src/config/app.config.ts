@@ -16,9 +16,11 @@ export interface AppConfig {
   googleRedirectUri: string;
   sessionSecret: string;
   sessionCookieSecure: boolean;
+  sessionCookieSameSite: 'lax' | 'none';
   sessionTtlHours: number;
   oauthStateTtlSeconds: number;
   swaggerEnabled: boolean;
+  corsOrigin?: string;
   frontendDistPath?: string;
   s3Endpoint: string;
   s3Bucket: string;
@@ -211,6 +213,46 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
 
   const frontendDistPath = readTrimmedString(env, 'FRONTEND_DIST_PATH');
 
+  const rawCorsOrigin = readTrimmedString(env, 'CORS_ORIGIN');
+  let corsOrigin: string | undefined;
+  if (rawCorsOrigin) {
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(rawCorsOrigin);
+    } catch {
+      throw new Error(
+        'Configuracion invalida: CORS_ORIGIN debe ser un origen HTTP/HTTPS valido.',
+      );
+    }
+    if (
+      (parsedOrigin.protocol !== 'http:' &&
+        parsedOrigin.protocol !== 'https:') ||
+      parsedOrigin.pathname !== '/' ||
+      parsedOrigin.search.length > 0 ||
+      parsedOrigin.hash.length > 0
+    ) {
+      throw new Error(
+        'Configuracion invalida: CORS_ORIGIN debe especificar solo esquema, host y puerto opcional.',
+      );
+    }
+    corsOrigin = parsedOrigin.origin;
+  }
+
+  const rawSameSite = (
+    readTrimmedString(env, 'SESSION_COOKIE_SAME_SITE') ?? 'lax'
+  ).toLowerCase();
+  if (rawSameSite !== 'lax' && rawSameSite !== 'none') {
+    throw new Error(
+      'Configuracion invalida: SESSION_COOKIE_SAME_SITE debe ser lax o none.',
+    );
+  }
+  const sessionCookieSameSite = rawSameSite;
+  if (sessionCookieSameSite === 'none' && !sessionCookieSecure) {
+    throw new Error(
+      'Configuracion invalida: SESSION_COOKIE_SAME_SITE=none requiere SESSION_COOKIE_SECURE=true.',
+    );
+  }
+
   const s3Endpoint = readTrimmedString(env, 'S3_ENDPOINT');
   const s3Bucket = readTrimmedString(env, 'S3_BUCKET');
   const s3Region =
@@ -314,9 +356,11 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     googleRedirectUri: googleRedirectUri!,
     sessionSecret: sessionSecret!,
     sessionCookieSecure,
+    sessionCookieSameSite,
     sessionTtlHours,
     oauthStateTtlSeconds,
     swaggerEnabled,
+    corsOrigin,
     frontendDistPath,
     s3Endpoint: s3Endpoint!,
     s3Bucket: s3Bucket!,

@@ -37,9 +37,10 @@ pnpm-debug.log*
 .vitest/
 *.lcov
 
-# Local agent directories, scratch & backups
+# Local agent directories, internal delivery reports, scratch & backups
 /.agents/
 /.claude/
+/docs/
 scratch/
 *.tmp
 *.bak
@@ -47,6 +48,8 @@ scratch/
 
 # IDEs and editors
 .idea/
+.vscode/
+.history/
 .project
 .classpath
 .c9/
@@ -58,25 +61,8 @@ scratch/
 *~
 ~$*
 
-# Visual Studio Code
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-!.vscode/mcp.json
-.history/*
-
 # Operating system files
 .DS_Store
 Thumbs.db
 Desktop.ini
 ehthumbs.db
-
-# personal
-/docs/*
-!/docs/entregas/
-/docs/entregas/*
-!/docs/entregas/fase-01-5.1.md
-!/docs/entregas/referencia-versionada-sse.md
-!/docs/entregas/puntaje-por-resultado-backend.md

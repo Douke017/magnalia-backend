@@ -1,7 +1,6 @@
 services:
   minio:
     image: cgr.dev/chainguard/minio:latest
-    container_name: magnalia-minio
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "127.0.0.1:9000:9000"
@@ -11,6 +10,7 @@ services:
       MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin-local-cambiar-en-piloto}
     volumes:
       - magnalia_minio_data:/data
+    restart: unless-stopped
 
   minio-init:
     image: cgr.dev/chainguard/minio-client:latest
@@ -21,5 +21,63 @@ services:
     command: ["mb", "--ignore-existing", "local/${S3_BUCKET:-magnalia-privado}"]
     restart: on-failure
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: magnalia-backend:local
+    profiles: ["app"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_PATH: /data/plataforma.sqlite
+      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
+    command: ["node", "dist/database/migrate.cli.js"]
+    volumes:
+      - magnalia_sqlite_data:/data
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: magnalia-backend:local
+    profiles: ["app"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      PORT: 3000
+      DATABASE_PATH: /data/plataforma.sqlite
+      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - magnalia_sqlite_data:/data
+    restart: unless-stopped
+
+  worker:
+    image: magnalia-backend:local
+    profiles: ["app"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      DATABASE_PATH: /data/plataforma.sqlite
+      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
+    command: ["node", "dist/worker.main.js"]
+    volumes:
+      - magnalia_sqlite_data:/data
+    restart: unless-stopped
+
 volumes:
   magnalia_minio_data:
+  magnalia_sqlite_data:
