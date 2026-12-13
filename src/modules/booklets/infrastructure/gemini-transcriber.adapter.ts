@@ -74,10 +74,45 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
       } | null;
       if (!Array.isArray(data?.pasos))
         throw new InvalidBookletResultError();
-      // Validate and project provider output before persisting the checkpoint.
+      const sanitizedSteps = data.pasos.flatMap((raw): unknown[] => {
+        if (raw === null || typeof raw !== 'object') return [raw];
+        const step = raw as Record<string, unknown>;
+        const reading = step['lectura'];
+        const rawLatex = typeof step['latex'] === 'string' ? step['latex'].trim() : null;
+        const rawEnding = step['marcaCierre'];
+        const ending =
+          rawEnding === 'RESPUESTA' || rawEnding === 'INCONCLUSO' || rawEnding === 'LIMITE_VISIBLE'
+            ? rawEnding
+            : undefined;
+        if (reading === 'DUDOSA') {
+          return [
+            {
+              ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
+                ? step['ejercicio'].trim()
+                : 'Sin identificar',
+              latex: null,
+              lectura: 'DUDOSA',
+              ...(ending && ending !== 'LIMITE_VISIBLE' ? { marcaCierre: ending } : {}),
+            },
+          ];
+        }
+        if (reading === 'LEGIBLE' && (!rawLatex || rawLatex.length === 0)) {
+          return [];
+        }
+        return [
+          {
+            ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
+              ? step['ejercicio'].trim()
+              : 'Sin identificar',
+            latex: rawLatex,
+            lectura: reading,
+            ...(ending ? { marcaCierre: ending } : {}),
+          },
+        ];
+      });
       return {
         model: response.model?.trim() || this.model,
-        steps: data.pasos as unknown[],
+        steps: sanitizedSteps,
       };
     } catch {
       throw new InvalidBookletResultError(

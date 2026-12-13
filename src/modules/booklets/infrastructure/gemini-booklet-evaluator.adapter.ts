@@ -174,29 +174,35 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
             item !== null && typeof item === 'object',
         )
         .map((item) => {
+          const rawStatus =
+            typeof item.estado === 'string' ? item.estado.trim().toUpperCase() : 'PENDIENTE';
+          const status =
+            rawStatus === 'CORRECTO' ||
+            rawStatus === 'INCORRECTO' ||
+            rawStatus === 'INCONCLUSO' ||
+            rawStatus === 'PENDIENTE'
+              ? rawStatus
+              : 'PENDIENTE';
+          const rawEv =
+            item.evidencia !== null && typeof item.evidencia === 'object'
+              ? (item.evidencia as Record<string, unknown>)
+              : null;
+          const evPage = rawEv ? Number(rawEv.pagina) : NaN;
+          const evStep = rawEv ? Number(rawEv.paso) : NaN;
           const ev =
-            item.evidencia !== null &&
-            typeof item.evidencia === 'object' &&
-            typeof (item.evidencia as Record<string, unknown>).pagina === 'number' &&
-            typeof (item.evidencia as Record<string, unknown>).paso === 'number'
+            rawEv && Number.isInteger(evPage) && evPage >= 1 && Number.isInteger(evStep) && evStep >= 1
               ? {
-                  pagina: (item.evidencia as Record<string, unknown>).pagina as number,
-                  paso: (item.evidencia as Record<string, unknown>).paso as number,
-                  ...(typeof (item.evidencia as Record<string, unknown>).ejercicio ===
-                  'string'
-                    ? {
-                        ejercicio: (
-                          (item.evidencia as Record<string, unknown>)
-                            .ejercicio as string
-                        ).trim(),
-                      }
+                  pagina: evPage,
+                  paso: evStep,
+                  ...(typeof rawEv.ejercicio === 'string' && rawEv.ejercicio.trim()
+                    ? { ejercicio: rawEv.ejercicio.trim() }
                     : {}),
                 }
               : null;
           return {
             ejercicioId:
               typeof item.ejercicioId === 'string' ? item.ejercicioId.trim() : '',
-            estado: item.estado as ModelItemVerdict['estado'],
+            estado: status,
             motivo: typeof item.motivo === 'string' ? item.motivo.trim() : '',
             resultadoLeido:
               typeof item.resultadoLeido === 'string' &&

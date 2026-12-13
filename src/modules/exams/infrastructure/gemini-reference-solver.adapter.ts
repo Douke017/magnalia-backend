@@ -69,7 +69,7 @@ const SYSTEM_INSTRUCTION = [
   'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto (Cálculo, Álgebra Lineal, Investigación Operativa, Física u otra materia). Devuelve exclusivamente JSON válido según el esquema.',
   'Usa estado "INCOMPLETA" si el documento es ilegible, borroso o carece de enunciados resolubles.',
   'Cuando estado sea "COMPLETA", incluye cada ejercicio o subinciso calificable (por ejemplo "1", "2", "3a", "3b", "3c", "4", "5") con pasos numerados desde 1 en LaTeX limpio.',
-  'Para cada ítem calificable, incluye criterioResultado con: (a) resultadoEsperado: la respuesta final exacta en LaTeX o texto matemático conciso (número, función y dominio, matriz, vector, tabla/valor óptimo, demostración esperada, etc.), y (b) puntajeMaximo: únicamente si el enunciado indica explícitamente puntos o porcentajes para ese ítem; si el enunciado NO indica el puntaje por ejercicio, devuelve puntajeMaximo en null sin inventarlo.',
+  'Para cada ejercicio calificable, incluye criterioResultado con: (a) resultadoEsperado: la respuesta final exacta y concisa (máximo 300 caracteres) en LaTeX o texto matemático (número, función y dominio, matriz, vector, valor óptimo, demostración esperada, etc.), y (b) puntajeMaximo: únicamente si el enunciado indica explícitamente puntos o porcentajes para ese ejercicio; si el enunciado NO indica el puntaje por ejercicio, devuelve puntajeMaximo en null sin inventarlo.',
   'Usa criterioResultado en null si la entrada es únicamente un encabezado agrupador sin calificación propia.',
 ].join(' ');
 
@@ -200,7 +200,34 @@ export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
       );
     }
 
-    const exercises = validateReferenceExercises(record['ejercicios']);
+    const rawExercises = Array.isArray(record['ejercicios'])
+      ? record['ejercicios'].map((entry) => {
+          if (entry === null || typeof entry !== 'object') return entry;
+          const item = entry as Record<string, unknown>;
+          const rawCriterion = item['criterioResultado'];
+          if (rawCriterion === null || rawCriterion === undefined || typeof rawCriterion !== 'object') {
+            return item;
+          }
+          const criterion = rawCriterion as Record<string, unknown>;
+          const expected =
+            typeof criterion['resultadoEsperado'] === 'string'
+              ? criterion['resultadoEsperado'].trim().slice(0, 512)
+              : '';
+          const rawMax = criterion['puntajeMaximo'];
+          const maxScore =
+            typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0 && rawMax <= 1000
+              ? rawMax
+              : null;
+          return {
+            ...item,
+            criterioResultado: expected
+              ? { resultadoEsperado: expected, puntajeMaximo: maxScore }
+              : null,
+          };
+        })
+      : record['ejercicios'];
+
+    const exercises = validateReferenceExercises(rawExercises);
     return {
       status: 'COMPLETA',
       model: this.modelName,
