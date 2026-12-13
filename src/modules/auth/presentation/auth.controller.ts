@@ -300,10 +300,10 @@ export class AuthController {
     });
 
     const redirectTarget = this.config.corsOrigin
-      ? new URL(
+      ? `${new URL(
           ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
           this.config.corsOrigin,
-        ).toString()
+        ).toString()}#sesion=${encodeURIComponent(outcome.session.sessionToken)}`
       : ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME;
 
     response.redirect(HttpStatus.FOUND, redirectTarget);

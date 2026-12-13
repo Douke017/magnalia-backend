@@ -24,10 +24,22 @@ export class TeacherAuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<TeacherRequest>();
     const cookies = request.cookies as Record<string, unknown> | undefined;
-    const rawToken =
+    const cookieToken =
       typeof cookies?.[SESSION_COOKIE_NAME] === 'string'
         ? cookies[SESSION_COOKIE_NAME]
         : undefined;
+    const authHeader = request.headers.authorization;
+    const bearerToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : undefined;
+    const querySession =
+      request.method === 'GET' &&
+      request.path.endsWith('/eventos') &&
+      typeof request.query?.['sesion'] === 'string'
+        ? request.query['sesion'].trim()
+        : undefined;
+    const rawToken = cookieToken || bearerToken || querySession || undefined;
 
     const teacher = this.authService.validateSession(rawToken);
     if (!teacher) {
