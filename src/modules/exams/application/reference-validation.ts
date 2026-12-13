@@ -1,4 +1,6 @@
+import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
 import { InvalidReferenceResultError } from './ports/reference-solver.port.js';
+import { parseProposedResultCriterion } from './result-criterion-parser.js';
 import type {
   ReferenceExercise,
   ReferenceStep,
@@ -109,8 +111,35 @@ export function validateReferenceExercises(
     }
 
     steps.sort((a, b) => a.numero - b.numero);
-    normalized.push({ ejercicio: exercise, pasos: steps });
+    const proposedCriterion = parseProposedResultCriterion(
+      record['criterioResultado'],
+    );
+    normalized.push(
+      proposedCriterion
+        ? {
+            ejercicio: exercise,
+            pasos: steps,
+            criterioResultado: proposedCriterion,
+          }
+        : { ejercicio: exercise, pasos: steps },
+    );
   }
 
-  return normalized;
+  const parentKeys = new Set(
+    normalized.flatMap(({ ejercicio }) => {
+      const { parentKey } = exerciseIdentity(ejercicio);
+      return parentKey === null ? [] : [parentKey];
+    }),
+  );
+
+  return normalized.map((entry) => {
+    if (!entry.criterioResultado) {
+      return entry;
+    }
+    const { key } = exerciseIdentity(entry.ejercicio);
+    if (parentKeys.has(key)) {
+      return { ejercicio: entry.ejercicio, pasos: entry.pasos };
+    }
+    return entry;
+  });
 }

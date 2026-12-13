@@ -15,6 +15,7 @@ export interface ReferenceStep {
 export interface ReferenceExercise {
   readonly ejercicio: string;
   readonly pasos: readonly ReferenceStep[];
+  readonly criterioResultado?: ResultCriterion | null;
 }
 
 export interface ReferenceEntry extends ReferenceExercise {
