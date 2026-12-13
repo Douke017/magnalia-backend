@@ -35,7 +35,7 @@ import {
 
 const CANDIDATE_020_PATH = resolve(
   process.cwd(),
-  '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
+  'contracts/openapi.json',
 );
 
 const SAMPLE_PDF = Buffer.from(

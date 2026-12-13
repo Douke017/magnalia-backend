@@ -49,9 +49,7 @@ const openApiPath =
   '/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/informe';
 const candidate = JSON.parse(
   readFileSync(
-    resolve(
-      '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
-    ),
+    resolve('contracts/openapi.json'),
     'utf8',
   ),
 ) as OpenApiDocumentSpec;

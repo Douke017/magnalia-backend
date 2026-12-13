@@ -58,7 +58,7 @@ const CALLBACK_FAILURE_TRANSLATIONS: Record<
       new UnauthorizedException(HTTP_ERROR_MESSAGES.IDENTITY_INVALID),
   },
   provider_unavailable: {
-    // Keep 401 until the shared OpenSpec and Angular contract includes 503.
+    // Keep 401 until the shared API contract includes 503.
     statusCode: HttpStatus.UNAUTHORIZED,
     event: 'provider_unavailable',
     createException: () =>

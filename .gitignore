@@ -36,10 +36,6 @@ pnpm-debug.log*
 /coverage
 .vitest/
 *.lcov
-
-# Local agent directories, internal delivery reports, scratch & backups
-/.agents/
-/.claude/
 /docs/
 scratch/
 *.tmp

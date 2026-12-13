@@ -37,7 +37,7 @@ import {
 
 const CANDIDATE_021_PATH = resolve(
   process.cwd(),
-  '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
+  'contracts/openapi.json',
 );
 const publishedContract = JSON.parse(
   readFileSync(resolve('contracts/openapi.json'), 'utf8'),

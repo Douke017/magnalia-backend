@@ -28,7 +28,7 @@ import { buildXlsxBuffer, buildZipBuffer } from './helpers/xlsx-fixture.js';
 
 const CANDIDATE_020_PATH = resolve(
   process.cwd(),
-  '../openspec/changes/corregir-cuadernillos-fase-1/contratos/openapi.candidato.json',
+  'contracts/openapi.json',
 );
 
 async function createConfiguredTestApp(
