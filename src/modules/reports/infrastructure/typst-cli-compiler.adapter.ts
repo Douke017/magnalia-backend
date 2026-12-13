@@ -5,29 +5,114 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
+import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
 import {
   ReportCompilationError,
   type GenerateReportPdfInput,
   type GenerateReportPdfOutput,
   type ReportPdfGeneratorPort,
 } from '../application/ports/report-pdf-generator.port.js';
-import { latexToTypst } from './latex-to-typst.js';
+import { latexToRichTypst, type RichContent } from './latex-to-typst.js';
 
 const run = promisify(execFile);
 const template = new URL('./review-report.typ', import.meta.url);
-const reportMathSymbols = new Map([
-  ['\\mathbb{C}', 'ℂ'], ['\\mathbb{N}', 'ℕ'], ['\\mathbb{Q}', 'ℚ'],
-  ['\\mathbb{R}', 'ℝ'], ['\\mathbb{Z}', 'ℤ'], ['\\setminus', '∖'], ['\\implies', '⇒'],
-  ['\\lim', '\\operatorname{lim}'],
-]);
 
-function convertReportFormula(source: string) {
-  const normalized = source.replace(
-    /\\\\|\\(?:text|mathrm|operatorname)\s*\{[^{}]*\}|\\mathbb\{[CNQRZ]\}|\\(?:setminus|implies|lim)(?![a-zA-Z])/gu,
-    (token) => reportMathSymbols.get(token) ?? token,
-  );
-  const formula = latexToTypst(normalized);
-  return formula.kind === 'literal' ? { ...formula, value: source.trim() } : formula;
+function formatExerciseLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'sin identificar') return 'Sin identificar';
+  const stripped = trimmed.replace(/^(?:ejercicio|problema|inciso)(?:\s+|$)/iu, '').trim();
+  return stripped ? `Ejercicio ${stripped}` : 'Ejercicio';
+}
+
+function formatFriendlyIssue(issue: { codigo: string; mensaje: string }) {
+  if (issue.codigo === 'LECTURA_DUDOSA') {
+    return {
+      title: 'Revisión visual recomendada',
+      message:
+        'Algunos trazos del manuscrito presentaron lectura dudosa. Revisa los ejercicios señalados antes de confirmar la calificación final.',
+    };
+  }
+  return {
+    title: 'Aviso de revisión',
+    message: issue.mensaje,
+  };
+}
+
+interface ReportExerciseCard {
+  label: string;
+  status: 'CORRECTO' | 'INCORRECTO' | 'INCONCLUSO' | 'PENDIENTE' | null;
+  points: number | null;
+  maximum: number | null;
+  reason: RichContent | null;
+  readFormula: RichContent | null;
+  expectedFormula: RichContent | null;
+  observations: { category: string; detail: RichContent }[];
+  procedure: { uncertain: boolean; content: RichContent | null }[];
+}
+
+function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[] {
+  const cards: ReportExerciseCard[] = [];
+  const byKey = new Map<string, ReportExerciseCard>();
+
+  const ensureCard = (rawLabel: string): ReportExerciseCard => {
+    const key = exerciseIdentity(rawLabel).key || rawLabel.trim().toLowerCase();
+    const existing = byKey.get(key);
+    if (existing) return existing;
+    const card: ReportExerciseCard = {
+      label: formatExerciseLabel(rawLabel),
+      status: null,
+      points: null,
+      maximum: null,
+      reason: null,
+      readFormula: null,
+      expectedFormula: null,
+      observations: [],
+      procedure: [],
+    };
+    byKey.set(key, card);
+    cards.push(card);
+    return card;
+  };
+
+  if (input.assessment) {
+    for (const item of input.assessment.items) {
+      const card = ensureCard(item.ejercicio);
+      card.label = formatExerciseLabel(item.ejercicio);
+      card.status = item.estado;
+      card.points = item.puntos;
+      card.maximum = item.puntajeMaximo;
+      card.reason = item.motivo ? latexToRichTypst(item.motivo) : null;
+      card.readFormula =
+        item.resultadoLeido === null ? null : latexToRichTypst(item.resultadoLeido);
+      card.expectedFormula =
+        item.resultadoEsperado === null ? null : latexToRichTypst(item.resultadoEsperado);
+    }
+  }
+
+  for (const step of input.transcription) {
+    const card = ensureCard(step.ejercicio);
+    card.procedure.push({
+      uncertain: step.lectura === 'DUDOSA' || step.latex === null,
+      content: step.latex === null ? null : latexToRichTypst(step.latex),
+    });
+  }
+
+  for (const obs of input.observations) {
+    const card = ensureCard(obs.ejercicio);
+    const alreadyDuplicate = card.observations.some(
+      (existing) =>
+        existing.category === obs.categoria &&
+        JSON.stringify(existing.detail) === JSON.stringify(latexToRichTypst(obs.detalle)),
+    );
+    if (!alreadyDuplicate) {
+      card.observations.push({
+        category: obs.categoria,
+        detail: latexToRichTypst(obs.detalle),
+      });
+    }
+  }
+
+  return cards;
 }
 
 export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
@@ -46,25 +131,27 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
         const main = join(root, 'report.typ');
         const target = join(root, 'report.pdf');
         const data = {
-          ...input,
-          assessment: input.assessment ? {
-            ...input.assessment,
-            items: input.assessment.items.map((item) => ({
-              ...item,
-              expectedFormula: item.resultadoEsperado === null ? null : convertReportFormula(item.resultadoEsperado),
-              readFormula: item.resultadoLeido === null ? null : convertReportFormula(item.resultadoLeido),
-            })),
-          } : null,
+          section: input.section,
+          exam: input.exam,
+          student: input.student,
+          estimatedScore: input.estimatedScore,
+          issues: input.issues.map(formatFriendlyIssue),
+          assessment: input.assessment
+            ? {
+                puntajeMaximo: input.assessment.puntajeMaximo,
+                subtotal: input.assessment.subtotal,
+                items: input.assessment.items.map((item) => ({
+                  ejercicio: formatExerciseLabel(item.ejercicio),
+                  estado: item.estado,
+                  puntos: item.puntos,
+                  puntajeMaximo: item.puntajeMaximo,
+                })),
+              }
+            : null,
+          exercises: buildExerciseCards(input),
           reference: input.reference.map(({ ejercicio: exercise, pasos: steps }) => ({
-            ejercicio: exercise,
-            pasos: steps.map(({ numero: number, latex }) => ({
-              numero: number,
-              formula: convertReportFormula(latex),
-            })),
-          })),
-          transcription: input.transcription.map(({ latex, ...step }) => ({
-            ...step,
-            formula: latex === null ? null : convertReportFormula(latex),
+            label: formatExerciseLabel(exercise),
+            lines: steps.map(({ latex }) => latexToRichTypst(latex)),
           })),
         };
 

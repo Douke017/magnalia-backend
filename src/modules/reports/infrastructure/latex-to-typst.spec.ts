@@ -1,4 +1,4 @@
-import { latexToTypst } from './latex-to-typst.js';
+import { latexToRichTypst, latexToTypst } from './latex-to-typst.js';
 
 describe('Formula conversion for Typst', () => {
   it('converts fractions, both script forms, symbols, and Spanish text', () => {
@@ -62,6 +62,30 @@ describe('Formula conversion for Typst', () => {
             value: [{ kind: 'fraction' }, { kind: 'symbol', value: '|' }],
           },
         },
+      ],
+    });
+  });
+
+  it('supports limits, trig operators, blackboard sets, nth roots, cases, and mixed prose with math', () => {
+    expect(
+      latexToTypst(String.raw`\lim_{x \to 0} \frac{\sin x}{x} = 1`),
+    ).toMatchObject({ kind: 'math' });
+    expect(
+      latexToTypst(String.raw`x \in \mathbb{R} \setminus \{-2\}, \sqrt[3]{x}`),
+    ).toMatchObject({ kind: 'math' });
+    expect(
+      latexToTypst(String.raw`f(x) = \begin{cases} x^2 & x \geq 0 \\ -x & x < 0 \end{cases}`),
+    ).toMatchObject({ kind: 'math' });
+    expect(
+      latexToRichTypst(String.raw`El dominio es $x \in \mathbb{R} \setminus \{-2\}$ y $\lim_{x\to 2} f(x) = \frac{1}{4}$.`),
+    ).toEqual({
+      kind: 'rich',
+      segments: [
+        { kind: 'prose', value: 'El dominio es ' },
+        expect.objectContaining({ kind: 'math' }),
+        { kind: 'prose', value: ' y ' },
+        expect.objectContaining({ kind: 'math' }),
+        { kind: 'prose', value: '.' },
       ],
     });
   });

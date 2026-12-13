@@ -1,13 +1,26 @@
-type Formula =
+export type Formula =
   | { kind: 'symbol' | 'text'; value: string }
   | { kind: 'fraction'; numerator: Formula[]; denominator: Formula[] }
-  | { kind: 'root' | 'group' | 'delimited'; value: Formula[] }
+  | { kind: 'root'; value: Formula[]; index?: Formula[] }
+  | { kind: 'group' | 'delimited'; value: Formula[] }
+  | { kind: 'accent'; accent: 'overline' | 'hat' | 'vec' | 'bar'; value: Formula[] }
   | { kind: 'scripts'; base: Formula; sub?: Formula[]; sup?: Formula[] }
   | { kind: 'matrix'; delimiter: string | null; rows: Formula[][][] };
 
 export type TypstFormula =
   | { kind: 'math'; items: Formula[] }
   | { kind: 'literal'; value: string };
+
+export type RichContent =
+  | { kind: 'math'; items: Formula[] }
+  | { kind: 'literal'; value: string }
+  | {
+      kind: 'rich';
+      segments: (
+        | { kind: 'prose'; value: string }
+        | { kind: 'math'; items: Formula[] }
+      )[];
+    };
 
 const SYMBOLS = new Map(
   Object.entries({
@@ -17,22 +30,35 @@ const SYMBOLS = new Map(
     delta: 'δ',
     epsilon: 'ε',
     varepsilon: 'ϵ',
+    zeta: 'ζ',
+    eta: 'η',
     theta: 'θ',
+    vartheta: 'ϑ',
+    iota: 'ι',
+    kappa: 'κ',
     lambda: 'λ',
     mu: 'μ',
+    nu: 'ν',
+    xi: 'ξ',
     pi: 'π',
     rho: 'ρ',
     sigma: 'σ',
     tau: 'τ',
+    upsilon: 'υ',
     phi: 'ϕ',
     varphi: 'φ',
+    chi: 'χ',
+    psi: 'ψ',
     omega: 'ω',
     Gamma: 'Γ',
     Delta: 'Δ',
     Theta: 'Θ',
     Lambda: 'Λ',
+    Xi: 'Ξ',
     Pi: 'Π',
     Sigma: 'Σ',
+    Phi: 'Φ',
+    Psi: 'Ψ',
     Omega: 'Ω',
     times: '×',
     cdot: '⋅',
@@ -47,34 +73,143 @@ const SYMBOLS = new Map(
     neq: '≠',
     approx: '≈',
     equiv: '≡',
+    sim: '∼',
+    simeq: '≃',
+    cong: '≅',
+    propto: '∝',
     in: '∈',
     notin: '∉',
+    ni: '∋',
+    subset: '⊂',
+    subseteq: '⊆',
+    supset: '⊃',
+    supseteq: '⊇',
+    cup: '∪',
+    cap: '∩',
+    setminus: '∖',
+    emptyset: '∅',
+    varnothing: '∅',
     forall: '∀',
     exists: '∃',
+    nexists: '∄',
     infty: '∞',
     sum: '∑',
     prod: '∏',
     int: '∫',
+    iint: '∬',
+    iiint: '∭',
+    oint: '∮',
     partial: '∂',
+    nabla: '∇',
     to: '→',
     rightarrow: '→',
+    longrightarrow: '⟶',
     leftarrow: '←',
+    longleftarrow: '⟵',
+    leftrightarrow: '↔',
+    mapsto: '↦',
     Rightarrow: '⇒',
+    implies: '⇒',
+    Leftarrow: '⇐',
+    impliedby: '⇐',
     Leftrightarrow: '⇔',
+    iff: '⇔',
     ldots: '…',
+    dots: '…',
     cdots: '⋯',
     vdots: '⋮',
     ddots: '⋱',
     langle: '⟨',
     rangle: '⟩',
+    lfloor: '⌊',
+    rfloor: '⌋',
+    lceil: '⌈',
+    rceil: '⌉',
+    lvert: '|',
+    rvert: '|',
+    lVert: '‖',
+    rVert: '‖',
+    perp: '⊥',
+    parallel: '∥',
+    angle: '∠',
+    degree: '°',
+    circ: '∘',
+    ast: '∗',
+    star: '⋆',
+    bullet: '•',
+    oplus: '⊕',
+    otimes: '⊗',
+    ell: 'ℓ',
+    prime: '′',
+    neg: '¬',
+    lnot: '¬',
+    land: '∧',
+    lor: '∨',
+    therefore: '∴',
+    because: '∵',
     '{': '{',
     '}': '}',
     '%': '%',
+    '$': '$',
+    '&': '&',
+    _: '_',
+    '#': '#',
     '|': '‖',
   }),
 );
 
-const DELIMITERS = new Map([
+const OPERATORS = new Set([
+  'sin',
+  'cos',
+  'tan',
+  'cot',
+  'sec',
+  'csc',
+  'arcsin',
+  'arccos',
+  'arctan',
+  'sinh',
+  'cosh',
+  'tanh',
+  'ln',
+  'log',
+  'exp',
+  'lim',
+  'limsup',
+  'liminf',
+  'det',
+  'dim',
+  'max',
+  'min',
+  'sup',
+  'inf',
+  'arg',
+  'deg',
+  'gcd',
+  'mod',
+  'ker',
+  'rank',
+  'tr',
+  'dom',
+  'Dom',
+  'sen',
+  'tg',
+  'cotg',
+]);
+
+const BLACKBOARD = new Map(
+  Object.entries({
+    C: 'ℂ',
+    H: 'ℍ',
+    N: 'ℕ',
+    P: 'ℙ',
+    Q: 'ℚ',
+    R: 'ℝ',
+    Z: 'ℤ',
+  }),
+);
+
+const DELIMITERS = new Map<string, string | null>([
   ['matrix', null],
   ['smallmatrix', null],
   ['pmatrix', '('],
@@ -82,6 +217,60 @@ const DELIMITERS = new Map([
   ['Bmatrix', '{'],
   ['vmatrix', '|'],
   ['Vmatrix', '‖'],
+  ['cases', '{'],
+  ['aligned', null],
+  ['align', null],
+  ['align*', null],
+  ['gathered', null],
+  ['array', null],
+]);
+
+const FLEXIBLE_ENVIRONMENTS = new Set([
+  'cases',
+  'aligned',
+  'align',
+  'align*',
+  'gathered',
+  'array',
+]);
+
+const IGNORED_MODIFIERS = new Set([
+  'displaystyle',
+  'textstyle',
+  'scriptstyle',
+  'scriptscriptstyle',
+  'limits',
+  'nolimits',
+  'big',
+  'Big',
+  'bigg',
+  'Bigg',
+  'bigl',
+  'bigr',
+  'Bigl',
+  'Bigr',
+  'biggl',
+  'biggr',
+  'Biggl',
+  'Biggr',
+  'middle',
+  '!',
+]);
+
+const SPACE_COMMANDS = new Set([',', ';', ':', ' ', 'quad', 'qquad', 'enspace', 'thinspace']);
+
+const STYLE_WRAPPERS = new Set([
+  'mathbf',
+  'mathit',
+  'mathcal',
+  'mathfrak',
+  'mathsf',
+  'mathtt',
+  'boldsymbol',
+  'bm',
+  'underline',
+  'boxed',
+  'textnormal',
 ]);
 
 export function latexToTypst(latex: string): TypstFormula {
@@ -111,6 +300,52 @@ export function latexToTypst(latex: string): TypstFormula {
     if (!(error instanceof SyntaxError)) throw error;
     return { kind: 'literal', value: source };
   }
+}
+
+export function latexToRichTypst(source: string): RichContent {
+  const trimmed = source.trim();
+  if (!trimmed) return { kind: 'literal', value: '' };
+
+  const pattern = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/gu;
+  const matches = [...trimmed.matchAll(pattern)];
+
+  if (matches.length === 0) {
+    return latexToTypst(trimmed);
+  }
+
+  // Entire string is a single math block
+  if (matches.length === 1 && matches[0]!.index === 0 && matches[0]![0].length === trimmed.length) {
+    return latexToTypst(trimmed);
+  }
+
+  const segments: (
+    | { kind: 'prose'; value: string }
+    | { kind: 'math'; items: Formula[] }
+  )[] = [];
+  let cursor = 0;
+
+  for (const match of matches) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      const prose = trimmed.slice(cursor, start);
+      if (prose) segments.push({ kind: 'prose', value: prose });
+    }
+    const inner = match[1] ?? match[2] ?? match[3] ?? match[4] ?? '';
+    const parsed = latexToTypst(inner);
+    if (parsed.kind === 'math' && parsed.items.length > 0) {
+      segments.push({ kind: 'math', items: parsed.items });
+    } else {
+      segments.push({ kind: 'prose', value: inner.trim() });
+    }
+    cursor = start + match[0].length;
+  }
+
+  if (cursor < trimmed.length) {
+    const trailing = trimmed.slice(cursor);
+    if (trailing) segments.push({ kind: 'prose', value: trailing });
+  }
+
+  return segments.length > 0 ? { kind: 'rich', segments } : { kind: 'literal', value: trimmed };
 }
 
 class LatexParser {
@@ -179,6 +414,14 @@ class LatexParser {
     return [atom];
   }
 
+  private readOptionalBracket(depth: number): Formula[] | undefined {
+    this.skipWhitespace();
+    if (!this.consume('[')) return undefined;
+    const value = this.readSequence([']'], depth);
+    if (!this.consume(']')) throw new SyntaxError();
+    return value;
+  }
+
   private readAtom(depth: number): Formula | null {
     if (depth > 32) throw new SyntaxError();
     if (this.source.startsWith('{', this.position)) {
@@ -191,7 +434,7 @@ class LatexParser {
     const character = this.source[this.position++];
     if (
       !character ||
-      !/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|/'-]$/u.test(character)
+      !/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|/'°%-]$/u.test(character)
     ) {
       throw new SyntaxError();
     }
@@ -211,21 +454,61 @@ class LatexParser {
     const symbol = SYMBOLS.get(command);
     if (symbol) return { kind: 'symbol', value: symbol };
 
+    if (OPERATORS.has(command)) {
+      return { kind: 'text', value: command };
+    }
+
+    if (IGNORED_MODIFIERS.has(command)) {
+      return null;
+    }
+
+    if (SPACE_COMMANDS.has(command)) {
+      return { kind: 'text', value: ' ' };
+    }
+
+    if (STYLE_WRAPPERS.has(command)) {
+      return { kind: 'group', value: this.readArgument(depth + 1) };
+    }
+
     switch (command) {
       case 'frac':
       case 'dfrac':
       case 'tfrac':
+      case 'cfrac':
         return {
           kind: 'fraction',
           numerator: this.readArgument(depth + 1),
           denominator: this.readArgument(depth + 1),
         };
-      case 'sqrt':
-        return { kind: 'root', value: this.readArgument(depth + 1) };
+      case 'sqrt': {
+        const index = this.readOptionalBracket(depth + 1);
+        const value = this.readArgument(depth + 1);
+        return index ? { kind: 'root', value, index } : { kind: 'root', value };
+      }
       case 'text':
+      case 'textbf':
+      case 'textit':
       case 'mathrm':
       case 'operatorname':
+      case 'mbox':
         return { kind: 'text', value: this.readGroupLiteral() };
+      case 'mathbb': {
+        const letters = this.readGroupLiteral().trim();
+        const mapped = Array.from(letters)
+          .map((ch) => BLACKBOARD.get(ch) ?? ch)
+          .join('');
+        return { kind: 'symbol', value: mapped };
+      }
+      case 'overline':
+        return { kind: 'accent', accent: 'overline', value: this.readArgument(depth + 1) };
+      case 'bar':
+        return { kind: 'accent', accent: 'bar', value: this.readArgument(depth + 1) };
+      case 'hat':
+      case 'widehat':
+        return { kind: 'accent', accent: 'hat', value: this.readArgument(depth + 1) };
+      case 'vec':
+      case 'overrightarrow':
+        return { kind: 'accent', accent: 'vec', value: this.readArgument(depth + 1) };
       case 'left': {
         const start = this.readDelimiter();
         const value = this.readSequence(['\\right'], depth);
@@ -235,14 +518,8 @@ class LatexParser {
       }
       case 'begin':
         return this.readMatrix(depth + 1);
-      case ',':
-      case ';':
-      case ' ':
-      case 'quad':
-      case 'qquad':
-        return { kind: 'text', value: ' ' };
-      case '!':
-        return null;
+      case '\\':
+        return { kind: 'text', value: ' ; ' };
       default:
         throw new SyntaxError();
     }
@@ -254,8 +531,8 @@ class LatexParser {
     const value = this.consume('\\')
       ? SYMBOLS.get(this.readCommandName())
       : this.source[this.position++];
-    if (!value || !'()[]{}|‖⟨⟩'.includes(value)) throw new SyntaxError();
-    return [{ kind: 'symbol', value: value }];
+    if (!value || !'()[]{}|‖⟨⟩⌊⌋⌈⌉'.includes(value)) throw new SyntaxError();
+    return [{ kind: 'symbol', value }];
   }
 
   private readGroupLiteral(): string {
@@ -270,6 +547,11 @@ class LatexParser {
     const environment = this.readGroupLiteral();
     const delimiter = DELIMITERS.get(environment);
     if (delimiter === undefined) throw new SyntaxError();
+    if (environment === 'array') {
+      // Consume column spec like {cc} or {l|r}
+      this.readGroupLiteral();
+    }
+    const flexible = FLEXIBLE_ENVIRONMENTS.has(environment);
 
     const end = ['&', '\\\\', '\\end'];
     const rows: Formula[][][] = [];
@@ -279,12 +561,28 @@ class LatexParser {
       if (row.length > 32 || rows.length >= 32) throw new SyntaxError();
       if (this.consume('&')) continue;
       rows.push(row);
-      if (row.length !== rows[0]!.length) throw new SyntaxError();
+      if (!flexible && row.length !== rows[0]!.length) throw new SyntaxError();
       if (this.consume('\\end')) {
         if (this.readGroupLiteral() !== environment) throw new SyntaxError();
-        return { kind: 'matrix', delimiter, rows: rows };
+        if (flexible) {
+          const maxCols = Math.max(...rows.map((r) => r.length));
+          for (const r of rows) {
+            while (r.length < maxCols) r.push([]);
+          }
+        }
+        return { kind: 'matrix', delimiter, rows };
       }
       if (!this.consume('\\\\')) throw new SyntaxError();
+      this.skipWhitespace();
+      if (flexible && this.source.startsWith('\\end', this.position)) {
+        this.consume('\\end');
+        if (this.readGroupLiteral() !== environment) throw new SyntaxError();
+        const maxCols = Math.max(...rows.map((r) => r.length));
+        for (const r of rows) {
+          while (r.length < maxCols) r.push([]);
+        }
+        return { kind: 'matrix', delimiter, rows };
+      }
       row = [];
     }
   }
