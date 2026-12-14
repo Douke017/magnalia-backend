@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
@@ -58,7 +59,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
     if (!this.apiKey)
       throw new Error('Proveedor de transcripción sin credencial.');
     this.client ??= new GoogleGenAI({ apiKey: this.apiKey });
-    const response = await this.client.interactions.create({
+    const response = await withProviderDeadline(GEMINI_REQUEST_TIMEOUT_MS, (signal) => this.client!.interactions.create({
       model: this.model,
       store: false,
       system_instruction: INSTRUCTION,
@@ -66,7 +67,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
         { type: 'image', data: bytes.toString('base64'), mime_type: mimeType },
       ],
       response_format: { type: 'text', mime_type: 'application/json', schema },
-    });
+    }, { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } }));
 
     try {
       const data = JSON.parse(response.output_text ?? '') as {

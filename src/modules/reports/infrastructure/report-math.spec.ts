@@ -1,0 +1,40 @@
+import { latexToReportContent } from './report-math.js';
+
+it.each([
+  '\\frac{1}{2}$',
+  'e^{2/3}$$',
+  '\\(e^{2/3}',
+  'e^{2/3}\\)',
+  '\\left\\{ x\\neq -2\\,\\middle|\\,\\frac{x+1}{x+2} \\neq 0 \\right\\}=\\mathbb{R}\\setminus\\{-2,-1\\}',
+])('renders repaired report math %s', (source) => {
+  expect(latexToReportContent(source).kind).toBe('math');
+});
+
+it('preserves array alignment, vertical rules, full rules, and partial rules', () => {
+  expect(latexToReportContent(
+    '\\begin{array}{l|r}3x^2+x-1 & x+1 \\\\ \\cline{2-2} x^2 & 2 \\\\ \\hline 0 & 1 \\end{array}',
+  )).toMatchObject({
+    kind: 'math',
+    items: [{
+      kind: 'matrix',
+      arrayLayout: {
+        columns: ['l', 'r'], vertical: [1],
+        horizontal: [{ y: 1, start: 1, end: 2 }, { y: 2, start: 0, end: 2 }],
+      },
+    }],
+  });
+});
+
+it('typesets a plain Greek equation inside prose and replaces unsupported math with a notice', () => {
+  expect(latexToReportContent('Elige delta = varepsilon/3 y justifica $\\desconocido{x}$.'))
+    .toMatchObject({
+      kind: 'rich',
+      segments: [
+        { kind: 'prose', value: 'Elige ' },
+        { kind: 'math', items: expect.arrayContaining([{ kind: 'symbol', value: 'δ' }]) },
+        { kind: 'prose', value: ' y justifica ' },
+        { kind: 'prose', value: '[Fórmula pendiente de representación]' },
+        { kind: 'prose', value: '.' },
+      ],
+    });
+});

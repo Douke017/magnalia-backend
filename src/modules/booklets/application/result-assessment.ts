@@ -1,6 +1,9 @@
+import { scoreFromUnits, scoreUnits } from '../../../common/validation/score-precision.js';
 import { parentExerciseKeys } from '../../exams/application/reference-identity.js';
 import type { ReferenceEntry } from '../../exams/application/types/exams.types.js';
 import type { ModelItemVerdict } from './ports/booklet-pipeline.port.js';
+import { cleanReadResult } from './read-result.js';
+import { evidenceExerciseKey, indexTranscriptionEvidence } from './transcription-evidence.js';
 import {
   RESULT_ASSESSMENT_STATUSES,
   type ResultAssessment,
@@ -10,33 +13,18 @@ import {
 
 const VALID_STATUSES = new Set<string>(RESULT_ASSESSMENT_STATUSES);
 
-function roundPoints(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function sanitizeText(raw: string | null | undefined, fallback: string, max = 300): string {
+function sanitizeText(raw: string | null | undefined, fallback: string, max = 600): string {
   const clean = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
   if (!clean) return fallback;
   return Array.from(clean).slice(0, max).join('');
 }
 
-function resolveCitedStep(
-  evidence: ModelItemVerdict['evidencia'],
-  transcription: readonly TranscribedStep[],
-): TranscribedStep | undefined {
-  if (!evidence) return undefined;
-  const byPageAndStep = transcription.filter(
-    (s) => s.pagina === evidence.pagina && s.paso === evidence.paso,
-  );
-  if (byPageAndStep.length === 0) return undefined;
-  if (byPageAndStep.length === 1) return byPageAndStep[0];
-  if (evidence.ejercicio) {
-    const exact = byPageAndStep.find(
-      (s) => s.ejercicio.trim().toLowerCase() === evidence.ejercicio!.trim().toLowerCase(),
-    );
-    if (exact) return exact;
-  }
-  return byPageAndStep[0];
+function normalizeEvidenceText(text: string | null): string {
+  return (cleanReadResult(text) ?? '').normalize('NFC').replace(/\s+/gu, ' ');
+}
+
+function stepAnchor(step: TranscribedStep) {
+  return { pagina: step.pagina, paso: step.paso, ejercicio: step.ejercicio };
 }
 
 function buildPendingItem(
@@ -68,11 +56,22 @@ export function assessBookletResults(input: {
   readonly completePages: boolean;
 }): { readonly assessment: ResultAssessment; readonly total: number | null } {
   const parents = parentExerciseKeys(input.reference);
-  const verdictById = new Map(
-    input.verdicts
-      .filter((v) => v.ejercicioId.length > 0)
-      .map((v) => [v.ejercicioId, v]),
-  );
+  const referenceKeys = input.reference.map((entry) => entry.claveEjercicio);
+  const exerciseKey = (label: string | undefined) => evidenceExerciseKey(label, referenceKeys);
+  const findEvidence = indexTranscriptionEvidence(input.transcription, referenceKeys);
+  const verdictById = new Map<string, ModelItemVerdict>();
+  const conflicts = new Set<string>();
+  for (const verdict of input.verdicts) {
+    const previous = verdictById.get(verdict.ejercicioId);
+    if (previous && (
+      previous.estado !== verdict.estado ||
+      normalizeEvidenceText(previous.resultadoLeido) !== normalizeEvidenceText(verdict.resultadoLeido) ||
+      previous.evidencia?.pagina !== verdict.evidencia?.pagina ||
+      previous.evidencia?.paso !== verdict.evidencia?.paso ||
+      exerciseKey(previous.evidencia?.ejercicio) !== exerciseKey(verdict.evidencia?.ejercicio)
+    )) conflicts.add(verdict.ejercicioId);
+    verdictById.set(verdict.ejercicioId, verdict);
+  }
 
   const items: ResultAssessmentItem[] = input.reference
     .filter((entry) => !parents.has(entry.claveEjercicio))
@@ -86,6 +85,9 @@ export function assessBookletResults(input: {
       }
 
       const verdict = verdictById.get(entry.ejercicioId);
+      if (conflicts.has(entry.ejercicioId)) {
+        return buildPendingItem(entry, 'La evaluación devolvió veredictos incompatibles para el mismo ítem.');
+      }
       if (!verdict || !VALID_STATUSES.has(verdict.estado)) {
         return buildPendingItem(
           entry,
@@ -93,17 +95,14 @@ export function assessBookletResults(input: {
         );
       }
 
-      const citedStep = resolveCitedStep(verdict.evidencia, input.transcription);
-      const normalizedEvidence = citedStep
-        ? {
-            pagina: citedStep.pagina,
-            paso: citedStep.paso,
-            ejercicio: citedStep.ejercicio,
-          }
-        : null;
-      const readResult = verdict.resultadoLeido
-        ? sanitizeText(verdict.resultadoLeido, '', 200) || null
-        : null;
+      const entryKey = entry.claveEjercicio;
+      const citedKey = exerciseKey(verdict.evidencia?.ejercicio);
+      const citedStep = verdict.evidencia && (citedKey === entryKey ||
+        (citedKey === 'sin identificar' && verdict.estado === 'PENDIENTE'))
+        ? findEvidence(verdict.evidencia)
+        : undefined;
+      const normalizedEvidence = citedStep ? stepAnchor(citedStep) : null;
+      const readResult = citedStep?.lectura === 'LEGIBLE' ? cleanReadResult(citedStep.latex) : null;
 
       if (verdict.estado === 'PENDIENTE') {
         return buildPendingItem(
@@ -137,11 +136,26 @@ export function assessBookletResults(input: {
         );
       }
 
+      const doubtfulClosing = input.transcription.find((step) =>
+        exerciseKey(step.ejercicio) === entryKey &&
+        (step.lectura === 'DUDOSA' || step.latex === null) &&
+        (step.pagina > citedStep.pagina || (step.pagina === citedStep.pagina && step.paso > citedStep.paso)));
+      if (doubtfulClosing) {
+        return buildPendingItem(entry, 'Hay una lectura dudosa posterior que puede cambiar el resultado.',
+          stepAnchor(doubtfulClosing));
+      }
+
+      const modelResult = normalizeEvidenceText(verdict.resultadoLeido);
       if (
-        (verdict.estado === 'INCORRECTO' || verdict.estado === 'INCONCLUSO') &&
-        !input.completePages &&
-        !readResult
+        (verdict.estado !== 'INCONCLUSO' && !readResult) ||
+        ((modelResult !== '' || verdict.estado !== 'INCONCLUSO') &&
+          modelResult !== normalizeEvidenceText(citedStep.latex))
       ) {
+        return buildPendingItem(entry, 'El resultado informado difiere del fragmento transcrito.',
+          normalizedEvidence, readResult);
+      }
+
+      if (verdict.estado === 'INCONCLUSO' && !input.completePages) {
         return buildPendingItem(
           entry,
           'Falta confirmar que se cargaron todas las hojas del cuadernillo.',
@@ -150,12 +164,17 @@ export function assessBookletResults(input: {
         );
       }
 
+      if (verdict.estado === 'INCORRECTO' && citedStep.marcaCierre !== 'RESPUESTA') {
+        return buildPendingItem(entry, 'El fragmento citado no identifica una respuesta final inequívoca.',
+          normalizedEvidence, readResult);
+      }
+
       // All-or-nothing scoring by final result (Phase 1: no partial step credit).
       const points =
         criterion.puntajeMaximo === null
           ? null
           : verdict.estado === 'CORRECTO'
-            ? roundPoints(criterion.puntajeMaximo)
+            ? criterion.puntajeMaximo
             : 0;
 
       const defaultMotivo =
@@ -171,7 +190,7 @@ export function assessBookletResults(input: {
         estado: verdict.estado,
         motivo: sanitizeText(verdict.motivo, defaultMotivo),
         resultadoEsperado: criterion.resultadoEsperado,
-        resultadoLeido: readResult ?? citedStep.latex,
+        resultadoLeido: verdict.estado === 'INCONCLUSO' ? null : readResult,
         puntajeMaximo: criterion.puntajeMaximo,
         puntos: points,
         evidencia: normalizedEvidence,
@@ -181,15 +200,18 @@ export function assessBookletResults(input: {
   const scoredItems = items.filter(
     (item) => item.puntos !== null && item.puntajeMaximo !== null,
   );
+  const totals = scoredItems.reduce(
+    (sum, item) => ({
+      points: sum.points + scoreUnits(item.puntos!),
+      maximum: sum.maximum + scoreUnits(item.puntajeMaximo!),
+    }),
+    { points: 0n, maximum: 0n },
+  );
   const subtotal =
     scoredItems.length > 0
       ? {
-          puntos: roundPoints(
-            scoredItems.reduce((sum, item) => sum + item.puntos!, 0),
-          ),
-          puntajeMaximo: roundPoints(
-            scoredItems.reduce((sum, item) => sum + item.puntajeMaximo!, 0),
-          ),
+          puntos: scoreFromUnits(totals.points),
+          puntajeMaximo: scoreFromUnits(totals.maximum),
         }
       : null;
 
@@ -201,7 +223,8 @@ export function assessBookletResults(input: {
         item.puntos !== null &&
         item.puntajeMaximo !== null,
     );
-  const total = allScored ? subtotal!.puntos : null;
+  const total = allScored && input.maximum !== null && totals.maximum === scoreUnits(input.maximum)
+    ? subtotal!.puntos : null;
 
   return {
     assessment: {

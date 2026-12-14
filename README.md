@@ -52,9 +52,11 @@ docker compose --profile app up -d --build
 # Producción con HTTPS automático (Caddy + Let's Encrypt, ideal para proxy de AWS Amplify)
 API_DOMAIN=api.tu-dominio.com docker compose --profile app --profile tls up -d --build
 
-# Despliegue en Docker Swarm
-docker stack deploy -c docker-stack.yml magnalia
 ```
+
+Para la PWA y SSE se recomienda un solo origen HTTPS. Configura el proxy del frontend para enviar `/api` al Backend, o sirve el build de Angular con `FRONTEND_DIST_PATH`. El callback de Google debe usar el origen público del navegador y la PWA debe usar rutas relativas a `/api`. La sesión se transporta mediante la cookie `HttpOnly`.
+
+En un frontend separado, la continuidad depende de que el navegador permita la cookie entre sitios y de que el frontend use credenciales en HTTP y SSE. Para la demo se prefiere el mismo origen.
 
 ## CI y verificación
 

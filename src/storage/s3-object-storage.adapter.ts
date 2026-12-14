@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { Readable } from 'node:stream';
+import { addAbortSignal, Readable } from 'node:stream';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -8,6 +8,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { OnApplicationShutdown } from '@nestjs/common';
 import { DEFAULT_CONFIG_VALUES } from '../common/constants/app.constants.js';
+import { S3_READ_TIMEOUT_MS, withProviderDeadline } from '../common/async/provider-deadline.js';
 import {
   ObjectNotFoundError,
   type ObjectStoragePort,
@@ -117,26 +118,24 @@ export class S3ObjectStorageAdapter
 
   async getObjectStream(key: string): Promise<StoredObjectStream> {
     try {
-      const response = await this.client.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        }),
-      );
-      if (!response.Body) {
-        throw new ObjectNotFoundError();
-      }
-      if (response.Body instanceof Readable) {
+      const bodySignal = AbortSignal.timeout(S3_READ_TIMEOUT_MS);
+      return await withProviderDeadline(S3_READ_TIMEOUT_MS, async (signal) => {
+        const response = await this.client.send(
+          new GetObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: signal },
+        );
+        if (!response.Body) throw new ObjectNotFoundError();
+        if (response.Body instanceof Readable) {
+          return {
+            stream: addAbortSignal(bodySignal, response.Body),
+            contentLength: response.ContentLength,
+          };
+        }
+        const bytes = await response.Body.transformToByteArray();
         return {
-          stream: response.Body,
-          contentLength: response.ContentLength,
+          stream: Readable.from(Buffer.from(bytes)),
+          contentLength: bytes.byteLength,
         };
-      }
-      const bytes = await response.Body.transformToByteArray();
-      return {
-        stream: Readable.from(Buffer.from(bytes)),
-        contentLength: bytes.byteLength,
-      };
+      });
     } catch (error) {
       if (error instanceof ObjectNotFoundError || isS3NotFoundError(error)) {
         throw new ObjectNotFoundError();
@@ -149,17 +148,14 @@ export class S3ObjectStorageAdapter
 
   async getObjectBytes(key: string): Promise<Buffer> {
     try {
-      const response = await this.client.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        }),
-      );
-      if (!response.Body) {
-        throw new ObjectNotFoundError();
-      }
-      const bytes = await response.Body.transformToByteArray();
-      return Buffer.from(bytes);
+      return await withProviderDeadline(S3_READ_TIMEOUT_MS, async (abortSignal) => {
+        const response = await this.client.send(
+          new GetObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal },
+        );
+        if (!response.Body) throw new ObjectNotFoundError();
+        if (response.Body instanceof Readable) addAbortSignal(abortSignal, response.Body);
+        return Buffer.from(await response.Body.transformToByteArray());
+      });
     } catch (error) {
       if (error instanceof ObjectNotFoundError || isS3NotFoundError(error)) {
         throw new ObjectNotFoundError();

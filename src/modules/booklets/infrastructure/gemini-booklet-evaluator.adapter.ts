@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
@@ -66,12 +67,13 @@ const SYSTEM_INSTRUCTION = [
   'Recibirás exclusivamente: (1) la solución de referencia con el resultadoEsperado de cada ítem calificable y (2) la transcripción paso a paso del cuadernillo de un estudiante con (pagina, paso, ejercicio, latex, lectura).',
   'Reglas obligatorias de calificación por resultado (todo o nada, SIN medios puntos):',
   '1. Evalúa ÚNICAMENTE si el resultado final del estudiante es matemáticamente equivalente al resultadoEsperado del ítem. Acepta cualquier forma matemáticamente equivalente (factorizada, expandida, exponencial equivalente, orden equivalente de vectores/asignaciones, notación equivalente).',
-  '2. Usa CORRECTO solo cuando exista un paso LEGIBLE en la transcripción cuyo resultado final sea equivalente al resultadoEsperado. Cita exactamente (pagina, paso, ejercicio) de ese paso y copia el resultado en resultadoLeido.',
-  '3. Usa INCORRECTO cuando exista un resultado final LEGIBLE del estudiante que NO sea equivalente al resultadoEsperado. Cita (pagina, paso, ejercicio) y explica brevemente la discrepancia en motivo.',
-  '4. Usa INCONCLUSO cuando el desarrollo legible del estudiante no alcanzó el objetivo solicitado (por ejemplo, se pidió demostrar y solo evaluó un valor, o dejó el procedimiento a medias). Cita (pagina, paso, ejercicio) y explica brevemente.',
+  '2. Usa CORRECTO solo cuando exista un paso LEGIBLE del mismo ítem cuyo resultado final sea equivalente al resultadoEsperado.',
+  '3. Usa INCORRECTO para una respuesta final LEGIBLE marcada RESPUESTA que difiere del resultado esperado.',
+  '4. Usa INCONCLUSO solo si hojasCompletas es verdadero y el desarrollo legible del mismo ítem no alcanzó el objetivo.',
   '5. Usa PENDIENTE cuando: (a) el ítem no tiene resultadoEsperado, (b) el paso relevante es DUDOSA, (c) el ítem no aparece en la transcripción sin certeza de que quedó en blanco, o (d) exista ambigüedad que requiera revisión docente.',
-  '6. Nunca inventes páginas, pasos ni fórmulas que no estén literalmente en la transcripción recibida.',
-  '7. En observaciones, incluye solo hallazgos útiles anclados a (ejercicio, pagina, paso) exactos de la transcripción: ERROR_SUSTENTADO para errores matemáticos claros y PROCEDIMIENTO_POR_REVISAR para pasos dudosos o incompletos. No repitas observaciones innecesarias en pasos correctos.',
+  '6. En evidencia, cita exactamente (pagina, paso, ejercicio). En resultadoLeido copia solo la expresión matemática o el valor del paso citado, sin explicaciones ni notas de ubicación, página, paso, ejercicio o continuación. Usa null si el paso no contiene un resultado matemático. Nunca inventes páginas, pasos ni fórmulas.',
+  '7. En motivo escribe de dos a cuatro frases dirigidas al estudiante. Reconoce un acierto que puedas señalar en su trabajo. Si hay un error comprobado, cita el primer paso donde ocurre, explica por qué la operación falla e indica qué debería hacer para corregirla. Si el resultado es correcto, explica qué conviene conservar. Si falta evidencia, pide una comprobación concreta y explica qué queda por verificar. Si no se puede localizar el origen del error, dilo.',
+  '8. En observaciones ancla cada hallazgo al (ejercicio, pagina, paso) exacto de la transcripción. Usa ERROR_SUSTENTADO solo para errores matemáticos claros y PROCEDIMIENTO_POR_REVISAR para pasos dudosos o incompletos. Explica la regla aplicable y da una acción de revisión. Delimita las fórmulas en la prosa con dólares.',
 ].join(' ');
 
 @Injectable()
@@ -119,6 +121,7 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
         pagina: step.pagina,
         paso: step.paso,
         lectura: step.lectura,
+        marcaCierre: step.marcaCierre,
         latex: step.latex,
       })),
     };
@@ -126,7 +129,7 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
     let outputText: string | null | undefined;
     let responseModel = this.model;
     try {
-      const response = await this.client.interactions.create({
+      const response = await withProviderDeadline(GEMINI_REQUEST_TIMEOUT_MS, (signal) => this.client!.interactions.create({
         model: this.model,
         store: false,
         system_instruction: SYSTEM_INSTRUCTION,
@@ -141,7 +144,7 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
           mime_type: 'application/json',
           schema: EVALUATION_SCHEMA,
         },
-      });
+      }, { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } }));
       outputText = response.output_text;
       responseModel = response.model?.trim() || this.model;
     } catch (error) {

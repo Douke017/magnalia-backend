@@ -182,7 +182,7 @@ export class AuthController {
       'Ingreso docente exitoso. Establece la cookie HttpOnly sesion_docente y redirige a /paralelos.',
     headers: {
       Location: {
-        description: 'Ruta relativa de destino en la PWA (/paralelos).',
+        description: 'Destino /paralelos de la PWA. La sesión se entrega exclusivamente en la cookie HttpOnly.',
         schema: {
           type: 'string',
           example: ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,

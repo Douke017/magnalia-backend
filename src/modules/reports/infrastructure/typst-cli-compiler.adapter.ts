@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
-import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
+import { exerciseIdentity, exerciseKeyInReference } from '../../../common/validation/exercise-identity.js';
+import { cleanReadResult } from '../../booklets/application/read-result.js';
 import {
   ReportCompilationError,
   type GenerateReportPdfInput,
   type GenerateReportPdfOutput,
   type ReportPdfGeneratorPort,
 } from '../application/ports/report-pdf-generator.port.js';
-import { latexToRichTypst, type RichContent } from './latex-to-typst.js';
+import { latexToReportContent, type RichContent } from './report-math.js';
 
 const run = promisify(execFile);
 const template = new URL('./review-report.typ', import.meta.url);
@@ -46,26 +47,74 @@ interface ReportExerciseCard {
   reason: RichContent | null;
   readFormula: RichContent | null;
   expectedFormula: RichContent | null;
-  observations: { category: string; detail: RichContent }[];
-  procedure: { uncertain: boolean; content: RichContent | null }[];
+  evidence: { pagina: number; paso: number; ejercicio?: string } | null;
+  observations: { category: string; detail: RichContent; pagina: number; paso: number }[];
+  procedure: { uncertain: boolean; content: RichContent | null; pagina: number; paso: number }[];
 }
 
-function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[] {
+export function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[] {
   const cards: ReportExerciseCard[] = [];
   const byKey = new Map<string, ReportExerciseCard>();
+  const referenceKeys = [...new Set(
+    [...input.reference, ...(input.assessment?.items ?? [])].map(
+      ({ ejercicio }) => exerciseIdentity(ejercicio).key,
+    ),
+  )];
+  const continuationAnchors = new Map<string, string | null>();
+  const continuations = new Map<string, string>();
+  const anchor = ({ pagina, paso }: { pagina: number; paso: number }) => [pagina, paso].join(':');
+  const assessmentItems = input.assessment?.items ?? [];
 
-  const ensureCard = (rawLabel: string): ReportExerciseCard => {
-    const key = exerciseIdentity(rawLabel).key || rawLabel.trim().toLowerCase();
+  for (const item of assessmentItems) {
+    const evidence = item.evidencia;
+    if (!evidence?.ejercicio || exerciseIdentity(evidence.ejercicio).key !== 'sin identificar') continue;
+    const matches = input.transcription.filter(
+      (step) => anchor(step) === anchor(evidence) && exerciseIdentity(step.ejercicio).key === 'sin identificar',
+    );
+    if (matches.length !== 1) continue;
+    const key = exerciseKeyInReference(item.ejercicio, referenceKeys);
+    const position = anchor(evidence);
+    const previous = continuationAnchors.get(position);
+    continuationAnchors.set(position, previous === undefined || previous === key ? key : null);
+  }
+  const steps = [...input.transcription].sort(
+    (left, right) => left.pagina - right.pagina || left.paso - right.paso,
+  );
+  let unlabelled: typeof steps = [];
+  const assignContinuation = () => {
+    const links = new Set(unlabelled.flatMap((step) => {
+      const key = continuationAnchors.get(anchor(step));
+      return key === undefined ? [] : [key];
+    }));
+    const key = links.values().next().value;
+    if (links.size === 1 && key) {
+      for (const step of unlabelled) continuations.set(anchor(step), key);
+    }
+    unlabelled = [];
+  };
+  for (const step of steps) {
+    const previous = unlabelled.at(-1);
+    if (previous && (step.pagina !== previous.pagina || step.paso !== previous.paso + 1 ||
+      previous.marcaCierre === 'LIMITE_VISIBLE')) assignContinuation();
+    if (exerciseIdentity(step.ejercicio).key === 'sin identificar') unlabelled.push(step);
+    else assignContinuation();
+  }
+  assignContinuation();
+
+  const ensureCard = (rawLabel: string, source?: { pagina: number; paso: number }): ReportExerciseCard => {
+    const labelKey = exerciseKeyInReference(rawLabel, referenceKeys);
+    const key = (source && labelKey === 'sin identificar' ? continuations.get(anchor(source)) : null) ?? labelKey;
     const existing = byKey.get(key);
     if (existing) return existing;
     const card: ReportExerciseCard = {
-      label: formatExerciseLabel(rawLabel),
+      label: formatExerciseLabel(referenceKeys.includes(key) ? key : rawLabel),
       status: null,
       points: null,
       maximum: null,
       reason: null,
       readFormula: null,
       expectedFormula: null,
+      evidence: null,
       observations: [],
       procedure: [],
     };
@@ -74,41 +123,46 @@ function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[]
     return card;
   };
 
-  if (input.assessment) {
-    for (const item of input.assessment.items) {
-      const card = ensureCard(item.ejercicio);
-      card.label = formatExerciseLabel(item.ejercicio);
-      card.status = item.estado;
-      card.points = item.puntos;
-      card.maximum = item.puntajeMaximo;
-      card.reason = item.motivo ? latexToRichTypst(item.motivo, 'prose') : null;
-      card.readFormula =
-        item.resultadoLeido === null ? null : latexToRichTypst(item.resultadoLeido);
-      card.expectedFormula =
-        item.resultadoEsperado === null ? null : latexToRichTypst(item.resultadoEsperado);
-    }
+  for (const item of assessmentItems) {
+    const card = ensureCard(item.ejercicio);
+    card.label = formatExerciseLabel(item.ejercicio);
+    card.status = item.estado;
+    card.points = item.puntos;
+    card.maximum = item.puntajeMaximo;
+    card.evidence = item.evidencia;
+    card.reason = item.motivo ? latexToReportContent(item.motivo, 'prose') : null;
+    const readResult = cleanReadResult(item.resultadoLeido);
+    card.readFormula = readResult === null ? null : latexToReportContent(readResult);
+    card.expectedFormula =
+      item.resultadoEsperado === null ? null : latexToReportContent(item.resultadoEsperado);
   }
 
-  for (const step of input.transcription) {
-    const card = ensureCard(step.ejercicio);
+  for (const step of steps) {
+    const card = ensureCard(step.ejercicio, step);
     card.procedure.push({
       uncertain: step.lectura === 'DUDOSA' || step.latex === null,
-      content: step.latex === null ? null : latexToRichTypst(step.latex),
+      content: step.latex === null ? null : latexToReportContent(step.latex),
+      pagina: step.pagina,
+      paso: step.paso,
     });
   }
 
   for (const obs of input.observations) {
-    const card = ensureCard(obs.ejercicio);
-    const renderedDetail = latexToRichTypst(obs.detalle, 'prose');
+    const card = ensureCard(obs.ejercicio, obs);
+    const renderedDetail = latexToReportContent(obs.detalle, 'prose');
     const alreadyDuplicate = card.observations.some(
       (existing) =>
         existing.category === obs.categoria &&
+        existing.pagina === obs.pagina &&
+        existing.paso === obs.paso &&
         JSON.stringify(existing.detail) === JSON.stringify(renderedDetail),
     );
     if (!alreadyDuplicate) {
       card.observations.push({
         category: obs.categoria,
         detail: renderedDetail,
+        pagina: obs.pagina,
+        paso: obs.paso,
       });
     }
   }
@@ -135,6 +189,8 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
           section: input.section,
           exam: input.exam,
           student: input.student,
+          version: input.version,
+          referenceVersion: input.referenceVersion ?? input.assessment?.referenciaVersion ?? null,
           estimatedScore: input.estimatedScore,
           issues: input.issues.map(formatFriendlyIssue),
           assessment: input.assessment
@@ -152,7 +208,7 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
           exercises: buildExerciseCards(input),
           reference: input.reference.map(({ ejercicio: exercise, pasos: steps }) => ({
             label: formatExerciseLabel(exercise),
-            lines: steps.map(({ latex }) => latexToRichTypst(latex)),
+            lines: steps.map(({ latex }) => latexToReportContent(latex)),
           })),
         };
 

@@ -67,6 +67,7 @@ export class StatementUpload {
     minimum: 0,
     exclusiveMinimum: true,
     maximum: 1000,
+    description: 'Escala del examen con hasta dos decimales.',
   })
   puntajeMaximo?: number;
 }

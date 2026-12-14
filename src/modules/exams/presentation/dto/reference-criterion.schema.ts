@@ -21,7 +21,7 @@ export const resultCriterionSchema = {
       exclusiveMinimum: true,
       maximum: 1000,
       description:
-        'Ponderación máxima asignada al ítem o null si todavía no se ha definido.',
+        'Ponderación máxima asignada al ítem con hasta dos decimales al confirmar, o null si todavía no se ha definido.',
     },
   },
 } satisfies ApiPropertyOptions;

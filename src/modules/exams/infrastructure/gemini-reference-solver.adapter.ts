@@ -1,4 +1,5 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
+import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
@@ -122,7 +123,7 @@ export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
 
     let outputText: string | null | undefined;
     try {
-      const interaction = await client.interactions.create({
+      const interaction = await withProviderDeadline(GEMINI_REQUEST_TIMEOUT_MS, (signal) => client.interactions.create({
         model: this.modelName,
         store: false,
         system_instruction: SYSTEM_INSTRUCTION,
@@ -132,7 +133,7 @@ export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
           mime_type: 'application/json',
           schema: REFERENCE_RESPONSE_SCHEMA,
         },
-      });
+      }, { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } }));
       outputText = interaction.output_text;
     } catch (error) {
       const status = error instanceof ApiError ? error.status : undefined;

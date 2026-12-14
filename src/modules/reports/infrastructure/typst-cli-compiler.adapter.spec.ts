@@ -7,7 +7,7 @@ import {
   ReportCompilationError,
   type GenerateReportPdfInput,
 } from '../application/ports/report-pdf-generator.port.js';
-import { TypstCliCompilerAdapter } from './typst-cli-compiler.adapter.js';
+import { buildExerciseCards, TypstCliCompilerAdapter } from './typst-cli-compiler.adapter.js';
 
 const input: GenerateReportPdfInput = {
   bookletId: '340ff620-930c-4242-ae7c-f95f131331bc',
@@ -63,6 +63,38 @@ const input: GenerateReportPdfInput = {
   issues: [],
 };
 
+const continuationInput: GenerateReportPdfInput = {
+  ...input,
+  reference: [
+    { ejercicio: '3a', pasos: [{ numero: 1, latex: '\\frac{1}{2}$' }] },
+    { ejercicio: '3c', pasos: [{ numero: 1, latex: 'e^{2/3}$' }] },
+  ],
+  assessment: {
+    referenciaVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1',
+    cuadernilloVersion: input.version,
+    puntajeMaximo: 5,
+    subtotal: null,
+    items: [{
+      ejercicioId: 'id-3c', ejercicio: '3c', estado: 'PENDIENTE',
+      motivo: 'Conserva el paso de simplificación. Verifica cómo llegaste al exponente.',
+      resultadoEsperado: 'e^{2/3}$',
+      resultadoLeido: 'e^{2/3} (pagina 2, paso 2, ejercicio Sin identificar; continuacion de pagina 1, ejercicio 3) c).',
+      puntos: null, puntajeMaximo: 2,
+      evidencia: { pagina: 2, paso: 2, ejercicio: 'Sin identificar' },
+    }],
+  },
+  transcription: [
+    { ejercicio: 'a)', pagina: 1, paso: 1, latex: '\\frac{1}{2}', lectura: 'LEGIBLE' },
+    { ejercicio: '3) c', pagina: 1, paso: 2, latex: '\\begin{array}{l|r}1 & x \\\\ \\cline{2-2} 0 & 2 \\\\ \\hline 0 & 1\\end{array}', lectura: 'LEGIBLE' },
+    { ejercicio: 'Sin identificar', pagina: 2, paso: 1, latex: 'Elige delta = varepsilon/3 y justifica cada transformación usando la definición del límite. '.repeat(7), lectura: 'LEGIBLE' },
+    { ejercicio: 'Sin identificar', pagina: 2, paso: 2, latex: 'e^{2/3}', lectura: 'LEGIBLE' },
+  ],
+  observations: [{
+    ejercicio: 'Sin identificar', pagina: 2, paso: 1, categoria: 'PROCEDIMIENTO_POR_REVISAR',
+    detalle: 'Justifica la desigualdad con las hipótesis de la definición.',
+  }],
+};
+
 describe('Typst CLI compiler', () => {
   let tempRoot: string;
   beforeEach(async () => {
@@ -108,6 +140,46 @@ describe('Typst CLI compiler', () => {
   });
 
   const typst = process.env['TEST_TYPST_BIN'];
+
+  it('groups aliases and the anchored continuation with the assessed exercise', () => {
+    const cards = buildExerciseCards(continuationInput);
+    expect(cards.map((card) => card.label)).toEqual(['Ejercicio 3c', 'Ejercicio 3a']);
+    expect(cards[0]).toMatchObject({
+      procedure: [{ pagina: 1, paso: 2 }, { pagina: 2, paso: 1 }, { pagina: 2, paso: 2 }],
+      observations: [{ pagina: 2, paso: 1 }],
+      readFormula: { kind: 'math', items: expect.any(Array) as unknown },
+    });
+    expect(cards[0]?.readFormula).toEqual(cards[0]?.expectedFormula);
+
+    const unassociated = buildExerciseCards({ ...continuationInput, assessment: null });
+    expect(unassociated.some(({ label }) => label === 'Sin identificar')).toBe(true);
+    const ambiguous = buildExerciseCards({
+      ...continuationInput,
+      reference: [...continuationInput.reference, { ejercicio: '4a', pasos: [] }],
+    });
+    expect(ambiguous.some(({ label }) => label === 'Ejercicio a)')).toBe(true);
+  });
+
+  it.runIf(Boolean(typst))('compiles arrays with rules and long material with real Typst', async () => {
+    const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
+    const output = await compiler.generate(continuationInput);
+    expect(output.pdfBytes.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it.runIf(Boolean(typst))('puts the persisted versions and evidence positions in the PDF', async () => {
+    const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
+    const base = { ...input, referenceVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1' };
+    const original = await compiler.generate(base);
+    const version = await compiler.generate({ ...base, version: 9 });
+    const reference = await compiler.generate({ ...base, referenceVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b2' });
+    const observation = await compiler.generate({
+      ...base, observations: base.observations.map((entry) => ({ ...entry, pagina: 3, paso: 12 })),
+    });
+    const secondIdenticalObservation = await compiler.generate({
+      ...base, observations: [...base.observations, { ...base.observations[0]!, pagina: 3, paso: 12 }],
+    });
+    expect(new Set([original, version, reference, observation, secondIdenticalObservation].map(({ sha256 }) => sha256)).size).toBe(5);
+  });
 
   it.runIf(Boolean(typst)).each([
     { estimatedScore: 0, assessment: { puntajeMaximo: 10 }, scenario: 'a persisted zero' },

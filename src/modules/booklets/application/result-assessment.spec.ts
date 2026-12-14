@@ -60,6 +60,7 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
         paso: 5,
         latex: 'Z_{max} = 40',
         lectura: 'LEGIBLE',
+        marcaCierre: 'RESPUESTA',
       },
       {
         ejercicio: '3',
@@ -74,7 +75,7 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
         ejercicioId: 'id-1',
         estado: 'CORRECTO',
         motivo: 'Matriz identidad equivalente.',
-        resultadoLeido: 'I_2',
+        resultadoLeido: transcription[0]!.latex,
         evidencia: { pagina: 1, paso: 3, ejercicio: '1' },
       },
       {
@@ -88,7 +89,7 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
         ejercicioId: 'id-3',
         estado: 'INCONCLUSO',
         motivo: 'Solo verificó el caso base sin paso inductivo.',
-        resultadoLeido: 'n=1 => 1=1',
+        resultadoLeido: transcription[2]!.latex,
         evidencia: { pagina: 3, paso: 2, ejercicio: '3' },
       },
     ];
@@ -131,7 +132,7 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
         estado: 'CORRECTO',
         motivo: 'Correcto.',
         resultadoLeido: '3',
-        evidencia: { pagina: 1, paso: 2 }, // DUDOSA step
+        evidencia: { pagina: 1, paso: 2, ejercicio: '2' }, // DUDOSA step
       },
     ];
 
@@ -164,14 +165,14 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
         estado: 'CORRECTO',
         motivo: 'Equivalente.',
         resultadoLeido: '1',
-        evidencia: { pagina: 1, paso: 1 },
+        evidencia: { pagina: 1, paso: 1, ejercicio: '3a' },
       },
       {
         ejercicioId: 'id-3b',
         estado: 'CORRECTO',
         motivo: 'Equivalente.',
         resultadoLeido: '1/2',
-        evidencia: { pagina: 1, paso: 2 },
+        evidencia: { pagina: 1, paso: 2, ejercicio: '3b' },
       },
     ];
 
@@ -188,4 +189,82 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     expect(assessment.subtotal).toEqual({ puntos: 5, puntajeMaximo: 5 });
     expect(total).toBeNull();
   });
+
+  const criterion = { resultadoEsperado: 'x=1', puntajeMaximo: 2 };
+  const answer: TranscribedStep = {
+    ejercicio: '3 (a)', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=1', marcaCierre: 'RESPUESTA',
+  };
+  const verdict: ModelItemVerdict = {
+    ejercicioId: 'id-3a', estado: 'CORRECTO', motivo: 'Resultado correcto.', resultadoLeido: 'x=1',
+    evidencia: { ejercicio: '3.a', pagina: 1, paso: 1 },
+  };
+  function score(transcription: TranscribedStep[], verdicts = [verdict], completePages = true) {
+    return assessBookletResults({
+      ...baseInput, completePages, transcription, verdicts, maximum: 2,
+      reference: [entry('3a', criterion)],
+    });
+  }
+
+  it('only accepts unique cited evidence for the assessed exercise', () => {
+    expect(score([answer]).total).toBe(2);
+    expect(score([{ ...answer, ejercicio: '3b' }]).total).toBeNull();
+    expect(score([answer], [{ ...verdict, evidencia: { pagina: 1, paso: 1 } }]).total).toBeNull();
+    expect(score([answer, { ...answer, ejercicio: '3a' }]).total).toBeNull();
+    expect(score([{ ...answer, latex: 'x=7' }]).assessment.items[0])
+      .toMatchObject({ estado: 'PENDIENTE', puntos: null, resultadoLeido: 'x=7' });
+    expect(score([answer], [verdict, { ...verdict, estado: 'INCORRECTO' }]).total).toBeNull();
+  });
+
+  it('does not ignore a later doubtful reading for the same item', () => {
+    const doubtful: TranscribedStep = { ...answer, pagina: 2, lectura: 'DUDOSA', latex: null };
+    expect(score([answer, doubtful]).assessment.items[0])
+      .toMatchObject({ estado: 'PENDIENTE', evidencia: { pagina: 2, paso: 1 } });
+    expect(score([answer, { ...doubtful, ejercicio: '3b' }]).total).toBe(2);
+  });
+
+  it('uses the same exercise aliases and keeps result metadata in evidence only', () => {
+    const result = score(
+      [{ ...answer, ejercicio: 'a)' }],
+      [{ ...verdict, resultadoLeido: 'x=1 (pagina 1, paso 1, ejercicio 3) a).',
+        evidencia: { ejercicio: '3) a', pagina: 1, paso: 1 } }],
+    );
+    expect(result.assessment.items[0]).toMatchObject({
+      estado: 'CORRECTO', resultadoLeido: 'x=1', puntos: 2,
+      evidencia: { ejercicio: 'a)', pagina: 1, paso: 1 },
+    });
+  });
+
+  it('retains a cited unlabelled continuation for review without scoring it', () => {
+    const step = { ...answer, ejercicio: 'Sin identificar', pagina: 2 };
+    const cited = { ...verdict, evidencia: stepAnchor(step) };
+    expect(score([step], [{ ...cited, estado: 'PENDIENTE' }]).assessment.items[0])
+      .toMatchObject({ estado: 'PENDIENTE', puntos: null, evidencia: stepAnchor(step) });
+    expect(score([step], [cited]).assessment.items[0])
+      .toMatchObject({ estado: 'PENDIENTE', puntos: null, evidencia: null });
+  });
+
+  it('requires all pages for unfinished work and a visible final answer for an incorrect result', () => {
+    expect(score([answer], [{ ...verdict, estado: 'INCONCLUSO' }], false).total).toBeNull();
+    expect(score([{ ...answer, marcaCierre: undefined }], [{ ...verdict, estado: 'INCORRECTO' }]).total).toBeNull();
+    expect(score([answer], [{ ...verdict, estado: 'INCORRECTO' }], false).total).toBe(0);
+  });
+
+  it.each([[2, 6, 5, null], [2, 6, null, null], [0.1, 0.2, 0.3, 0.3], [0.004, 0.006, 0.01, 0.01]])(
+    'emits a total only when the exact sum of %s and %s matches the explicit scale %s',
+    (a, b, maximum, total) => {
+      const next = { ...answer, ejercicio: '3b' };
+      const nextVerdict = { ...verdict, ejercicioId: 'id-3b', evidencia: stepAnchor(next) };
+      const result = assessBookletResults({
+        ...baseInput, maximum,
+        reference: [entry('3a', { ...criterion, puntajeMaximo: a! }), entry('3b', { ...criterion, puntajeMaximo: b! })],
+        verdicts: [verdict, nextVerdict], transcription: [answer, next],
+      });
+      expect(result.total).toBe(total);
+      expect(result.assessment.items.map((item) => item.puntos)).toEqual([a, b]);
+    },
+  );
 });
+
+function stepAnchor({ ejercicio, pagina, paso }: TranscribedStep) {
+  return { ejercicio, pagina, paso };
+}

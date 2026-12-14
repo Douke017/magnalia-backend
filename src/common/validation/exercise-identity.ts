@@ -6,8 +6,11 @@ export function exerciseIdentity(exercise: string): {
 } {
   const label = exercise.normalize('NFC').trim().toLowerCase()
     .replace(/^(?:ejercicio|problema|inciso)\s+/u, '');
-  const inciso = /^(\d+(?:\.\d+)*)(?:\s*\(\s*([a-z])\s*\)|\.([a-z]))(?=$|[\s.:)–—-])/u.exec(label);
-  if (inciso) return { key: inciso[1]! + (inciso[2] ?? inciso[3]!), parentKey: inciso[1]! };
+  const inciso = /^(\d+(?:\.\d+)*)(?:\s*\(\s*([a-z])\s*\)|\.([a-z])|\)\s*([a-z]))(?=$|[\s.:)–—-])/u.exec(label);
+  if (inciso) {
+    const parentKey = inciso[1]!;
+    return { key: parentKey + (inciso[2] ?? inciso[3] ?? inciso[4]!), parentKey };
+  }
 
   const uncertain = /^(\d+(?:\.\d+)*)\s*\(\s*(\?|[a-z]\s*\?|[a-z](?:\s*[/,]\s*[a-z])+)\s*\)/u.exec(label);
   if (uncertain) {
@@ -22,4 +25,15 @@ export function exerciseIdentity(exercise: string): {
   const parentKey = /[a-z]$/u.test(numbered) ? numbered.slice(0, -1)
     : numbered.includes('.') ? numbered.slice(0, numbered.lastIndexOf('.')) : null;
   return { key: numbered, parentKey };
+}
+
+export function exerciseKeyInReference(label: string, referenceKeys: readonly string[]): string {
+  const { key } = exerciseIdentity(label);
+  const localSuffix = /^\(?([a-z])\s*\)(?=$|[\s.:–—-])/u.exec(key)?.[1];
+  if (!localSuffix) return key;
+
+  const candidates = referenceKeys.filter(
+    (candidate) => /^\d+(?:\.\d+)*[a-z]$/u.test(candidate) && candidate.endsWith(localSuffix),
+  );
+  return candidates.length === 1 ? candidates[0]! : key;
 }

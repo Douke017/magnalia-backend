@@ -78,6 +78,22 @@
     math.cases(
       ..part.rows.map(row => row.map(formula-parts).join([, #h(0.6em)])),
     )
+  } else if part.at("arrayLayout", default: none) != none {
+    let layout = part.arrayLayout
+    let alignments = (l: left, c: center, r: right)
+    box(grid(
+      columns: layout.columns.map(_ => auto),
+      align: layout.columns.map(col => alignments.at(col)),
+      column-gutter: 8pt,
+      row-gutter: 3pt,
+      ..layout.vertical.map(x => grid.vline(x: x, stroke: 0.5pt)),
+      ..layout.horizontal.map(rule => grid.hline(
+        y: rule.y, start: rule.start, end: rule.end, stroke: 0.5pt,
+      )),
+      ..part.rows.map(row => layout.columns.enumerate().map(((i, _)) =>
+        math.equation(block: false, formula-parts(row.at(i, default: ()))),
+      )).flatten(),
+    ))
   } else {
     math.mat(
       delim: part.delimiter,
@@ -86,21 +102,44 @@
   }
 }).join()
 
-#let render-content(datum, inline: true) = {
+#let fit-math(equation, width) = {
+  let size = measure(equation).width
+  if size > width {
+    let factor = width / size * 100%
+    scale(x: factor, y: factor, reflow: true, equation)
+  } else {
+    equation
+  }
+}
+
+#let render-content(datum) = {
   if datum == none {
     text(fill: amber-ink, style: "italic")[Fragmento con lectura dudosa.]
   } else if datum.kind == "literal" {
     text(datum.value)
   } else if datum.kind == "rich" {
-    datum.segments.map(seg => {
-      if seg.kind == "prose" {
-        text(seg.value)
-      } else {
-        math.equation(block: false, formula-parts(seg.items))
-      }
-    }).join()
+    layout(area => par(datum.segments.map(seg => {
+      if seg.kind == "prose" { text(seg.value) }
+      else { fit-math(math.equation(block: false, formula-parts(seg.items)), area.width) }
+    }).join()))
   } else {
-    math.equation(block: not inline, formula-parts(datum.items))
+    layout(area => {
+      let equation = math.equation(block: false, formula-parts(datum.items))
+      if measure(equation).width <= area.width {
+        equation
+      } else {
+        let lines = ((),)
+        for part in datum.items {
+          if part.kind == "symbol" and part.value == "=" and lines.last().len() > 0 {
+            lines.push(())
+          }
+          lines.at(-1) += (part,)
+        }
+        lines.map(parts => fit-math(
+          math.equation(block: false, formula-parts(parts)), area.width,
+        )).join(linebreak())
+      }
+    })
   }
 }
 
@@ -158,6 +197,8 @@
     [#text(size: 9pt, fill: muted)[*Correo:* ]#text(size: 9pt)[#data.student.email]],
     [#text(size: 9pt, fill: muted)[*Paralelo:* ]#text(size: 9.5pt)[#data.section.designation · #data.section.termPeriod]],
     [#text(size: 9pt, fill: muted)[*Escala:* ]#text(size: 9.5pt)[#if exam-scale == none [No definida] else [#exam-scale puntos]]],
+    [#text(size: 9pt, fill: muted)[*Versión del cuadernillo:* ]#data.version],
+    [#text(size: 9pt, fill: muted)[*Versión de referencia:* ]#if data.referenceVersion == none [Sin vínculo histórico] else [#data.referenceVersion]],
   )
 ]
 
@@ -180,6 +221,17 @@
       #text(size: 9pt, fill: amber-ink)[
         Subtotal parcial de ejercicios valorados: *#data.assessment.subtotal.puntos / #data.assessment.subtotal.puntajeMaximo pts*
       ]
+      #if exam-scale == none [
+        #linebreak()
+        #text(size: 9pt)[La escala del examen está pendiente.]
+      ] else if data.assessment.items.all(item => item.puntos != none) and data.assessment.subtotal.puntajeMaximo != exam-scale [
+        #linebreak()
+        #text(size: 9pt)[La suma de máximos por ítem difiere de la escala del examen.]
+      ]
+    ]
+    #if exam-scale != none and data.assessment != none and data.assessment.items.any(item => item.puntajeMaximo == none) [
+      #v(2pt)
+      #text(size: 9pt)[La estimación total requiere que el docente confirme los máximos de todos los ítems.]
     ]
   ]
 ] else [
@@ -246,29 +298,30 @@
     ..data.assessment.items.map(item => (
       text(weight: "semibold")[#item.ejercicio],
       status-pill(item.estado),
-      text(weight: "bold")[#fmt-pts(item.puntos)],
-      text(fill: muted)[#fmt-pts(item.puntajeMaximo)],
+      text(weight: "bold")[#if item.puntajeMaximo == none [—] else { fmt-pts(item.puntos) }],
+      text(fill: muted)[#if item.puntajeMaximo == none [Sin ponderar] else { fmt-pts(item.puntajeMaximo) }],
     )).flatten(),
   )
 ]
 
-// Detailed feedback cards grouped cleanly per exercise (NO Paso 1 / Página 1 bloat)
+// Detailed feedback cards grouped by exercise
 #if data.exercises.len() > 0 [
   #v(10pt)
-  #text(size: 11.5pt, weight: "bold", fill: burgundy)[Retroalimentación por ejercicio]
-  #v(4pt)
+  #block(sticky: true, below: 4pt)[
+    #text(size: 11.5pt, weight: "bold", fill: burgundy)[Retroalimentación por ejercicio]
+  ]
 
   #for ex in data.exercises [
     #let m = status-meta(ex.status)
     #block(
       width: 100%,
-      breakable: ex.procedure.len() > 8,
+      breakable: true,
       fill: white,
       stroke: (left: 3.5pt + m.border, rest: 0.6pt + border-subtle),
       radius: 5pt,
       inset: (x: 11pt, y: 9pt),
     )[
-      #grid(
+      #block(sticky: true, below: 0pt, grid(
         columns: (1fr, auto, auto),
         column-gutter: 8pt,
         align: (left + horizon, right + horizon, right + horizon),
@@ -281,11 +334,15 @@
             #text(size: 9pt, fill: muted)[Máx. #ex.maximum pts]
           ]
         ],
-      )
+      ))
 
       #if ex.reason != none [
         #v(4pt)
-        #text(size: 9.5pt, fill: ink)[#render-content(ex.reason, inline: true)]
+        #text(size: 9.5pt, fill: ink)[#render-content(ex.reason)]
+      ]
+      #if ex.evidence != none [
+        #v(3pt)
+        #text(size: 8pt, fill: muted)[Evidencia · Página #ex.evidence.pagina, paso #ex.evidence.paso]
       ]
 
       #if ex.readFormula != none or ex.expectedFormula != none [
@@ -299,13 +356,13 @@
           #grid(
             columns: (1fr, 1fr),
             column-gutter: 10pt,
-            [
-              #text(size: 8pt, weight: "bold", fill: muted)[TU RESULTADO] \
-              #if ex.readFormula != none { render-content(ex.readFormula, inline: true) } else [—]
+            block(width: 100%)[
+              #block(sticky: true, below: 3pt, text(size: 8pt, weight: "bold", fill: muted)[TU RESULTADO])
+              #if ex.readFormula != none { render-content(ex.readFormula) } else [—]
             ],
-            [
-              #text(size: 8pt, weight: "bold", fill: muted)[RESULTADO ESPERADO] \
-              #if ex.expectedFormula != none { render-content(ex.expectedFormula, inline: true) } else [—]
+            block(width: 100%)[
+              #block(sticky: true, below: 3pt, text(size: 8pt, weight: "bold", fill: muted)[RESULTADO ESPERADO])
+              #if ex.expectedFormula != none { render-content(ex.expectedFormula) } else [—]
             ],
           )
         ]
@@ -315,9 +372,13 @@
         #v(5pt)
         #for obs in ex.observations [
           #let cat = categories.at(obs.category, default: (label: "Observación", fill: muted))
-          #text(size: 9pt)[
-            • #text(weight: "bold", fill: cat.fill)[#cat.label:] #render-content(obs.detail, inline: true)
-          ] \
+          #block(width: 100%, below: 4pt)[
+            #block(sticky: true, below: 2pt)[
+              #text(size: 9pt, weight: "bold", fill: cat.fill)[#cat.label]
+              #text(size: 8pt, fill: muted)[(Página #obs.pagina, paso #obs.paso)]
+            ]
+            #text(size: 9pt)[#render-content(obs.detail)]
+          ]
         ]
       ]
 
@@ -330,15 +391,18 @@
           radius: 4pt,
           inset: (x: 9pt, y: 6pt),
         )[
-          #text(size: 8pt, weight: "bold", fill: muted)[PROCEDIMIENTO DESARROLLADO]
-          #v(3pt)
+          #block(sticky: true, below: 7pt, text(size: 8pt, weight: "bold", fill: muted)[PROCEDIMIENTO DESARROLLADO])
           #for line in ex.procedure [
-            #if line.uncertain [
-              #text(size: 9pt, fill: amber-ink, style: "italic")[Fragmento con lectura dudosa.]
-            ] else [
-              #render-content(line.content, inline: true)
-            ]
-            #v(2.5pt)
+            #block(width: 100%, breakable: false, below: 5pt, grid(
+              columns: (77pt, 1fr),
+              column-gutter: 5pt,
+              [#text(size: 8pt, fill: muted)[Página #line.pagina, paso #line.paso]],
+              if line.uncertain {
+                text(size: 9pt, fill: amber-ink, style: "italic")[Fragmento con lectura dudosa.]
+              } else {
+                render-content(line.content)
+              },
+            ))
           ]
         ]
       ]
@@ -350,12 +414,13 @@
 // Compact reference solution section at the end
 #if data.reference.len() > 0 [
   #v(6pt)
-  #text(size: 11.5pt, weight: "bold", fill: burgundy)[Solución de referencia]
-  #v(4pt)
+  #block(sticky: true, below: 4pt)[
+    #text(size: 11.5pt, weight: "bold", fill: burgundy)[Solución de referencia]
+  ]
   #for exercise in data.reference [
     #block(
       width: 100%,
-      breakable: true,
+      breakable: exercise.lines.len() > 8,
       fill: surface-soft,
       stroke: 0.5pt + border-subtle,
       radius: 4pt,
@@ -364,7 +429,7 @@
       #text(size: 9.5pt, weight: "bold", fill: burgundy)[#exercise.label]
       #v(3pt)
       #for line in exercise.lines [
-        #render-content(line, inline: true)
+        #render-content(line)
         #v(2pt)
       ]
     ]

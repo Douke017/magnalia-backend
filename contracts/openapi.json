@@ -69,7 +69,7 @@
             "description": "Ingreso docente exitoso. Establece la cookie HttpOnly sesion_docente y redirige a /paralelos.",
             "headers": {
               "Location": {
-                "description": "Ruta relativa de destino en la PWA (/paralelos).",
+                "description": "Destino /paralelos de la PWA. La sesión se entrega exclusivamente en la cookie HttpOnly.",
                 "schema": {
                   "type": "string",
                   "example": "/paralelos"
@@ -2268,7 +2268,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "contact": {}
   },
   "tags": [],
@@ -2654,7 +2654,7 @@
                 "minimum": 0,
                 "exclusiveMinimum": true,
                 "maximum": 1000,
-                "description": "Ponderación máxima asignada al ítem o null si todavía no se ha definido."
+                "description": "Ponderación máxima asignada al ítem con hasta dos decimales al confirmar, o null si todavía no se ha definido."
               }
             }
           }
@@ -2699,7 +2699,7 @@
                 "minimum": 0,
                 "exclusiveMinimum": true,
                 "maximum": 1000,
-                "description": "Ponderación máxima asignada al ítem o null si todavía no se ha definido."
+                "description": "Ponderación máxima asignada al ítem con hasta dos decimales al confirmar, o null si todavía no se ha definido."
               }
             }
           },
@@ -2953,7 +2953,8 @@
             "type": "number",
             "minimum": 0,
             "exclusiveMinimum": true,
-            "maximum": 1000
+            "maximum": 1000,
+            "description": "Escala del examen con hasta dos decimales."
           }
         },
         "required": [

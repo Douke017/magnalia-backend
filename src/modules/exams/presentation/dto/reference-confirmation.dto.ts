@@ -90,7 +90,7 @@ export function parseReferenceConfirmation(value: unknown): ReferenceConfirmatio
   const criterion = value.criterioResultado === null
     ? null : parseResultCriterion(value.criterioResultado);
   if ('criterioResultado' in value && criterion === undefined) {
-    return invalid('El criterio requiere un resultado esperado no vacío y un puntaje máximo válido o nulo.');
+    return invalid('El criterio requiere un resultado esperado no vacío y un máximo mayor a cero, de hasta 1000 y dos decimales, o nulo.');
   }
   return {
     ejercicioId: value.ejercicioId.toLowerCase(),

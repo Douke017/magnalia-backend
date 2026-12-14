@@ -125,6 +125,31 @@ describe('Teacher platform HTTP scenarios and OpenAPI contract', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('redirects to the configured frontend and authenticates cross-origin Bearer sessions as well as HttpOnly cookies', async () => {
+    await app.close();
+    vi.stubEnv('CORS_ORIGIN', 'https://frontend.example.test');
+    try {
+      app = (await createConfiguredTestApp(databasePath)).app;
+      const callback = await loginWithControlledProvider(
+        request.agent(app.getHttpServer()), 'test:' + SEED_EMAILS.teacherOne,
+      );
+      expect(callback.status).toBe(302);
+      const location = String(callback.headers['location']);
+      expect(location.startsWith('https://frontend.example.test/paralelos#sesion=')).toBe(true);
+      expect(normalizeSetCookieHeader(callback.headers['set-cookie']))
+        .toContainEqual(expect.stringMatching(new RegExp('^' + SESSION_COOKIE_NAME + '=.+HttpOnly', 'u')));
+
+      const token = decodeURIComponent(location.split('#sesion=')[1] ?? '');
+      const sections = await request(app.getHttpServer())
+        .get('/api/paralelos')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(Array.isArray(sections.body)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('lets an authorized teacher sign in, list sections, and sign out, and rejects the revoked cookie with 401', async () => {
     await request(app.getHttpServer())
       .get('/mock-idp/authorize')

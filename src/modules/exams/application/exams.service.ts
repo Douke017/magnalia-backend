@@ -8,6 +8,7 @@ import {
   inspectStatementFile,
 } from '../../../common/validation/file-magic.js';
 import { isValidUuid } from '../../../common/validation/uuid.js';
+import { isScoreMaximum } from '../../../common/validation/score-precision.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   OBJECT_STORAGE_PORT,
@@ -189,14 +190,9 @@ export class ExamsService {
     const itemId = input.itemId.toLowerCase();
     const title = normalizeTitle(input.title);
 
-    if (
-      input.maximumScore !== null &&
-      (!Number.isFinite(input.maximumScore) ||
-        input.maximumScore <= 0 ||
-        input.maximumScore > 1000)
-    ) {
+    if (input.maximumScore !== null && !isScoreMaximum(input.maximumScore)) {
       throw new InvalidExamRequestError(
-        'puntajeMaximo debe ser mayor a 0 y menor o igual a 1000.',
+        'puntajeMaximo debe ser mayor a 0 y menor o igual a 1000, con hasta dos decimales.',
       );
     }
 
