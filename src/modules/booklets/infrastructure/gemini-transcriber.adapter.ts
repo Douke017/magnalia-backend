@@ -36,7 +36,7 @@ const INSTRUCTION = [
   'Indica marcaCierre RESPUESTA solo junto a un recuadro de respuesta o un rótulo de respuesta explícito visible. Conserva la expresión de respuesta literal en latex.',
   'Indica marcaCierre INCONCLUSO solo junto a la declaración legible del estudiante de que no resolvió el objetivo. Conserva las palabras literales.',
   'Marca LIMITE_VISIBLE en el último paso legible de un desarrollo si ves una raya divisoria que lo cierra o una separación en blanco seguida de un enunciado nuevo claramente delimitado. Conserva la etiqueta y la expresión literal del último paso. El borde de la foto, la última línea o un cambio de etiqueta por sí solos no bastan. Omite la marca si el límite no es visible. No decidas si la respuesta es correcta o completa.',
-  'Usa "Sin identificar" cuando la etiqueta del ejercicio no sea visible. Devuelve pasos vacío para una página en blanco.',
+  'Usa "Sin identificar" cuando la etiqueta del ejercicio no sea visible. Escribe el campo ejercicio siempre en texto plano sin comandos LaTeX (por ejemplo "1", "3a", "5", nunca "5\\text{)}"). Devuelve pasos vacío para una página en blanco.',
 ].join(' ');
 
 @Injectable()

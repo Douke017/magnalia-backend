@@ -210,9 +210,53 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     expect(score([{ ...answer, ejercicio: '3b' }]).total).toBeNull();
     expect(score([answer], [{ ...verdict, evidencia: { pagina: 1, paso: 1 } }]).total).toBeNull();
     expect(score([answer, { ...answer, ejercicio: '3a' }]).total).toBeNull();
-    expect(score([{ ...answer, latex: 'x=7' }]).assessment.items[0])
-      .toMatchObject({ estado: 'PENDIENTE', puntos: null, resultadoLeido: 'x=7' });
     expect(score([answer], [verdict, { ...verdict, estado: 'INCORRECTO' }]).total).toBeNull();
+  });
+
+  it('accepts consolidated multi-step results and cleaned LaTeX labels like Ejercicio 5\\text{)}', () => {
+    const reference = [
+      entry('1', { resultadoEsperado: '(f\\circ g)(x)=\\frac{2x^2+6x+5}{x^2+3x+2}, Dom=\\mathbb{R}\\setminus\\{-2,-1\\}', puntajeMaximo: 3.5 }),
+      entry('5', { resultadoEsperado: 'a=-5, b=-16', puntajeMaximo: 4.5 }),
+    ];
+    const transcription: TranscribedStep[] = [
+      { ejercicio: 'Ejercicio 1', pagina: 1, paso: 3, lectura: 'LEGIBLE', latex: 'f(g(x))=\\frac{2x^2+6x+5}{(x+2)(x+1)}' },
+      { ejercicio: 'Ejercicio 1', pagina: 1, paso: 4, lectura: 'LEGIBLE', latex: '[Dom = \\mathbb{R} - \\{-1, -2\\}]' },
+      { ejercicio: 'Ejercicio 5\\text{)}', pagina: 3, paso: 27, lectura: 'LEGIBLE', latex: 'a=-5' },
+    ];
+    const verdicts: ModelItemVerdict[] = [
+      {
+        ejercicioId: 'id-1',
+        estado: 'CORRECTO',
+        motivo: 'Tanto la composición como el dominio son equivalentes al resultado esperado.',
+        resultadoLeido: '(f\\circ g)(x)=\\frac{2x^2+6x+5}{(x+2)(x+1)}, Dom=\\mathbb{R}-\\{-1,-2\\}',
+        evidencia: { pagina: 1, paso: 4, ejercicio: 'Ejercicio 1' },
+      },
+      {
+        ejercicioId: 'id-5',
+        estado: 'CORRECTO',
+        motivo: 'Obtuvo ambos parámetros correctamente.',
+        resultadoLeido: 'a=-5, b=-16',
+        evidencia: { pagina: 3, paso: 27, ejercicio: 'Ejercicio 5\\text{)}' },
+      },
+    ];
+    const result = assessBookletResults({
+      ...baseInput,
+      maximum: 8,
+      reference,
+      transcription,
+      verdicts,
+    });
+    expect(result.total).toBe(8);
+    expect(result.assessment.items[0]).toMatchObject({
+      estado: 'CORRECTO',
+      puntos: 3.5,
+      resultadoLeido: '(f\\circ g)(x)=\\frac{2x^2+6x+5}{(x+2)(x+1)}, Dom=\\mathbb{R}-\\{-1,-2\\}',
+    });
+    expect(result.assessment.items[1]).toMatchObject({
+      estado: 'CORRECTO',
+      puntos: 4.5,
+      resultadoLeido: 'a=-5, b=-16',
+    });
   });
 
   it('does not ignore a later doubtful reading for the same item', () => {
@@ -234,18 +278,18 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     });
   });
 
-  it('retains a cited unlabelled continuation for review without scoring it', () => {
-    const step = { ...answer, ejercicio: 'Sin identificar', pagina: 2 };
-    const cited = { ...verdict, evidencia: stepAnchor(step) };
-    expect(score([step], [{ ...cited, estado: 'PENDIENTE' }]).assessment.items[0])
-      .toMatchObject({ estado: 'PENDIENTE', puntos: null, evidencia: stepAnchor(step) });
-    expect(score([step], [cited]).assessment.items[0])
-      .toMatchObject({ estado: 'PENDIENTE', puntos: null, evidencia: null });
+  it('allows anchoring a scored sub-item to a legible unlabelled continuation or parent heading', () => {
+    const continuationStep = { ...answer, ejercicio: 'Sin identificar', pagina: 2 };
+    const parentStep = { ...answer, ejercicio: 'Ejercicio 3', pagina: 1 };
+    expect(score([continuationStep], [{ ...verdict, evidencia: stepAnchor(continuationStep) }]).assessment.items[0])
+      .toMatchObject({ estado: 'CORRECTO', puntos: 2, evidencia: stepAnchor(continuationStep) });
+    expect(score([parentStep], [{ ...verdict, evidencia: stepAnchor(parentStep) }]).assessment.items[0])
+      .toMatchObject({ estado: 'CORRECTO', puntos: 2, evidencia: stepAnchor(parentStep) });
   });
 
-  it('requires all pages for unfinished work and a visible final answer for an incorrect result', () => {
+  it('requires all pages for unfinished work and scores incorrect legible answers with or without a box', () => {
     expect(score([answer], [{ ...verdict, estado: 'INCONCLUSO' }], false).total).toBeNull();
-    expect(score([{ ...answer, marcaCierre: undefined }], [{ ...verdict, estado: 'INCORRECTO' }]).total).toBeNull();
+    expect(score([{ ...answer, marcaCierre: undefined }], [{ ...verdict, estado: 'INCORRECTO' }]).total).toBe(0);
     expect(score([answer], [{ ...verdict, estado: 'INCORRECTO' }], false).total).toBe(0);
   });
 

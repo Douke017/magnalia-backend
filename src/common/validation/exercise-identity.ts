@@ -4,7 +4,13 @@ export function exerciseIdentity(exercise: string): {
   ambiguous?: true;
   alternatives?: readonly string[];
 } {
-  const label = exercise.normalize('NFC').trim().toLowerCase()
+  const sanitized = exercise
+    .normalize('NFC')
+    .replace(/\\text(?:rm|bf|it|normal)?\{([^{}]*)\}/gu, '$1')
+    .replace(/\$+/gu, '')
+    .trim();
+  const label = sanitized
+    .toLowerCase()
     .replace(/^(?:ejercicio|problema|inciso)\s+/u, '');
   const inciso = /^(\d+(?:\.\d+)*)(?:\s*\(\s*([a-z])\s*\)|\.([a-z])|\)\s*([a-z]))(?=$|[\s.:)–—-])/u.exec(label);
   if (inciso) {

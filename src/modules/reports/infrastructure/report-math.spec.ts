@@ -6,6 +6,7 @@ it.each([
   '\\(e^{2/3}',
   'e^{2/3}\\)',
   '\\left\\{ x\\neq -2\\,\\middle|\\,\\frac{x+1}{x+2} \\neq 0 \\right\\}=\\mathbb{R}\\setminus\\{-2,-1\\}',
+  '\\forall \\varepsilon > 0, \\exists \\delta = \\frac{\\varepsilon}{3} \\text{ tal que } |(7-3x)-(-2)| < \\varepsilon',
 ])('renders repaired report math %s', (source) => {
   expect(latexToReportContent(source).kind).toBe('math');
 });

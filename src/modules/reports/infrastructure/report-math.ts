@@ -122,6 +122,49 @@ function parseMath(source: string): Formula[] | undefined {
   return parsed.items;
 }
 
+const PROSE_SYMBOLS: Record<string, string> = {
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  epsilon: 'ε',
+  varepsilon: 'ϵ',
+  theta: 'θ',
+  lambda: 'λ',
+  mu: 'μ',
+  pi: 'π',
+  sigma: 'σ',
+  omega: 'ω',
+  infty: '∞',
+  to: '→',
+  rightarrow: '→',
+  Rightarrow: '⇒',
+  implies: '⇒',
+  Leftrightarrow: '⇔',
+  iff: '⇔',
+  le: '≤',
+  leq: '≤',
+  ge: '≥',
+  geq: '≥',
+  ne: '≠',
+  neq: '≠',
+  approx: '≈',
+  forall: '∀',
+  exists: '∃',
+  in: '∈',
+  notin: '∉',
+  setminus: '∖',
+  cdot: '⋅',
+  times: '×',
+  pm: '±',
+};
+
+function renderInlineSymbolsInProse(value: string): string {
+  return value.replace(/\\([A-Za-z]+)\b/gu, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(PROSE_SYMBOLS, name) ? PROSE_SYMBOLS[name]! : match,
+  );
+}
+
 export function latexToReportContent(source: string, mode: 'math' | 'prose' = 'math'): RichContent {
   const clean = stripUnbalancedMathDelimiters(source);
   if (!clean) return { kind: 'literal', value: '' };
@@ -135,7 +178,9 @@ export function latexToReportContent(source: string, mode: 'math' | 'prose' = 'm
     else segments.push({ kind: 'prose', value: UNRENDERED });
   };
   const addProse = (value: string) => {
-    if (value) segments.push({ kind: 'prose', value: LATEX_COMMAND.test(value) ? UNRENDERED : value });
+    if (!value) return;
+    const normalized = renderInlineSymbolsInProse(value);
+    segments.push({ kind: 'prose', value: LATEX_COMMAND.test(normalized) ? UNRENDERED : normalized });
   };
   const addMixedProse = (value: string) => {
     let cursor = 0;
@@ -156,6 +201,10 @@ export function latexToReportContent(source: string, mode: 'math' | 'prose' = 'm
       cursor = match.index + match[0].length;
     }
     addMixedProse(clean.slice(cursor));
+  } else if (mode === 'math' && LATEX_COMMAND.test(clean)) {
+    const items = parseMath(clean);
+    if (items) return { kind: 'math', items };
+    addMixedProse(clean);
   } else if (
     mode === 'prose' || clean.search(GREEK_EQUATION) !== -1 ||
     /(?:^|\s)\p{L}{3,}\s+\p{L}{3,}(?=[\s.,;:]|$)/u.test(clean)

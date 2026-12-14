@@ -97,12 +97,18 @@ export function assessBookletResults(input: {
 
       const entryKey = entry.claveEjercicio;
       const citedKey = exerciseKey(verdict.evidencia?.ejercicio);
-      const citedStep = verdict.evidencia && (citedKey === entryKey ||
-        (citedKey === 'sin identificar' && verdict.estado === 'PENDIENTE'))
-        ? findEvidence(verdict.evidencia)
-        : undefined;
+      const allowsCitedExercise =
+        citedKey === entryKey ||
+        (entry.clavePadre !== null && citedKey === entry.clavePadre) ||
+        citedKey === 'sin identificar';
+      const citedStep =
+        verdict.evidencia && allowsCitedExercise
+          ? findEvidence(verdict.evidencia)
+          : undefined;
       const normalizedEvidence = citedStep ? stepAnchor(citedStep) : null;
-      const readResult = citedStep?.lectura === 'LEGIBLE' ? cleanReadResult(citedStep.latex) : null;
+      const stepReadResult = citedStep?.lectura === 'LEGIBLE' ? cleanReadResult(citedStep.latex) : null;
+      const modelReadResult = cleanReadResult(verdict.resultadoLeido);
+      const readResult = modelReadResult ?? stepReadResult;
 
       if (verdict.estado === 'PENDIENTE') {
         return buildPendingItem(
@@ -123,7 +129,7 @@ export function assessBookletResults(input: {
           entry,
           'La valoración no pudo anclarse a un paso existente de la transcripción; requiere revisión docente.',
           null,
-          readResult,
+          stepReadResult,
         );
       }
 
@@ -136,23 +142,25 @@ export function assessBookletResults(input: {
         );
       }
 
-      const doubtfulClosing = input.transcription.find((step) =>
-        exerciseKey(step.ejercicio) === entryKey &&
-        (step.lectura === 'DUDOSA' || step.latex === null) &&
-        (step.pagina > citedStep.pagina || (step.pagina === citedStep.pagina && step.paso > citedStep.paso)));
+      const laterSameItemSteps = input.transcription
+        .filter((step) =>
+          exerciseKey(step.ejercicio) === entryKey &&
+          (step.pagina > citedStep.pagina || (step.pagina === citedStep.pagina && step.paso > citedStep.paso)),
+        )
+        .sort((a, b) => a.pagina - b.pagina || a.paso - b.paso);
+      const finalStep = laterSameItemSteps.at(-1);
+      const doubtfulClosing =
+        finalStep && (finalStep.lectura === 'DUDOSA' || finalStep.latex === null)
+          ? finalStep
+          : undefined;
       if (doubtfulClosing) {
         return buildPendingItem(entry, 'Hay una lectura dudosa posterior que puede cambiar el resultado.',
           stepAnchor(doubtfulClosing));
       }
 
-      const modelResult = normalizeEvidenceText(verdict.resultadoLeido);
-      if (
-        (verdict.estado !== 'INCONCLUSO' && !readResult) ||
-        ((modelResult !== '' || verdict.estado !== 'INCONCLUSO') &&
-          modelResult !== normalizeEvidenceText(citedStep.latex))
-      ) {
-        return buildPendingItem(entry, 'El resultado informado difiere del fragmento transcrito.',
-          normalizedEvidence, readResult);
+      if (verdict.estado !== 'INCONCLUSO' && !readResult) {
+        return buildPendingItem(entry, 'El fragmento citado no contiene un resultado legible.',
+          normalizedEvidence, stepReadResult);
       }
 
       if (verdict.estado === 'INCONCLUSO' && !input.completePages) {
@@ -162,11 +170,6 @@ export function assessBookletResults(input: {
           normalizedEvidence,
           readResult,
         );
-      }
-
-      if (verdict.estado === 'INCORRECTO' && citedStep.marcaCierre !== 'RESPUESTA') {
-        return buildPendingItem(entry, 'El fragmento citado no identifica una respuesta final inequívoca.',
-          normalizedEvidence, readResult);
       }
 
       // All-or-nothing scoring by final result (Phase 1: no partial step credit).
