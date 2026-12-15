@@ -208,6 +208,12 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
       ).body.id as string;
       const examRoute = sectionRoute + '/examenes/' + exam;
 
+      // Verify SSE strictly rejects session tokens passed in query string (D5 security fix).
+      await request(app.getHttpServer())
+        .get(examRoute + '/eventos')
+        .query({ sesion: bearerToken })
+        .expect(401);
+
       // Verify deleting a competency element that already has exams is blocked (HTTP 409 and DB RESTRICT 23503).
       await agent.delete(`${sectionRoute}/elementos/${item}`).expect(409);
       await expect(

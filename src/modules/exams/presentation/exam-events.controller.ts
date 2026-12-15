@@ -3,7 +3,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
-  ApiBadRequestResponse, ApiCookieAuth, ApiExtraModels, ApiNotFoundResponse,
+  ApiBadRequestResponse, ApiBearerAuth, ApiCookieAuth, ApiExtraModels, ApiNotFoundResponse,
   ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiSchema,
   ApiTags, ApiUnauthorizedResponse, getSchemaPath,
 } from '@nestjs/swagger';
@@ -55,6 +55,7 @@ const HEARTBEAT_MS = 15_000;
 
 @ApiTags('Examenes')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
 @ApiExtraModels(ReferenceEventDto, BookletEventDto)
 @UseGuards(TeacherAuthGuard)
 @Controller('paralelos/:id/examenes/:examenId/eventos')
@@ -75,7 +76,7 @@ export class ExamEventsController implements OnModuleDestroy {
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiParam({ name: 'examenId', schema: { type: 'string', format: 'uuid' } })
   @ApiOkResponse({
-    description: 'Flujo privado autenticado por cookie.',
+    description: 'Flujo privado autenticado por cookie HttpOnly o cabecera Authorization Bearer (sin credenciales en URL).',
     content: {
       'text/event-stream': { schema: eventStreamSchema, example: 'data: {"tipo":"referencia","examenId":"11111111-1111-4111-8111-111111111111","cambio":"version"}\n\n' },
     },

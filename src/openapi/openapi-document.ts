@@ -29,6 +29,15 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
       },
       SESSION_SECURITY_SCHEME_NAME,
     )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        description:
+          'Token opaco de sesion docente enviado en cabecera Authorization para despliegues entre origenes (nunca en URL).',
+      },
+      'sesion_docente_bearer',
+    )
     .build();
 
   return SwaggerModule.createDocument(app, swaggerConfig);

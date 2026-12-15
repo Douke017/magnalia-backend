@@ -1527,7 +1527,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Flujo privado autenticado por cookie.",
+            "description": "Flujo privado autenticado por cookie HttpOnly o cabecera Authorization Bearer (sin credenciales en URL).",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -1579,6 +1579,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -2280,6 +2283,12 @@
         "in": "cookie",
         "name": "sesion_docente",
         "description": "Cookie HttpOnly de sesion docente con identificador opaco validado en el servidor."
+      },
+      "sesion_docente_bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Token opaco de sesion docente enviado en cabecera Authorization para despliegues entre origenes (nunca en URL)."
       }
     },
     "schemas": {
