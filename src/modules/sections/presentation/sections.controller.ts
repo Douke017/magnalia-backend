@@ -59,10 +59,10 @@ export class SectionsController {
       message: HTTP_ERROR_MESSAGES.SESION_REQUERIDA,
     },
   })
-  listMySections(
+  async listMySections(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
-  ): SectionSummaryDto[] {
-    return this.sectionsService.listAssignments(teacher.id);
+  ): Promise<SectionSummaryDto[]> {
+    return await this.sectionsService.listAssignments(teacher.id);
   }
 
   @Get(':id')
@@ -108,11 +108,11 @@ export class SectionsController {
       message: HTTP_ERROR_MESSAGES.SECTION_NOT_FOUND,
     },
   })
-  getSectionDetail(
+  async getSectionDetail(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
-  ): SectionSummaryDto {
-    const section = this.sectionsService.getDetail(
+  ): Promise<SectionSummaryDto> {
+    const section = await this.sectionsService.getDetail(
       teacher.id,
       sectionId,
     );

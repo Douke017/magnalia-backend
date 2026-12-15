@@ -21,7 +21,7 @@ export interface TeacherRequest extends Request {
 export class TeacherAuthGuard implements CanActivate {
   constructor(private readonly authService: AuthService) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<TeacherRequest>();
     const cookies = request.cookies as Record<string, unknown> | undefined;
     const cookieToken =
@@ -41,7 +41,7 @@ export class TeacherAuthGuard implements CanActivate {
         : undefined;
     const rawToken = cookieToken || bearerToken || querySession || undefined;
 
-    const teacher = this.authService.validateSession(rawToken);
+    const teacher = await this.authService.validateSession(rawToken);
     if (!teacher) {
       const routeObj = request.route as { path?: unknown } | undefined;
       const routeTemplate =

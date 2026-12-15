@@ -2,14 +2,13 @@ import {
   DEFAULT_CONFIG_VALUES,
   GOOGLE_OAUTH_CALLBACK_PATH,
 } from '../common/constants/app.constants.js';
-import { resolveDatabasePathFromEnv } from '../database/resolve-database-path.js';
 
 export const APP_CONFIG_KEY = 'appConfig';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'test' | 'production';
   port: number;
-  databasePath: string;
+  databaseUrl: string;
   allowedEmailDomain: string;
   googleClientId: string;
   googleClientSecret: string;
@@ -111,7 +110,16 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     65535,
   );
 
-  const databasePath = resolveDatabasePathFromEnv(env);
+  const databaseUrl = readTrimmedString(env, 'DATABASE_URL');
+  if (!databaseUrl) {
+    throw new Error('Configuracion invalida: DATABASE_URL es obligatoria.');
+  }
+  try {
+    const protocol = new URL(databaseUrl).protocol;
+    if (protocol !== 'postgres:' && protocol !== 'postgresql:') throw new Error();
+  } catch {
+    throw new Error('Configuracion invalida: DATABASE_URL debe ser una URL PostgreSQL.');
+  }
 
   const allowedEmailDomain = readTrimmedString(env, 'ALLOWED_EMAIL_DOMAIN');
   const sessionSecret = readTrimmedString(env, 'SESSION_SECRET');
@@ -349,7 +357,7 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
   return {
     nodeEnv,
     port,
-    databasePath,
+    databaseUrl,
     allowedEmailDomain: allowedEmailDomain!.toLowerCase(),
     googleClientId: googleClientId!,
     googleClientSecret: googleClientSecret!,

@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthService } from './application/auth.service.js';
 import { AUTH_REPOSITORY_PORT } from './application/ports/auth-repository.port.js';
 import { IDENTITY_PROVIDER_PORT } from './application/ports/identity-provider.port.js';
-import { AuthSqliteRepository } from './infrastructure/auth.sqlite.repository.js';
+import { AuthPostgresRepository } from './infrastructure/auth.postgres.repository.js';
 import { GoogleOidcAdapter } from './infrastructure/google-oidc.adapter.js';
 import { AuthController } from './presentation/auth.controller.js';
 import { TeacherAuthGuard } from './presentation/guards/teacher-auth.guard.js';
@@ -14,7 +14,7 @@ import { TeacherAuthGuard } from './presentation/guards/teacher-auth.guard.js';
     TeacherAuthGuard,
     {
       provide: AUTH_REPOSITORY_PORT,
-      useClass: AuthSqliteRepository,
+      useClass: AuthPostgresRepository,
     },
     {
       provide: IDENTITY_PROVIDER_PORT,

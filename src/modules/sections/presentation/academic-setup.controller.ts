@@ -224,12 +224,12 @@ export class AcademicSetupController implements OnApplicationShutdown {
     description: 'Conflicto de negocio, de versión o etapa.',
     type: CodedApiErrorDto,
   })
-  createSection(
+  async createSection(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Body() body: CreateSection,
-  ): SectionSummaryDto {
+  ): Promise<SectionSummaryDto> {
     try {
-      return this.academicSetupService.getOrCreateSection({
+      return await this.academicSetupService.getOrCreateSection({
         teacherId: teacher.id,
         subjectCode: body.materia.codigo,
         subjectName: body.materia.nombre,
@@ -267,12 +267,12 @@ export class AcademicSetupController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  listItems(
+  async listItems(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
-  ): CompetencyItemDto[] {
+  ): Promise<CompetencyItemDto[]> {
     try {
-      return this.academicSetupService.listItems(teacher.id, sectionId);
+      return await this.academicSetupService.listItems(teacher.id, sectionId);
     } catch (error) {
       translateAcademicSetupError(error);
     }
@@ -309,13 +309,13 @@ export class AcademicSetupController implements OnApplicationShutdown {
       'El paralelo ya alcanzo el maximo de 4 elementos de competencia.',
     type: CodedApiErrorDto,
   })
-  createItem(
+  async createItem(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Body() body: CreateCompetencyItem,
-  ): CompetencyItemDto {
+  ): Promise<CompetencyItemDto> {
     try {
-      return this.academicSetupService.getOrCreateCompetencyItem(
+      return await this.academicSetupService.getOrCreateCompetencyItem(
         teacher.id,
         sectionId,
         body.nombre,
@@ -359,13 +359,13 @@ export class AcademicSetupController implements OnApplicationShutdown {
       'El elemento tiene exámenes registrados y no puede eliminarse.',
     type: CodedApiErrorDto,
   })
-  deleteItem(
+  async deleteItem(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('elementoId', itemIdPipe) itemId: string,
-  ): void {
+  ): Promise<void> {
     try {
-      this.academicSetupService.deleteItem(
+      await this.academicSetupService.deleteItem(
         teacher.id,
         sectionId,
         itemId,
@@ -401,12 +401,12 @@ export class AcademicSetupController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  listRoster(
+  async listRoster(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
-  ): EnrollmentDto[] {
+  ): Promise<EnrollmentDto[]> {
     try {
-      return this.academicSetupService.listRoster(teacher.id, sectionId);
+      return await this.academicSetupService.listRoster(teacher.id, sectionId);
     } catch (error) {
       translateAcademicSetupError(error);
     }

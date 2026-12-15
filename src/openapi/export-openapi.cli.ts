@@ -14,7 +14,8 @@ const DEFAULT_CONTRACT_PATH = resolve(process.cwd(), 'contracts/openapi.json');
 function ensureEphemeralContractEnv(): void {
   process.env['NODE_ENV'] = 'test';
   process.env['PORT'] = '3000';
-  process.env['DATABASE_PATH'] = ':memory:';
+  process.env['DATABASE_URL'] =
+    'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia_openapi';
   process.env['ALLOWED_EMAIL_DOMAIN'] = 'ucb.edu.bo';
   process.env['SESSION_SECRET'] = 'ephemeral-openapi-export-secret';
   process.env['GOOGLE_CLIENT_ID'] =

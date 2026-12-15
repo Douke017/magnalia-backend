@@ -10,7 +10,7 @@ describe('GoogleOidcAdapter infrastructure', () => {
   const googleConfig = validateAppEnv({
     NODE_ENV: 'test',
     PORT: '3000',
-    DATABASE_PATH: ':memory:',
+    DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
     ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
     GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
     GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',

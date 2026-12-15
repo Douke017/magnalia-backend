@@ -7,9 +7,9 @@ import {
 } from './application/ports/academic-setup.port.js';
 import { SectionsService } from './application/sections.service.js';
 import { SECTIONS_REPOSITORY_PORT } from './application/ports/sections-repository.port.js';
-import { AcademicSetupSqliteRepository } from './infrastructure/academic-setup.sqlite.repository.js';
+import { AcademicSetupPostgresRepository } from './infrastructure/academic-setup.postgres.repository.js';
 import { RosterFileParser } from './infrastructure/roster-file.parser.js';
-import { SectionsSqliteRepository } from './infrastructure/sections.sqlite.repository.js';
+import { SectionsPostgresRepository } from './infrastructure/sections.postgres.repository.js';
 import { AcademicSetupController } from './presentation/academic-setup.controller.js';
 import { SectionsController } from './presentation/sections.controller.js';
 import { TermsController } from './presentation/terms.controller.js';
@@ -26,11 +26,11 @@ import { TermsController } from './presentation/terms.controller.js';
     AcademicSetupService,
     {
       provide: SECTIONS_REPOSITORY_PORT,
-      useClass: SectionsSqliteRepository,
+      useClass: SectionsPostgresRepository,
     },
     {
       provide: ACADEMIC_SETUP_REPOSITORY_PORT,
-      useClass: AcademicSetupSqliteRepository,
+      useClass: AcademicSetupPostgresRepository,
     },
     {
       provide: ROSTER_PARSER_PORT,

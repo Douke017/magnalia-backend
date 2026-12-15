@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import {
   ACCESS_ROLES,
   type AccessRole,
@@ -8,6 +7,7 @@ import {
   normalizeSubjectCode,
 } from '../common/validation/academic-normalization.js';
 import { assertValidUuid } from '../common/validation/uuid.js';
+import type { SqlConnection } from './sql-connection.js';
 
 export type AcademicOfferConflictEntity =
   | 'persona'
@@ -105,7 +105,7 @@ interface ExistingSubjectRow {
 interface ExistingTermRow {
   id: string;
   periodo: string;
-  vigente: number;
+  vigente: boolean;
 }
 
 interface ExistingSectionRow {
@@ -129,22 +129,19 @@ function validateDatasetUuids(dataset: AcademicOfferDataset): void {
   dataset.sections.forEach((section, index) => {
     assertValidUuid(section.id, `paralelo[fila=${index + 1}].id`);
     assertValidUuid(section.subjectId, `paralelo[fila=${index + 1}].materiaId`);
-    assertValidUuid(
-      section.termId,
-      `paralelo[fila=${index + 1}].semestreId`,
-    );
+    assertValidUuid(section.termId, `paralelo[fila=${index + 1}].semestreId`);
     assertValidUuid(section.teacherId, `paralelo[fila=${index + 1}].docenteId`);
   });
 }
 
-function reconcilePeople(
-  db: Database.Database,
+async function reconcilePeople(
+  db: SqlConnection,
   people: readonly PersonOfferInput[],
-): void {
-  const findConflict = db.prepare(`
+): Promise<void> {
+  const findConflict = db.prepare<[string, string], ExistingPersonRow>(`
     SELECT id, correo_universitario, nombre_completo, ci, perfil_acceso
     FROM persona
-    WHERE id = ? OR correo_universitario = ?
+    WHERE id = ? OR lower(correo_universitario) = lower(?)
   `);
   const insert = db.prepare(`
     INSERT INTO persona (
@@ -152,22 +149,16 @@ function reconcilePeople(
     ) VALUES (?, ?, ?, ?, ?, NULL, ?)
   `);
 
-  people.forEach((p, index) => {
+  for (let index = 0; index < people.length; index++) {
+    const p = people[index]!;
     const rowNumber = index + 1;
     const id = p.id.toLowerCase();
     const email = p.universityEmail.trim().toLowerCase();
-    const matches = findConflict.all(id, email) as ExistingPersonRow[];
+    const matches = await findConflict.all(id, email);
 
     if (matches.length === 0) {
-      insert.run(
-        id,
-        email,
-        p.fullName,
-        p.ci,
-        p.accessRole,
-        p.createdAt,
-      );
-      return;
+      await insert.run(id, email, p.fullName, p.ci, p.accessRole, p.createdAt);
+      continue;
     }
 
     if (matches.length > 1) {
@@ -193,14 +184,14 @@ function reconcilePeople(
           : 'id_existente_con_datos_distintos';
       throw new AcademicOfferConflictError('persona', rowNumber, reason);
     }
-  });
+  }
 }
 
-function reconcileSubjects(
-  db: Database.Database,
+async function reconcileSubjects(
+  db: SqlConnection,
   subjects: readonly SubjectOfferInput[],
-): void {
-  const findConflict = db.prepare(`
+): Promise<void> {
+  const findConflict = db.prepare<[string, string, string], ExistingSubjectRow>(`
     SELECT id, codigo, nombre
     FROM materia
     WHERE id = ? OR codigo = ? OR codigo_norm = ?
@@ -209,19 +200,16 @@ function reconcileSubjects(
     INSERT INTO materia (id, codigo, nombre, codigo_norm) VALUES (?, ?, ?, ?)
   `);
 
-  subjects.forEach((m, index) => {
+  for (let index = 0; index < subjects.length; index++) {
+    const m = subjects[index]!;
     const rowNumber = index + 1;
     const id = m.id.toLowerCase();
     const codeNorm = normalizeSubjectCode(m.code);
-    const matches = findConflict.all(
-      id,
-      m.code,
-      codeNorm,
-    ) as ExistingSubjectRow[];
+    const matches = await findConflict.all(id, m.code, codeNorm);
 
     if (matches.length === 0) {
-      insert.run(id, m.code, m.name, codeNorm);
-      return;
+      await insert.run(id, m.code, m.name, codeNorm);
+      continue;
     }
 
     if (matches.length > 1) {
@@ -246,14 +234,14 @@ function reconcileSubjects(
           : 'id_existente_con_datos_distintos';
       throw new AcademicOfferConflictError('materia', rowNumber, reason);
     }
-  });
+  }
 }
 
-function reconcileTerms(
-  db: Database.Database,
+async function reconcileTerms(
+  db: SqlConnection,
   terms: readonly TermOfferInput[],
-): void {
-  const findConflict = db.prepare(`
+): Promise<void> {
+  const findConflict = db.prepare<[string, string], ExistingTermRow>(`
     SELECT id, periodo, vigente
     FROM semestre
     WHERE id = ? OR periodo = ?
@@ -262,25 +250,26 @@ function reconcileTerms(
     INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, ?)
   `);
   const hasAnyCurrent = db.prepare(
-    'SELECT 1 FROM semestre WHERE vigente = 1 LIMIT 1',
+    'SELECT 1 FROM semestre WHERE vigente = TRUE LIMIT 1',
   );
 
-  terms.forEach((s, index) => {
+  for (let index = 0; index < terms.length; index++) {
+    const s = terms[index]!;
     const rowNumber = index + 1;
     const id = s.id.toLowerCase();
-    const matches = findConflict.all(id, s.period) as ExistingTermRow[];
+    const matches = await findConflict.all(id, s.period);
 
     if (matches.length === 0) {
       const wantsCurrent =
         s.current === true ||
         (s.current === undefined &&
           terms.length === 1 &&
-          hasAnyCurrent.get() === undefined);
+          (await hasAnyCurrent.get()) === undefined);
       if (wantsCurrent) {
-        db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
+        await db.prepare('UPDATE semestre SET vigente = FALSE WHERE vigente = TRUE').run();
       }
-      insert.run(id, s.period, wantsCurrent ? 1 : 0);
-      return;
+      await insert.run(id, s.period, wantsCurrent);
+      continue;
     }
 
     if (matches.length > 1) {
@@ -302,24 +291,27 @@ function reconcileTerms(
       throw new AcademicOfferConflictError('semestre', rowNumber, reason);
     }
 
-    if (s.current === true && existing.vigente !== 1) {
-      db.prepare('UPDATE semestre SET vigente = 0 WHERE vigente = 1').run();
-      db.prepare('UPDATE semestre SET vigente = 1 WHERE id = ?').run(id);
+    if (s.current === true && !existing.vigente) {
+      await db.prepare('UPDATE semestre SET vigente = FALSE WHERE vigente = TRUE').run();
+      await db.prepare('UPDATE semestre SET vigente = TRUE WHERE id = ?').run(id);
     }
-  });
+  }
 }
 
-function reconcileSections(
-  db: Database.Database,
+async function reconcileSections(
+  db: SqlConnection,
   sections: readonly SectionOfferInput[],
-): void {
-  const findOwner = db.prepare(`
+): Promise<void> {
+  const findOwner = db.prepare<[string], { perfil_acceso: AccessRole }>(`
     SELECT perfil_acceso
     FROM persona
     WHERE id = ?
     LIMIT 1
   `);
-  const findConflict = db.prepare(`
+  const findConflict = db.prepare<
+    [string, string, string, string, string],
+    ExistingSectionRow
+  >(`
     SELECT id, materia_id, semestre_id, docente_id, designacion
     FROM paralelo
     WHERE id = ? OR (materia_id = ? AND semestre_id = ? AND (designacion = ? OR designacion_norm = ?))
@@ -329,16 +321,15 @@ function reconcileSections(
     VALUES (?, ?, ?, ?, ?, ?)
   `);
 
-  sections.forEach((par, index) => {
+  for (let index = 0; index < sections.length; index++) {
+    const par = sections[index]!;
     const rowNumber = index + 1;
     const id = par.id.toLowerCase();
     const subjectId = par.subjectId.toLowerCase();
     const termId = par.termId.toLowerCase();
     const teacherId = par.teacherId.toLowerCase();
 
-    const owner = findOwner.get(teacherId) as
-      | { perfil_acceso: AccessRole }
-      | undefined;
+    const owner = await findOwner.get(teacherId);
     if (!owner) {
       throw new AcademicOfferConflictError(
         'paralelo',
@@ -355,16 +346,16 @@ function reconcileSections(
     }
 
     const designationNorm = normalizeComparisonKey(par.designation);
-    const matches = findConflict.all(
+    const matches = await findConflict.all(
       id,
       subjectId,
       termId,
       par.designation,
       designationNorm,
-    ) as ExistingSectionRow[];
+    );
 
     if (matches.length === 0) {
-      insert.run(
+      await insert.run(
         id,
         subjectId,
         termId,
@@ -372,7 +363,7 @@ function reconcileSections(
         par.designation,
         designationNorm,
       );
-      return;
+      continue;
     }
 
     if (matches.length > 1) {
@@ -398,32 +389,39 @@ function reconcileSections(
           : 'id_existente_con_datos_distintos';
       throw new AcademicOfferConflictError('paralelo', rowNumber, reason);
     }
-  });
+  }
 }
 
-export function loadAcademicOffer(
-  db: Database.Database,
+export async function loadAcademicOffer(
+  db: SqlConnection,
   dataset: AcademicOfferDataset,
-): SeedSummary {
+): Promise<SeedSummary> {
   validateDatasetUuids(dataset);
 
-  const transaction = db.transaction(() => {
-    reconcilePeople(db, dataset.people);
-    reconcileSubjects(db, dataset.subjects);
-    reconcileTerms(db, dataset.terms);
-    reconcileSections(db, dataset.sections);
-  });
+  const runWork = async () => {
+    await reconcilePeople(db, dataset.people);
+    await reconcileSubjects(db, dataset.subjects);
+    await reconcileTerms(db, dataset.terms);
+    await reconcileSections(db, dataset.sections);
+  };
 
-  transaction();
+  if (db.inTransaction) {
+    await runWork();
+  } else {
+    await db.transaction(runWork);
+  }
 
-  const count = (table: string): number =>
-    (db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get() as { total: number })
-      .total;
+  const count = async (table: string): Promise<number> => {
+    const row = await db
+      .prepare<[], { total: number }>(`SELECT COUNT(*) AS total FROM ${table}`)
+      .get();
+    return row?.total ?? 0;
+  };
 
   return {
-    people: count('persona'),
-    subjects: count('materia'),
-    terms: count('semestre'),
-    sections: count('paralelo'),
+    people: await count('persona'),
+    subjects: await count('materia'),
+    terms: await count('semestre'),
+    sections: await count('paralelo'),
   };
 }

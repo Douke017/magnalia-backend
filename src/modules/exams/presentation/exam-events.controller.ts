@@ -83,19 +83,19 @@ export class ExamEventsController implements OnModuleDestroy {
   @ApiBadRequestResponse({ type: CodedApiErrorDto })
   @ApiUnauthorizedResponse({ type: CodedApiErrorDto })
   @ApiNotFoundResponse({ type: CodedApiErrorDto })
-  watch(
+  async watch(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', UuidParamPipe) examId: string,
     @Res() response: Response,
-  ): void {
-    if (!this.exams.isExamOwner(teacher.id, sectionId, examId)) {
+  ): Promise<void> {
+    if (!(await this.exams.isExamOwner(teacher.id, sectionId, examId))) {
       throw new HttpException({
         codigo: 'RECURSO_NO_ENCONTRADO', message: 'Recurso no encontrado.',
       }, 404);
     }
 
-    let cursor = this.exams.getExamEventCursor(examId);
+    let cursor = await this.exams.getExamEventCursor(examId);
     let lastWrite = Date.now();
     response.set({
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -108,13 +108,17 @@ export class ExamEventsController implements OnModuleDestroy {
       this.connections.delete(close);
       if (!response.destroyed && !response.writableEnded) response.end();
     };
-    const timer = setInterval(() => {
+    let polling = false;
+    const timer = setInterval(async () => {
+      if (polling) return;
+      polling = true;
       try {
-        if (!this.auth.isSessionActive(teacher) || !this.exams.isExamOwner(teacher.id, sectionId, examId)) {
+        if (!(await this.auth.isSessionActive(teacher)) || !(await this.exams.isExamOwner(teacher.id, sectionId, examId))) {
           close();
           return;
         }
-        const rows = this.exams.listExamEvents(examId, cursor);
+        const rows = await this.exams.listExamEvents(examId, cursor);
+        if (response.destroyed || response.writableEnded) return;
         for (const row of rows) {
           cursor = row.id;
           if (!response.write(`data: ${JSON.stringify(row.event)}\n\n`)) {
@@ -130,6 +134,8 @@ export class ExamEventsController implements OnModuleDestroy {
       } catch {
         // Once streaming has started, reconnecting and reconciling by GET is the recovery path.
         close();
+      } finally {
+        polling = false;
       }
     }, POLL_MS);
     this.connections.add(close);

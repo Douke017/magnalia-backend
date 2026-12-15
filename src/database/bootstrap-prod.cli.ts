@@ -1,81 +1,57 @@
+import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
-import type Database from 'better-sqlite3';
-import { ACCESS_ROLES } from '../common/constants/app.constants.js';
-import { loadAcademicOffer } from './academic-offer.loader.js';
-import { openSqliteDatabase } from './database.service.js';
-import { runMigrations } from './migrator.js';
-import { resolveDatabasePath } from './resolve-database-path.js';
+import { migratePostgres, readPostgresUrl } from './postgres-migrator.js';
+import { openPostgresPool, SqlConnection } from './sql-connection.js';
 
-function runBootstrapProdCli(): number {
-  const databasePath = resolveDatabasePath();
-  let db: Database.Database | undefined;
+async function bootstrap(): Promise<void> {
+  const pool = openPostgresPool(readPostgresUrl());
   try {
-    db = openSqliteDatabase(databasePath);
-    const migration = runMigrations(db);
-
+    await migratePostgres(pool);
+    const db = new SqlConnection(pool);
     const teacherEmail = process.env['BOOTSTRAP_TEACHER_EMAIL']?.trim().toLowerCase();
-    const teacherName =
-      process.env['BOOTSTRAP_TEACHER_NAME']?.trim() || 'Docente Titular';
-    const termPeriod = process.env['BOOTSTRAP_TERM_PERIOD']?.trim() || '2-2026';
-
-    const existingTerm = db
-      .prepare('SELECT id FROM semestre WHERE vigente = 1 LIMIT 1')
-      .get() as { id: string } | undefined;
-
-    const terms = existingTerm
-      ? []
-      : [{ id: randomUUID(), period: termPeriod, current: true }];
-
-    const people = [];
-    if (teacherEmail) {
-      const existingTeacher = db
-        .prepare('SELECT id FROM persona WHERE lower(correo_universitario) = ? LIMIT 1')
-        .get(teacherEmail) as { id: string } | undefined;
-      if (!existingTeacher) {
-        people.push({
-          id: randomUUID(),
-          universityEmail: teacherEmail,
-          fullName: teacherName,
-          ci: null,
-          accessRole: ACCESS_ROLES.DOCENTE,
-          createdAt: new Date().toISOString(),
-        });
+    const teacherName = process.env['BOOTSTRAP_TEACHER_NAME']?.trim() || 'Docente Titular';
+    const extraTeacherEmails = (process.env['BOOTSTRAP_TEACHER_EMAILS'] ?? '')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter((entry) => entry.length > 0 && entry !== teacherEmail);
+    const term = process.env['BOOTSTRAP_TERM_PERIOD']?.trim();
+    await db.transaction(async () => {
+      if (term && !await db.prepare('SELECT 1 FROM semestre WHERE vigente = TRUE').get()) {
+        await db.prepare(
+          'INSERT INTO semestre (id, periodo, vigente) VALUES (?, ?, TRUE) ON CONFLICT (periodo) DO UPDATE SET vigente = TRUE',
+        ).run(randomUUID(), term);
       }
-    }
-
-    if (terms.length > 0 || people.length > 0) {
-      loadAcademicOffer(db, {
-        people,
-        subjects: [],
-        terms,
-        sections: [],
-      });
-    }
-
-    process.stdout.write(
-      `${JSON.stringify({
-        operation: 'db:bootstrap-prod',
-        databasePath,
-        applied: migration.applied,
-        seededTerms: terms.length,
-        seededTeachers: people.length,
-      })}\n`,
-    );
-    return 0;
-  } catch (error) {
-    process.stderr.write(
-      `${JSON.stringify({
-        operation: 'db:bootstrap-prod',
-        event: 'bootstrap_failed',
-        reason: error instanceof Error ? error.message : 'unknown_error',
-      })}\n`,
-    );
-    return 1;
+      const nowIso = new Date().toISOString();
+      if (teacherEmail) {
+        await db.prepare(
+          `INSERT INTO persona (id, correo_universitario, nombre_completo, perfil_acceso, creado_en)
+           VALUES (?, ?, ?, 'DOCENTE', ?)
+           ON CONFLICT (lower(correo_universitario)) DO UPDATE
+             SET perfil_acceso = 'DOCENTE'
+           WHERE persona.perfil_acceso <> 'DOCENTE'`,
+        ).run(randomUUID(), teacherEmail, teacherName, nowIso);
+      }
+      for (const extraEmail of extraTeacherEmails) {
+        const displayName = extraEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Docente Autorizado';
+        await db.prepare(
+          `INSERT INTO persona (id, correo_universitario, nombre_completo, perfil_acceso, creado_en)
+           VALUES (?, ?, ?, 'DOCENTE', ?)
+           ON CONFLICT (lower(correo_universitario)) DO UPDATE
+             SET perfil_acceso = 'DOCENTE'
+           WHERE persona.perfil_acceso <> 'DOCENTE'`,
+        ).run(randomUUID(), extraEmail, displayName, nowIso);
+      }
+    });
+    process.stdout.write('PostgreSQL listo.\n');
   } finally {
-    if (db?.open) {
-      db.close();
-    }
+    await pool.end();
   }
 }
 
-process.exitCode = runBootstrapProdCli();
+bootstrap().catch((error: unknown) => {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String(error.code)
+    : 'unexpected_error';
+  process.stderr.write(`No se pudo inicializar PostgreSQL (${code}).\n`);
+  process.exitCode = 1;
+});

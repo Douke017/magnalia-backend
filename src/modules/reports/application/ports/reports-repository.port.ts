@@ -22,6 +22,6 @@ export type ReportStatus =
   | { status: 'available'; storageKey: string; sizeBytes: number; version: number };
 
 export interface ReportsRepositoryPort {
-  reserveObject(reservation: ReportReservation): void;
-  findReport(ids: ReportLocator): ReportStatus | undefined;
+  reserveObject(reservation: ReportReservation): Promise<void>;
+  findReport(ids: ReportLocator): Promise<ReportStatus | undefined>;
 }

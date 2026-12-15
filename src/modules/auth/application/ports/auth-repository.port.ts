@@ -28,14 +28,14 @@ export type ConfirmTeacherSignInResult =
     };
 
 export interface IAuthRepository {
-  createOAuthState(status: string, nonce: string, expiresAtIso: string): void;
-  consumeOAuthState(status: string, nowIso: string): { nonce: string } | null;
+  createOAuthState(status: string, nonce: string, expiresAtIso: string): Promise<void>;
+  consumeOAuthState(status: string, nowIso: string): Promise<{ nonce: string } | null>;
   confirmTeacherSignIn(
     input: ConfirmTeacherSignInInput,
-  ): ConfirmTeacherSignInResult;
+  ): Promise<ConfirmTeacherSignInResult>;
   findActiveSessionByTokenHash(
     tokenHash: string,
     nowIso: string,
-  ): ActiveSessionRecord | null;
-  revokeSessionByTokenHash(tokenHash: string, nowIso: string): boolean;
+  ): Promise<ActiveSessionRecord | null>;
+  revokeSessionByTokenHash(tokenHash: string, nowIso: string): Promise<boolean>;
 }

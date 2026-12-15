@@ -26,12 +26,12 @@ function mapRowToReading(row: SectionJoinRow): SectionView {
 }
 
 @Injectable()
-export class SectionsSqliteRepository implements ISectionsRepository {
+export class SectionsPostgresRepository implements ISectionsRepository {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  listByTeacher(teacherId: string): SectionView[] {
-    const db = this.databaseService.getConnection();
-    const rows = db
+  async listByTeacher(teacherId: string): Promise<SectionView[]> {
+    const db = this.databaseService.sql;
+    const rows = (await db
       .prepare(
         `
         SELECT
@@ -47,17 +47,17 @@ export class SectionsSqliteRepository implements ISectionsRepository {
         ORDER BY s.periodo DESC, m.codigo ASC, p.designacion ASC
         `,
       )
-      .all(teacherId) as SectionJoinRow[];
+      .all(teacherId)) as SectionJoinRow[];
 
     return rows.map(mapRowToReading);
   }
 
-  findByTeacherAndId(
+  async findByTeacherAndId(
     teacherId: string,
     sectionId: string,
-  ): SectionView | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<SectionView | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `
         SELECT
@@ -73,7 +73,7 @@ export class SectionsSqliteRepository implements ISectionsRepository {
         LIMIT 1
         `,
       )
-      .get(teacherId, sectionId) as SectionJoinRow | undefined;
+      .get(teacherId, sectionId)) as SectionJoinRow | undefined;
 
     return row ? mapRowToReading(row) : null;
   }

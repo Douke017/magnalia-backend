@@ -33,7 +33,7 @@ export class TermsController {
     description: 'Sesión ausente, vencida o revocada.',
     type: CodedApiErrorDto,
   })
-  listTerms(): TermDto[] {
-    return this.academicSetupService.listTerms();
+  async listTerms(): Promise<TermDto[]> {
+    return await this.academicSetupService.listTerms();
   }
 }

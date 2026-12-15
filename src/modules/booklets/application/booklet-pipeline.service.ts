@@ -63,7 +63,7 @@ export class BookletPipelineService {
         return this.transcribe(lease, lostLease);
       case 'COMPARANDO': {
         const { referenceId, completePages, referenceEntries, report } =
-          this.repository.getInput(lease.bookletId);
+          await this.repository.getInput(lease.bookletId);
         const {
           transcription,
           exam: { maximumScore },
@@ -93,7 +93,7 @@ export class BookletPipelineService {
           estimatedScore: total,
         };
         return !lostLease() &&
-          this.repository.finalizeComparison(
+          (await this.repository.finalizeComparison(
             lease,
             referenceId,
             result,
@@ -101,12 +101,12 @@ export class BookletPipelineService {
               (o) => o.categoria === 'DUDA_DE_LECTURA',
             ),
             new Date().toISOString(),
-          )
+          ))
           ? 'CONSOLIDADO'
           : 'DESCARTADO';
       }
       case 'GENERANDO_PDF': {
-        const { report } = this.repository.getInput(lease.bookletId);
+        const { report } = await this.repository.getInput(lease.bookletId);
         const result = await this.pdf!.generate(report);
         if (lostLease()) return 'DESCARTADO';
         const objectId = await this.reportStorage!.storeTemporaryReport(
@@ -114,12 +114,12 @@ export class BookletPipelineService {
           result,
         );
         return !lostLease() &&
-          this.repository.finalizeReport(
+          (await this.repository.finalizeReport(
             lease,
             objectId,
             report.issues.length > 0,
             new Date().toISOString(),
-          )
+          ))
           ? 'CONSOLIDADO'
           : 'DESCARTADO';
       }
@@ -131,7 +131,7 @@ export class BookletPipelineService {
     lostLease: () => boolean,
   ): Promise<StageResult> {
     const pending = new Set(
-      this.repository.pendingPages(lease.bookletId),
+      (await this.repository.pendingPages(lease.bookletId)),
     );
     for (const page of lease.pages) {
       if (!pending.has(page.number)) continue;
@@ -148,22 +148,22 @@ export class BookletPipelineService {
       );
       if (
         lostLease() ||
-        !this.repository.saveCheckpoint(
+        !(await this.repository.saveCheckpoint(
           lease,
           page.number,
           reading,
           new Date().toISOString(),
-        )
+        ))
       ) {
         return 'DESCARTADO';
       }
     }
 
     if (lostLease()) return 'DESCARTADO';
-    const transcription = numberExerciseSteps(this.repository.getTranscription(lease.bookletId));
+    const transcription = numberExerciseSteps(await this.repository.getTranscription(lease.bookletId));
     const nowIso = new Date().toISOString();
     if (!transcription.some((step) => step.lectura === 'LEGIBLE')) {
-      return this.jobs.markBookletJobForReview({
+      return (await this.jobs.markBookletJobForReview({
         ...lease,
         nowIso,
         codigo: 'LECTURA_DUDOSA',
@@ -172,16 +172,16 @@ export class BookletPipelineService {
         reintentable: false,
         transcripcion: transcription,
         observaciones: uncertainReadingObservations(transcription),
-      })
+      }))
         ? 'REQUIERE_REVISION'
         : 'DESCARTADO';
     }
-    return this.jobs.finalizeBookletTranscription({
+    return (await this.jobs.finalizeBookletTranscription({
       ...lease,
       transcripcion: transcription,
       nowIso,
       continuePipeline: true,
-    })
+    }))
       ? 'CONSOLIDADO'
       : 'DESCARTADO';
   }

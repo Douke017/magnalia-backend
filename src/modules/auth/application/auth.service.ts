@@ -42,13 +42,13 @@ export class AuthService {
     private readonly authRepository: IAuthRepository,
   ) {}
 
-  startSignIn(): AuthStartResult {
+  async startSignIn(): Promise<AuthStartResult> {
     const state = randomBytes(24).toString('base64url');
     const nonce = randomBytes(24).toString('base64url');
     const stateTtlMs = this.config.oauthStateTtlSeconds * 1000;
     const expiresAtIso = new Date(Date.now() + stateTtlMs).toISOString();
 
-    this.authRepository.createOAuthState(state, nonce, expiresAtIso);
+    await this.authRepository.createOAuthState(state, nonce, expiresAtIso);
 
     const redirectUrl = this.identityProvider.buildAuthorizationUrl({
       state,
@@ -84,7 +84,7 @@ export class AuthService {
     }
 
     const stateConsumedAtIso = new Date().toISOString();
-    const consumedState = this.authRepository.consumeOAuthState(
+    const consumedState = await this.authRepository.consumeOAuthState(
       input.state,
       stateConsumedAtIso,
     );
@@ -163,7 +163,7 @@ export class AuthService {
       ? this.hashSessionToken(input.existingSessionToken)
       : undefined;
 
-    const commitResult = this.authRepository.confirmTeacherSignIn({
+    const commitResult = await this.authRepository.confirmTeacherSignIn({
       universityEmail: identity.email,
       googleSub: identity.subject,
       existingSessionTokenHash,
@@ -194,15 +194,15 @@ export class AuthService {
     };
   }
 
-  validateSession(
+  async validateSession(
     rawSessionToken: string | undefined,
-  ): AuthenticatedTeacher | null {
+  ): Promise<AuthenticatedTeacher | null> {
     if (!rawSessionToken || rawSessionToken.trim().length === 0) {
       return null;
     }
 
     const tokenHash = this.hashSessionToken(rawSessionToken);
-    const activeSession = this.authRepository.findActiveSessionByTokenHash(
+    const activeSession = await this.authRepository.findActiveSessionByTokenHash(
       tokenHash,
       new Date().toISOString(),
     );
@@ -216,14 +216,14 @@ export class AuthService {
     };
   }
 
-  isSessionActive(teacher: AuthenticatedTeacher): boolean {
-    return this.authRepository.findActiveSessionByTokenHash(
+  async isSessionActive(teacher: AuthenticatedTeacher): Promise<boolean> {
+    return (await this.authRepository.findActiveSessionByTokenHash(
       teacher.sessionTokenHash, new Date().toISOString(),
-    )?.teacherId === teacher.id;
+    ))?.teacherId === teacher.id;
   }
 
-  closeSession(sessionTokenHash: string): void {
-    this.authRepository.revokeSessionByTokenHash(
+  async closeSession(sessionTokenHash: string): Promise<void> {
+    await this.authRepository.revokeSessionByTokenHash(
       sessionTokenHash,
       new Date().toISOString(),
     );

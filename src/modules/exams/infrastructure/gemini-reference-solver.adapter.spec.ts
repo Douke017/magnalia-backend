@@ -11,7 +11,7 @@ describe('GeminiReferenceSolverAdapter', () => {
   const baseEnv = {
     NODE_ENV: 'test',
     PORT: '3000',
-    DATABASE_PATH: ':memory:',
+    DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
     ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
     SESSION_SECRET: 'secret-test',
     GOOGLE_CLIENT_ID: '0000-test.apps.googleusercontent.com',

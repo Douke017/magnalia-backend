@@ -4,7 +4,7 @@ describe('validateAppEnv', () => {
   const baseValidEnv = {
     NODE_ENV: 'development',
     PORT: '3100',
-    DATABASE_PATH: './tmp/test.sqlite',
+    DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
     ALLOWED_EMAIL_DOMAIN: 'UCB.EDU.BO',
     SESSION_SECRET: 'secreto-ficticio-test',
     GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
@@ -23,7 +23,9 @@ describe('validateAppEnv', () => {
     });
 
     expect(config.port).toBe(3100);
-    expect(config.databasePath).toBe('./tmp/test.sqlite');
+    expect(config.databaseUrl).toBe(
+      'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
+    );
     expect(config.allowedEmailDomain).toBe('ucb.edu.bo');
     expect(config.sessionCookieSecure).toBe(false);
     expect(config.swaggerEnabled).toBe(true);
@@ -67,7 +69,7 @@ describe('validateAppEnv', () => {
       validateAppEnv({
         NODE_ENV: 'production',
         PORT: '3000',
-        DATABASE_PATH: './data/prod.sqlite',
+        DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
         ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
         SESSION_SECRET: secretPresent,
         GOOGLE_CLIENT_ID: clientIdPresent,

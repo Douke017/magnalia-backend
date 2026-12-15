@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import type Database from 'better-sqlite3';
+import type { SqlConnection } from '../../../database/sql-connection.js';
 import type {
   ProcessingIssueCode,
   BookletStatus,
@@ -9,8 +9,7 @@ import type {
 import type { PageMimeType } from '../../../common/validation/file-magic.js';
 import {
   DatabaseService,
-  isSqliteBusyError,
-  runImmediateTransaction,
+  isDatabaseTemporarilyUnavailable,
 } from '../../../database/database.service.js';
 import { readReferenceEntries } from '../../exams/application/reference-identity.js';
 import type {
@@ -37,6 +36,12 @@ import {
   BOOKLET_IDEMPOTENCY_OPERATION,
   PROCESS_BOOKLET_JOB_TYPE,
 } from '../application/types/booklets.types.js';
+import {
+  loadBookletAssessment,
+  loadBookletObservations,
+  loadBookletTranscription,
+  replaceBookletObservations,
+} from './booklet-records.helpers.js';
 import { TERMINAL_REFERENCE_FAILURE_MESSAGE } from './resume-booklets.js';
 
 interface BookletRow {
@@ -50,17 +55,13 @@ interface BookletRow {
 interface BookletDetailRow extends BookletRow {
   puntaje_estimado: number | null;
   puntaje_maximo: number | null;
-  transcripcion_json: string;
-  observaciones_json: string;
-  version_cuadernillo_comparada: number | null;
   referencia_version: string | null;
   ejercicios_referencia_json: string | null;
-  hojas_completas: number;
-  valoracion_resultado_json: string | null;
+  hojas_completas: boolean;
   incidencia_codigo: ProcessingIssueCode | null;
   incidencia_mensaje: string | null;
-  incidencia_reintentable: number;
-  informe_disponible: number;
+  incidencia_reintentable: boolean;
+  informe_disponible: boolean;
   trabajo_intentos: number | null;
   trabajo_max_intentos: number | null;
 }
@@ -68,7 +69,7 @@ interface BookletDetailRow extends BookletRow {
 interface JobCandidateRow {
   stage?: ClaimedBookletJob['stage'];
   id: string;
-  recurso_id: string;
+  cuadernillo_id: string;
   intentos: number;
   max_intentos: number;
 }
@@ -84,11 +85,11 @@ function addSecondsIso(baseIso: string, seconds: number): string {
   return new Date(Date.parse(baseIso) + seconds * 1000).toISOString();
 }
 
-function scheduleUnconfirmedObjectsCleanupTx(
-  db: Database.Database,
+async function scheduleUnconfirmedObjectsCleanupTx(
+  db: SqlConnection,
   objectIds: readonly string[],
   nowIso: string,
-): void {
+): Promise<void> {
   if (objectIds.length === 0) {
     return;
   }
@@ -99,7 +100,7 @@ function scheduleUnconfirmedObjectsCleanupTx(
      WHERE id = ? AND estado != 'CONFIRMADO'`,
   );
   for (const objectId of objectIds) {
-    stmt.run(nowIso, objectId);
+    await stmt.run(nowIso, objectId);
   }
 }
 
@@ -116,23 +117,19 @@ function mapSummary(row: BookletRow): BookletSummary {
 function mapDetail(
   row: BookletDetailRow,
   pages: readonly ReceivedPage[],
+  transcription: readonly TranscribedStep[],
+  observations: readonly Phase1Observation[],
+  assessment: ResultAssessment | null,
 ): BookletDetail {
-  const transcription = JSON.parse(
-    row.transcripcion_json,
-  ) as TranscribedStep[];
-  const observations = JSON.parse(
-    row.observaciones_json,
-  ) as Phase1Observation[];
-
   const issue: BookletIssue[] = [];
   if (row.incidencia_codigo && row.incidencia_mensaje) {
     const withinLimit =
       row.trabajo_intentos !== null && row.trabajo_max_intentos !== null
         ? row.trabajo_intentos < row.trabajo_max_intentos
-        : row.incidencia_reintentable === 1;
+        : row.incidencia_reintentable;
     const retryable =
       (row.estado === 'FALLIDO' || row.estado === 'REQUIERE_REVISION') &&
-      row.incidencia_reintentable === 1 &&
+      row.incidencia_reintentable &&
       withinLimit;
     issue.push({
       codigo: row.incidencia_codigo,
@@ -147,12 +144,10 @@ function mapDetail(
     transcripcion: transcription,
     observaciones: observations,
     comparedReference:
-      row.referencia_version !== null &&
-      row.ejercicios_referencia_json !== null &&
-      row.version_cuadernillo_comparada !== null
+      row.referencia_version !== null && row.ejercicios_referencia_json !== null
         ? {
             referenceVersionId: row.referencia_version,
-            bookletVersion: row.version_cuadernillo_comparada,
+            bookletVersion: row.version,
             exercises: readReferenceEntries(
               row.referencia_version,
               row.ejercicios_referencia_json,
@@ -160,28 +155,27 @@ function mapDetail(
           }
         : null,
     puntajeEstimado: row.puntaje_estimado,
-    hojasCompletas: row.hojas_completas === 1,
-    valoracionPorResultado: row.valoracion_resultado_json === null
-      ? null : JSON.parse(row.valoracion_resultado_json) as ResultAssessment,
+    hojasCompletas: row.hojas_completas,
+    valoracionPorResultado: assessment,
     puntajeMaximo: row.puntaje_maximo,
     incidencia: issue,
-    informeDisponible: row.estado === 'LISTO' && row.informe_disponible === 1,
+    informeDisponible: row.estado === 'LISTO' && row.informe_disponible,
   };
 }
 
 @Injectable()
-export class BookletsSqliteRepository
+export class BookletsPostgresRepository
   implements BookletsRepositoryPort
 {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  isExamOwnedByTeacher(
+  async isExamOwnedByTeacher(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): boolean {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const row = await db
       .prepare(
         `SELECT 1
          FROM examen ex
@@ -193,13 +187,13 @@ export class BookletsSqliteRepository
     return row !== undefined;
   }
 
-  enrollmentBelongsToSection(
+  async enrollmentBelongsToSection(
     teacherId: string,
     sectionId: string,
     enrollmentId: string,
-  ): boolean {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const row = await db
       .prepare(
         `SELECT 1
          FROM inscripcion ins
@@ -211,17 +205,17 @@ export class BookletsSqliteRepository
     return row !== undefined;
   }
 
-  listBookletsByExam(
+  async listBookletsByExam(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): BookletSummary[] | null {
-    const db = this.databaseService.getConnection();
-    if (!this.isExamOwnedByTeacher(teacherId, sectionId, examId)) {
+  ): Promise<BookletSummary[] | null> {
+    const db = this.databaseService.sql;
+    if (!(await this.isExamOwnedByTeacher(teacherId, sectionId, examId))) {
       return null;
     }
 
-    const rows = db
+    const rows = (await db
       .prepare(
         `SELECT
            c.id,
@@ -235,19 +229,19 @@ export class BookletsSqliteRepository
          WHERE c.examen_id = ? AND ex.paralelo_id = ? AND p.docente_id = ?
          ORDER BY c.actualizado_en DESC, c.version DESC, c.id ASC`,
       )
-      .all(examId, sectionId, teacherId) as BookletRow[];
+      .all(examId, sectionId, teacherId)) as BookletRow[];
 
     return rows.map(mapSummary);
   }
 
-  getBookletDetail(
+  async getBookletDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
-  ): BookletDetail | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<BookletDetail | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            c.id,
@@ -257,11 +251,7 @@ export class BookletsSqliteRepository
            c.actualizado_en,
            c.puntaje_estimado,
            ex.puntaje_maximo,
-           c.transcripcion_json,
-           c.observaciones_json,
-           c.version_cuadernillo_comparada,
            c.hojas_completas,
-           c.valoracion_resultado_json,
            ref.id AS referencia_version,
            ref.ejercicios_json AS ejercicios_referencia_json,
            c.incidencia_codigo,
@@ -276,7 +266,7 @@ export class BookletsSqliteRepository
          LEFT JOIN referencia_examen ref
            ON ref.id = c.referencia_comparada_id AND ref.examen_id = c.examen_id
          LEFT JOIN trabajo_cola tc
-           ON tc.recurso_id = c.id AND tc.tipo = ?
+           ON tc.cuadernillo_id = c.id AND tc.tipo = ?
          WHERE c.id = ?
            AND c.examen_id = ?
            AND ex.paralelo_id = ?
@@ -289,13 +279,13 @@ export class BookletsSqliteRepository
         examId,
         sectionId,
         teacherId,
-      ) as BookletDetailRow | undefined;
+      )) as BookletDetailRow | undefined;
 
     if (!row) {
       return null;
     }
 
-    const pagesRows = db
+    const pagesRows = (await db
       .prepare(
         `SELECT cp.numero, op.mime_type
          FROM cuadernillo_pagina cp
@@ -303,7 +293,7 @@ export class BookletsSqliteRepository
          WHERE cp.cuadernillo_id = ?
          ORDER BY cp.numero ASC`,
       )
-      .all(bookletId) as Array<{
+      .all(bookletId)) as Array<{
       numero: number;
       mime_type: PageMimeType;
     }>;
@@ -313,18 +303,29 @@ export class BookletsSqliteRepository
       tipo: p.mime_type,
     }));
 
-    return mapDetail(row, pages);
+    const [transcription, observations, assessment] = await Promise.all([
+      loadBookletTranscription(db, bookletId),
+      loadBookletObservations(db, bookletId),
+      loadBookletAssessment(db, {
+        bookletId,
+        referenceVersionId: row.referencia_version,
+        bookletVersion: row.version,
+        examMaximum: row.puntaje_maximo,
+      }),
+    ]);
+
+    return mapDetail(row, pages, transcription, observations, assessment);
   }
 
-  getPageMetadata(
+  async getPageMetadata(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
     number: number,
-  ): PageDownloadMetadata | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<PageDownloadMetadata | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            op.clave_almacenamiento,
@@ -343,7 +344,7 @@ export class BookletsSqliteRepository
            AND op.estado = 'CONFIRMADO'
          LIMIT 1`,
       )
-      .get(bookletId, examId, sectionId, teacherId, number) as
+      .get(bookletId, examId, sectionId, teacherId, number)) as
       | {
           clave_almacenamiento: string;
           mime_type: PageMimeType;
@@ -362,12 +363,12 @@ export class BookletsSqliteRepository
     };
   }
 
-  findIdempotencyBooklet(
+  async findIdempotencyBooklet(
     teacherId: string,
     idempotencyKey: string,
-  ): BookletIdempotencyHit | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<BookletIdempotencyHit | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            ci.huella_solicitud,
@@ -377,13 +378,13 @@ export class BookletsSqliteRepository
            c.estado,
            c.actualizado_en
          FROM clave_idempotencia ci
-         INNER JOIN cuadernillo c ON c.id = ci.recurso_id
+         INNER JOIN cuadernillo c ON c.id = ci.cuadernillo_id
          WHERE ci.docente_id = ?
            AND ci.tipo_operacion = ?
            AND ci.clave = ?
          LIMIT 1`,
       )
-      .get(teacherId, BOOKLET_IDEMPOTENCY_OPERATION, idempotencyKey) as
+      .get(teacherId, BOOKLET_IDEMPOTENCY_OPERATION, idempotencyKey)) as
       | (BookletRow & { huella_solicitud: string })
       | undefined;
 
@@ -397,7 +398,7 @@ export class BookletsSqliteRepository
     };
   }
 
-  linkIdempotencyToDeduplicatedBooklet(input: {
+  async linkIdempotencyToDeduplicatedBooklet(input: {
     readonly teacherId: string;
     readonly sectionId: string;
     readonly examId: string;
@@ -406,11 +407,11 @@ export class BookletsSqliteRepository
     readonly requestFingerprint: string;
     readonly pageFingerprint: string;
     readonly nowIso: string;
-  }): LinkDeduplicatedBookletResult {
-    const db = this.databaseService.getConnection();
+  }): Promise<LinkDeduplicatedBookletResult> {
+    const db = this.databaseService.sql;
     try {
-      return runImmediateTransaction(db, (): LinkDeduplicatedBookletResult => {
-        const examOk = db
+      return await db.transaction(async (): Promise<LinkDeduplicatedBookletResult> => {
+        const examOk = await db
           .prepare(
             `SELECT 1
              FROM examen ex
@@ -423,7 +424,7 @@ export class BookletsSqliteRepository
           return { result: 'NO_ENCONTRADO' };
         }
 
-        const existingKey = db
+        const existingKey = (await db
           .prepare(
             `SELECT
                ci.huella_solicitud,
@@ -433,7 +434,7 @@ export class BookletsSqliteRepository
                c.estado,
                c.actualizado_en
              FROM clave_idempotencia ci
-             INNER JOIN cuadernillo c ON c.id = ci.recurso_id
+             INNER JOIN cuadernillo c ON c.id = ci.cuadernillo_id
              WHERE ci.docente_id = ?
                AND ci.tipo_operacion = ?
                AND ci.clave = ?
@@ -443,7 +444,7 @@ export class BookletsSqliteRepository
             input.teacherId,
             BOOKLET_IDEMPOTENCY_OPERATION,
             input.idempotencyKey,
-          ) as (BookletRow & { huella_solicitud: string }) | undefined;
+          )) as (BookletRow & { huella_solicitud: string }) | undefined;
 
         if (existingKey) {
           if (existingKey.huella_solicitud === input.requestFingerprint) {
@@ -455,7 +456,7 @@ export class BookletsSqliteRepository
           return { result: 'CLAVE_REUTILIZADA' };
         }
 
-        const enrollmentOk = db
+        const enrollmentOk = await db
           .prepare(
             'SELECT 1 FROM inscripcion WHERE id = ? AND paralelo_id = ? LIMIT 1',
           )
@@ -464,7 +465,7 @@ export class BookletsSqliteRepository
           return { result: 'NO_ENCONTRADO' };
         }
 
-        const duplicate = db
+        const duplicate = (await db
           .prepare(
             `SELECT id, inscripcion_id, version, estado, actualizado_en
              FROM cuadernillo
@@ -475,19 +476,19 @@ export class BookletsSqliteRepository
             input.examId,
             input.inscripcionId,
             input.pageFingerprint,
-          ) as BookletRow | undefined;
+          )) as BookletRow | undefined;
 
         if (!duplicate) {
           return { result: 'SIN_COINCIDENCIA' };
         }
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO clave_idempotencia (
              docente_id,
              tipo_operacion,
              clave,
              huella_solicitud,
-             recurso_id,
+             cuadernillo_id,
              creado_en
            ) VALUES (?, ?, ?, ?, ?, ?)`,
         ).run(
@@ -505,7 +506,7 @@ export class BookletsSqliteRepository
         };
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new BookletDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -514,15 +515,16 @@ export class BookletsSqliteRepository
     }
   }
 
-  registerPendingObjects(
+  async registerPendingObjects(
     objects: readonly RegisterPageObjectInput[],
-  ): void {
-    const db = this.databaseService.getConnection();
+  ): Promise<void> {
+    const db = this.databaseService.sql;
     try {
-      runImmediateTransaction(db, () => {
+      await db.transaction(async () => {
         const stmt = db.prepare(
           `INSERT INTO objeto_privado (
              id,
+             proposito,
              clave_almacenamiento,
              mime_type,
              tamano_bytes,
@@ -532,10 +534,10 @@ export class BookletsSqliteRepository
              confirmado_en,
              reconciliacion_en,
              reserva_expira_en
-           ) VALUES (?, ?, ?, ?, ?, 'PENDIENTE', ?, NULL, NULL, ?)`,
+           ) VALUES (?, 'PAGINA_CUADERNILLO', ?, ?, ?, ?, 'PENDIENTE', ?, NULL, NULL, ?)`,
         );
         for (const item of objects) {
-          stmt.run(
+          await stmt.run(
             item.id,
             item.storageKey,
             item.mimeType,
@@ -547,7 +549,7 @@ export class BookletsSqliteRepository
         }
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new BookletDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -556,17 +558,17 @@ export class BookletsSqliteRepository
     }
   }
 
-  scheduleUnconfirmedObjectsCleanup(
+  async scheduleUnconfirmedObjectsCleanup(
     objectIds: readonly string[],
     nowIso: string,
-  ): void {
-    const db = this.databaseService.getConnection();
+  ): Promise<void> {
+    const db = this.databaseService.sql;
     try {
-      runImmediateTransaction(db, () => {
-        scheduleUnconfirmedObjectsCleanupTx(db, objectIds, nowIso);
+      await db.transaction(async () => {
+        await scheduleUnconfirmedObjectsCleanupTx(db, objectIds, nowIso);
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new BookletDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -575,17 +577,15 @@ export class BookletsSqliteRepository
     }
   }
 
-  confirmBookletWithJob(
+  async confirmBookletWithJob(
     input: ConfirmBookletWithJobInput,
-  ): ConfirmBookletWithJobResult {
-    const db = this.databaseService.getConnection();
+  ): Promise<ConfirmBookletWithJobResult> {
+    const db = this.databaseService.sql;
     const objectIds = input.pages.map((p) => p.objectId);
 
     try {
-      return runImmediateTransaction(
-        db,
-        (): ConfirmBookletWithJobResult => {
-          const examOk = db
+      return await db.transaction(async (): Promise<ConfirmBookletWithJobResult> => {
+          const examOk = await db
             .prepare(
               `SELECT 1
                FROM examen ex
@@ -595,7 +595,7 @@ export class BookletsSqliteRepository
             )
             .get(input.examId, input.sectionId, input.teacherId);
           if (!examOk) {
-            scheduleUnconfirmedObjectsCleanupTx(
+            await scheduleUnconfirmedObjectsCleanupTx(
               db,
               objectIds,
               input.nowIso,
@@ -603,7 +603,7 @@ export class BookletsSqliteRepository
             return { result: 'NO_ENCONTRADO' };
           }
 
-          const existingKey = db
+          const existingKey = (await db
             .prepare(
               `SELECT
                  ci.huella_solicitud,
@@ -613,7 +613,7 @@ export class BookletsSqliteRepository
                  c.estado,
                  c.actualizado_en
                FROM clave_idempotencia ci
-               INNER JOIN cuadernillo c ON c.id = ci.recurso_id
+               INNER JOIN cuadernillo c ON c.id = ci.cuadernillo_id
                WHERE ci.docente_id = ?
                  AND ci.tipo_operacion = ?
                  AND ci.clave = ?
@@ -623,10 +623,10 @@ export class BookletsSqliteRepository
               input.teacherId,
               BOOKLET_IDEMPOTENCY_OPERATION,
               input.idempotencyKey,
-            ) as (BookletRow & { huella_solicitud: string }) | undefined;
+            )) as (BookletRow & { huella_solicitud: string }) | undefined;
 
           if (existingKey) {
-            scheduleUnconfirmedObjectsCleanupTx(
+            await scheduleUnconfirmedObjectsCleanupTx(
               db,
               objectIds,
               input.nowIso,
@@ -640,13 +640,13 @@ export class BookletsSqliteRepository
             return { result: 'CLAVE_REUTILIZADA' };
           }
 
-          const enrollmentOk = db
+          const enrollmentOk = await db
             .prepare(
-              'SELECT 1 FROM inscripcion WHERE id = ? AND paralelo_id = ? LIMIT 1',
+              'SELECT 1 FROM inscripcion WHERE id = ? AND paralelo_id = ? FOR UPDATE',
             )
             .get(input.enrollmentId, input.sectionId);
           if (!enrollmentOk) {
-            scheduleUnconfirmedObjectsCleanupTx(
+            await scheduleUnconfirmedObjectsCleanupTx(
               db,
               objectIds,
               input.nowIso,
@@ -654,7 +654,7 @@ export class BookletsSqliteRepository
             return { result: 'NO_ENCONTRADO' };
           }
 
-          const duplicate = db
+          const duplicate = (await db
             .prepare(
               `SELECT id, inscripcion_id, version, estado, actualizado_en
                FROM cuadernillo
@@ -665,16 +665,16 @@ export class BookletsSqliteRepository
               input.examId,
               input.enrollmentId,
               input.pageFingerprint,
-            ) as BookletRow | undefined;
+            )) as BookletRow | undefined;
 
           if (duplicate) {
-            db.prepare(
+            await db.prepare(
               `INSERT INTO clave_idempotencia (
                  docente_id,
                  tipo_operacion,
                  clave,
                  huella_solicitud,
-                 recurso_id,
+                 cuadernillo_id,
                  creado_en
                ) VALUES (?, ?, ?, ?, ?, ?)`,
             ).run(
@@ -685,7 +685,7 @@ export class BookletsSqliteRepository
               duplicate.id,
               input.nowIso,
             );
-            scheduleUnconfirmedObjectsCleanupTx(
+            await scheduleUnconfirmedObjectsCleanupTx(
               db,
               objectIds,
               input.nowIso,
@@ -697,7 +697,7 @@ export class BookletsSqliteRepository
           }
 
           const placeholders = objectIds.map(() => '?').join(', ');
-          const eligibleRow = db
+          const eligibleRow = (await db
             .prepare(
               `SELECT COUNT(*) AS total
                FROM objeto_privado
@@ -706,10 +706,10 @@ export class BookletsSqliteRepository
                  AND reconciliacion_en IS NULL
                  AND (reserva_expira_en IS NULL OR reserva_expira_en > ?)`,
             )
-            .get(...objectIds, input.nowIso) as { total: number };
+            .get(...objectIds, input.nowIso)) as { total: number };
 
           if (eligibleRow.total !== objectIds.length) {
-            scheduleUnconfirmedObjectsCleanupTx(
+            await scheduleUnconfirmedObjectsCleanupTx(
               db,
               objectIds,
               input.nowIso,
@@ -726,7 +726,7 @@ export class BookletsSqliteRepository
                AND (reserva_expira_en IS NULL OR reserva_expira_en > ?)`,
           );
           for (const objectId of objectIds) {
-            const res = confirmObjStmt.run(
+            const res = await confirmObjStmt.run(
               input.nowIso,
               objectId,
               input.nowIso,
@@ -738,47 +738,46 @@ export class BookletsSqliteRepository
             }
           }
 
-          const versionRow = db
+          const versionRow = (await db
             .prepare(
               `SELECT COALESCE(MAX(version), 0) + 1 AS next_version
                FROM cuadernillo
                WHERE examen_id = ? AND inscripcion_id = ?`,
             )
-            .get(input.examId, input.enrollmentId) as {
+            .get(input.examId, input.enrollmentId)) as {
             next_version: number;
           };
           const version = versionRow.next_version;
 
-          db.prepare(
+          await db.prepare(
             `INSERT INTO cuadernillo (
                id,
+               paralelo_id,
                examen_id,
                inscripcion_id,
                version,
                huella_paginas,
                estado,
                puntaje_estimado,
-               transcripcion_json,
-               observaciones_json,
                incidencia_codigo,
                incidencia_mensaje,
                incidencia_reintentable,
                informe_disponible,
+               hojas_completas,
                creado_en,
                actualizado_en
-             ) VALUES (?, ?, ?, ?, ?, 'EN_COLA', NULL, '[]', '[]', NULL, NULL, 0, 0, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, 'EN_COLA', NULL, NULL, NULL, FALSE, FALSE, ?, ?, ?)`,
           ).run(
             input.bookletId,
+            input.sectionId,
             input.examId,
             input.enrollmentId,
             version,
             input.pageFingerprint,
+            input.completePages,
             input.nowIso,
             input.nowIso,
           );
-          if (input.completePages) {
-            db.prepare('UPDATE cuadernillo SET hojas_completas = 1 WHERE id = ?').run(input.bookletId);
-          }
 
           const insertPageStmt = db.prepare(
             `INSERT INTO cuadernillo_pagina (
@@ -790,7 +789,7 @@ export class BookletsSqliteRepository
              ) VALUES (?, ?, ?, ?, ?)`,
           );
           for (const page of input.pages) {
-            insertPageStmt.run(
+            await insertPageStmt.run(
               page.id,
               input.bookletId,
               page.number,
@@ -799,13 +798,13 @@ export class BookletsSqliteRepository
             );
           }
 
-          db.prepare(
+          await db.prepare(
             `INSERT INTO clave_idempotencia (
                docente_id,
                tipo_operacion,
                clave,
                huella_solicitud,
-               recurso_id,
+               cuadernillo_id,
                creado_en
              ) VALUES (?, ?, ?, ?, ?, ?)`,
           ).run(
@@ -817,11 +816,11 @@ export class BookletsSqliteRepository
             input.nowIso,
           );
 
-          db.prepare(
+          await db.prepare(
             `INSERT INTO trabajo_cola (
                id,
                tipo,
-               recurso_id,
+               cuadernillo_id,
                estado,
                intentos,
                max_intentos,
@@ -855,7 +854,7 @@ export class BookletsSqliteRepository
         },
       );
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new BookletDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -864,19 +863,17 @@ export class BookletsSqliteRepository
     }
   }
 
-  requestRetryBooklet(
+  async requestRetryBooklet(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
     nowIso: string,
-  ): RequestBookletRetryResult {
-    const db = this.databaseService.getConnection();
+  ): Promise<RequestBookletRetryResult> {
+    const db = this.databaseService.sql;
     try {
-      return runImmediateTransaction(
-        db,
-        (): RequestBookletRetryResult => {
-          const row = db
+      return await db.transaction(async (): Promise<RequestBookletRetryResult> => {
+          const row = (await db
             .prepare(
               `SELECT
                  c.id,
@@ -893,7 +890,7 @@ export class BookletsSqliteRepository
                INNER JOIN examen ex ON ex.id = c.examen_id
                INNER JOIN paralelo p ON p.id = ex.paralelo_id
                LEFT JOIN trabajo_cola tc
-                 ON tc.recurso_id = c.id AND tc.tipo = ?
+                 ON tc.cuadernillo_id = c.id AND tc.tipo = ?
                WHERE c.id = ?
                  AND c.examen_id = ?
                  AND ex.paralelo_id = ?
@@ -906,9 +903,9 @@ export class BookletsSqliteRepository
               examId,
               sectionId,
               teacherId,
-            ) as
+            )) as
             | (BookletRow & {
-                incidencia_reintentable: number;
+                incidencia_reintentable: boolean;
                 trabajo_id: string | null;
                 trabajo_intentos: number | null;
                 trabajo_max_intentos: number | null;
@@ -929,7 +926,7 @@ export class BookletsSqliteRepository
 
           const canRetry =
             (row.estado === 'FALLIDO' || row.estado === 'REQUIERE_REVISION') &&
-            row.incidencia_reintentable === 1 &&
+            row.incidencia_reintentable &&
             row.trabajo_id !== null &&
             row.trabajo_intentos !== null &&
             row.trabajo_max_intentos !== null &&
@@ -939,7 +936,7 @@ export class BookletsSqliteRepository
             return { result: 'REINTENTO_NO_DISPONIBLE' };
           }
 
-          db.prepare(
+          await db.prepare(
             `UPDATE trabajo_cola
              SET estado = 'EN_COLA',
                  lease_token = NULL,
@@ -950,12 +947,12 @@ export class BookletsSqliteRepository
           ).run(nowIso, nowIso, row.trabajo_id);
 
           const status = row.trabajo_ultimo_error === 'COMPILACION_FALLIDA' ? 'GENERANDO_PDF' : 'EN_COLA';
-          db.prepare(
+          await db.prepare(
             `UPDATE cuadernillo
              SET estado = ?,
                  incidencia_codigo = NULL,
                  incidencia_mensaje = NULL,
-                 incidencia_reintentable = 0,
+                 incidencia_reintentable = FALSE,
                  actualizado_en = ?
              WHERE id = ?`,
           ).run(status, nowIso, bookletId);
@@ -973,7 +970,7 @@ export class BookletsSqliteRepository
         },
       );
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new BookletDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -982,26 +979,27 @@ export class BookletsSqliteRepository
     }
   }
 
-  claimNextBookletJob(
+  async claimNextBookletJob(
     nowIso: string,
     leaseSeconds: number,
     continuePipeline = false,
-  ): ClaimedBookletJob | null {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): ClaimedBookletJob | null => {
-      const exhaustedJobs = db
+  ): Promise<ClaimedBookletJob | null> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<ClaimedBookletJob | null> => {
+      const exhaustedJobs = (await db
         .prepare(
-          `SELECT id, recurso_id
+          `SELECT id, cuadernillo_id
            FROM trabajo_cola
            WHERE tipo = ?
              AND estado = 'PROCESANDO'
              AND lease_expira_en IS NOT NULL
              AND lease_expira_en <= ?
-             AND intentos >= max_intentos`,
+             AND intentos >= max_intentos
+           FOR UPDATE SKIP LOCKED`,
         )
-        .all(PROCESS_BOOKLET_JOB_TYPE, nowIso) as Array<{
+        .all(PROCESS_BOOKLET_JOB_TYPE, nowIso)) as Array<{
         id: string;
-        recurso_id: string;
+        cuadernillo_id: string;
       }>;
 
       if (exhaustedJobs.length > 0) {
@@ -1024,27 +1022,27 @@ export class BookletsSqliteRepository
            SET estado = 'FALLIDO',
                incidencia_codigo = 'DEPENDENCIA_TEMPORAL',
                incidencia_mensaje = 'Se agoto el limite de intentos tras vencer la reserva de procesamiento.',
-               incidencia_reintentable = 0,
+               incidencia_reintentable = FALSE,
                actualizado_en = ?
            WHERE id = ? AND estado != 'LISTO'`,
         );
 
         for (const exhausted of exhaustedJobs) {
-          const closed = failExhaustedJobStmt.run(
+          const closed = await failExhaustedJobStmt.run(
             nowIso,
             exhausted.id,
             PROCESS_BOOKLET_JOB_TYPE,
             nowIso,
           );
           if (closed.changes === 1) {
-            failExhaustedBookletStmt.run(nowIso, exhausted.recurso_id);
+            await failExhaustedBookletStmt.run(nowIso, exhausted.cuadernillo_id);
           }
         }
       }
 
-      const candidate = db
+      const candidate = (await db
         .prepare(
-          `SELECT id, recurso_id, intentos, max_intentos
+          `SELECT id, cuadernillo_id, intentos, max_intentos
              ${continuePipeline ? ", COALESCE(etapa_cuadernillo, 'TRANSCRIBIENDO') AS stage" : ''}
            FROM trabajo_cola
            WHERE tipo = ?
@@ -1054,9 +1052,10 @@ export class BookletsSqliteRepository
                OR (estado = 'PROCESANDO' AND lease_expira_en IS NOT NULL AND lease_expira_en <= ?)
              )
            ORDER BY creado_en ASC
+           FOR UPDATE SKIP LOCKED
            LIMIT 1`,
         )
-        .get(PROCESS_BOOKLET_JOB_TYPE, nowIso, nowIso) as
+        .get(PROCESS_BOOKLET_JOB_TYPE, nowIso, nowIso)) as
         | JobCandidateRow
         | undefined;
 
@@ -1068,7 +1067,7 @@ export class BookletsSqliteRepository
       const leaseExpiresAt = addSecondsIso(nowIso, leaseSeconds);
       const nextAttempts = candidate.intentos + 1;
 
-      const updated = db
+      const updated = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'PROCESANDO',
@@ -1100,34 +1099,34 @@ export class BookletsSqliteRepository
 
       const stage = candidate.stage ?? 'TRANSCRIBIENDO';
       if (stage === 'COMPARANDO') {
-        // Fix the version pair in the same transaction that grants the first comparison lease.
-        db.prepare(`
+        // Fix the reference version in the same transaction that grants the first comparison lease.
+        await db.prepare(`
           UPDATE cuadernillo SET referencia_comparada_id = (
-            SELECT r.id FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = 1
-          ), version_cuadernillo_comparada = version
-          WHERE id = ? AND referencia_comparada_id IS NULL AND EXISTS (
-            SELECT 1 FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = 1
+            SELECT r.id FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = TRUE
           )
-        `).run(candidate.recurso_id);
+          WHERE id = ? AND referencia_comparada_id IS NULL AND EXISTS (
+            SELECT 1 FROM referencia_examen r WHERE r.examen_id = cuadernillo.examen_id AND r.vigente = TRUE
+          )
+        `).run(candidate.cuadernillo_id);
       }
-      db.prepare(
+      await db.prepare(
         `UPDATE cuadernillo
          SET estado = ?,
              incidencia_codigo = NULL,
              incidencia_mensaje = NULL,
-             incidencia_reintentable = 0,
+             incidencia_reintentable = FALSE,
              actualizado_en = ?
          WHERE id = ? AND estado != 'LISTO'`,
-      ).run(stage, nowIso, candidate.recurso_id);
+      ).run(stage, nowIso, candidate.cuadernillo_id);
 
-      const bookletRow = db
+      const bookletRow = (await db
         .prepare(
           `SELECT id, examen_id, version
            FROM cuadernillo
            WHERE id = ?
            LIMIT 1`,
         )
-        .get(candidate.recurso_id) as
+        .get(candidate.cuadernillo_id)) as
         | { id: string; examen_id: string; version: number }
         | undefined;
 
@@ -1135,7 +1134,7 @@ export class BookletsSqliteRepository
         return null;
       }
 
-      const pagesRows = db
+      const pagesRows = (await db
         .prepare(
           `SELECT
              cp.numero,
@@ -1146,7 +1145,7 @@ export class BookletsSqliteRepository
            WHERE cp.cuadernillo_id = ?
            ORDER BY cp.numero ASC`,
         )
-        .all(bookletRow.id) as Array<{
+        .all(bookletRow.id)) as Array<{
         numero: number;
         mime_type: PageMimeType;
         clave_almacenamiento: string;
@@ -1172,15 +1171,15 @@ export class BookletsSqliteRepository
     });
   }
 
-  renewBookletJobLease(
+  async renewBookletJobLease(
     jobId: string,
     leaseToken: string,
     leaseSeconds: number,
     nowIso: string,
-  ): boolean {
-    const db = this.databaseService.getConnection();
+  ): Promise<boolean> {
+    const db = this.databaseService.sql;
     const leaseExpiresAt = addSecondsIso(nowIso, leaseSeconds);
-    const result = db
+    const result = await db
       .prepare(
         `UPDATE trabajo_cola
          SET lease_expira_en = ?, actualizado_en = ?
@@ -1202,7 +1201,7 @@ export class BookletsSqliteRepository
     return result.changes === 1;
   }
 
-  finalizeBookletTranscription(input: {
+  async finalizeBookletTranscription(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly bookletId: string;
@@ -1210,21 +1209,21 @@ export class BookletsSqliteRepository
     readonly transcripcion: readonly TranscribedStep[];
     readonly continuePipeline?: boolean;
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const examRow = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const examRow = (await db
         .prepare(
           'SELECT estado_referencia, incidencia_reintentable FROM examen WHERE id = ? LIMIT 1',
         )
-        .get(input.examId) as
-        | { estado_referencia: ReferenceStatus; incidencia_reintentable: number }
+        .get(input.examId)) as
+        | { estado_referencia: ReferenceStatus; incidencia_reintentable: boolean }
         | undefined;
 
       const referenceStatus = examRow?.estado_referencia ?? 'EN_COLA';
       const terminalFailure =
         examRow?.estado_referencia === 'FALLIDA' &&
-        examRow.incidencia_reintentable === 0;
+        !examRow.incidencia_reintentable;
 
       let nextStatus: BookletStatus = 'ESPERA_REFERENCIA';
       let issueCode: ProcessingIssueCode | null = null;
@@ -1242,28 +1241,26 @@ export class BookletsSqliteRepository
 
       const jobStatus = input.continuePipeline && nextStatus === 'COMPARANDO' ? 'EN_COLA' :
         input.continuePipeline && nextStatus === 'REQUIERE_REVISION' ? 'REQUIERE_REVISION' : 'COMPLETADO';
-      const updatedJob = db.prepare(`
+      const updatedJob = await db.prepare(`
         UPDATE trabajo_cola SET estado = ?, lease_token = NULL, lease_expira_en = NULL,
           ultimo_error_codigo = ?, disponible_en = ?, actualizado_en = ?
           ${input.continuePipeline ? ", etapa_cuadernillo = 'COMPARANDO', intentos = 0" : ''}
-        WHERE id = ? AND recurso_id = ? AND tipo = ? AND estado = 'PROCESANDO'
+        WHERE id = ? AND cuadernillo_id = ? AND tipo = ? AND estado = 'PROCESANDO'
           AND lease_token = ? AND lease_expira_en > ?
       `).run(jobStatus, issueCode, input.nowIso, input.nowIso,
         input.jobId, input.bookletId, PROCESS_BOOKLET_JOB_TYPE, input.leaseToken, input.nowIso);
       if (updatedJob.changes !== 1) return false;
 
-      db.prepare(
+      await db.prepare(
         `UPDATE cuadernillo
          SET estado = ?,
-             transcripcion_json = ?,
              incidencia_codigo = ?,
              incidencia_mensaje = ?,
-             incidencia_reintentable = 0,
+             incidencia_reintentable = FALSE,
              actualizado_en = ?
          WHERE id = ? AND estado != 'LISTO'`,
       ).run(
         nextStatus,
-        JSON.stringify(input.transcripcion),
         issueCode,
         issueMessage,
         input.nowIso,
@@ -1274,7 +1271,7 @@ export class BookletsSqliteRepository
     });
   }
 
-  markBookletJobForReview(input: {
+  async markBookletJobForReview(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly bookletId: string;
@@ -1284,10 +1281,10 @@ export class BookletsSqliteRepository
     readonly transcripcion?: readonly TranscribedStep[];
     readonly observaciones?: readonly Phase1Observation[];
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'REQUIERE_REVISION',
@@ -1315,35 +1312,31 @@ export class BookletsSqliteRepository
         return false;
       }
 
-      db.prepare(
+      await db.prepare(
         `UPDATE cuadernillo
          SET estado = 'REQUIERE_REVISION',
-             transcripcion_json = COALESCE(?, transcripcion_json),
-             observaciones_json = COALESCE(?, observaciones_json),
              incidencia_codigo = ?,
              incidencia_mensaje = ?,
              incidencia_reintentable = ?,
              actualizado_en = ?
          WHERE id = ? AND estado != 'LISTO'`,
       ).run(
-        input.transcripcion !== undefined
-          ? JSON.stringify(input.transcripcion)
-          : null,
-        input.observaciones !== undefined
-          ? JSON.stringify(input.observaciones)
-          : null,
         input.codigo,
         input.mensaje,
-        input.reintentable ? 1 : 0,
+        input.reintentable,
         input.nowIso,
         input.bookletId,
       );
+
+      if (input.observaciones !== undefined) {
+        await replaceBookletObservations(db, input.bookletId, input.observaciones);
+      }
 
       return true;
     });
   }
 
-  markBookletJobFailed(input: {
+  async markBookletJobFailed(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly bookletId: string;
@@ -1352,10 +1345,10 @@ export class BookletsSqliteRepository
     readonly attempts: number;
     readonly maxAttempts: number;
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'FALLIDO',
@@ -1383,8 +1376,8 @@ export class BookletsSqliteRepository
         return false;
       }
 
-      const retryable = input.attempts < input.maxAttempts ? 1 : 0;
-      db.prepare(
+      const retryable = input.attempts < input.maxAttempts;
+      await db.prepare(
         `UPDATE cuadernillo
          SET estado = 'FALLIDO',
              incidencia_codigo = ?,

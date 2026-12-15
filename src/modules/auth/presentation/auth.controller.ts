@@ -130,8 +130,8 @@ export class AuthController {
       },
     },
   })
-  startGoogle(@Res() response: Response): void {
-    const result = this.authService.startSignIn();
+  async startGoogle(@Res() response: Response): Promise<void> {
+    const result = await this.authService.startSignIn();
 
     response.cookie(OAUTH_STATE_COOKIE_NAME, result.state, {
       httpOnly: true,
@@ -340,11 +340,11 @@ export class AuthController {
       message: HTTP_ERROR_MESSAGES.SESION_REQUERIDA,
     },
   })
-  closeSession(
+  async closeSession(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Res({ passthrough: true }) response: Response,
-  ): void {
-    this.authService.closeSession(teacher.sessionTokenHash);
+  ): Promise<void> {
+    await this.authService.closeSession(teacher.sessionTokenHash);
 
     response.clearCookie(SESSION_COOKIE_NAME, {
       httpOnly: true,

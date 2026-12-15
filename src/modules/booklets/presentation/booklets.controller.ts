@@ -231,7 +231,7 @@ class BookletUploadInterceptor implements NestInterceptor {
       throw translateMulterError(err);
     });
 
-    response.once('close', () => {
+    response.once('close', async () => {
       void cleanupUploadedFiles(request.files, response.statusCode);
     });
 
@@ -410,14 +410,14 @@ export class BookletsController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  listBooklets(
+  async listBooklets(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', examIdPipe) examId: string,
-  ): Phase1BookletDto[] {
+  ): Promise<Phase1BookletDto[]> {
     try {
-      return this.bookletsService
-        .listBooklets(teacher.id, sectionId, examId)
+      return (await this.bookletsService
+        .listBooklets(teacher.id, sectionId, examId))
         .map(mapSummaryDto);
     } catch (error) {
       translateBookletsError(error);
@@ -576,15 +576,15 @@ export class BookletsController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  getBooklet(
+  async getBooklet(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', examIdPipe) examId: string,
     @Param('cuadernilloId', bookletIdPipe) bookletId: string,
-  ): Phase1BookletDetailDto {
+  ): Promise<Phase1BookletDetailDto> {
     try {
       return mapDetailDto(
-        this.bookletsService.getBookletDetail(
+        await this.bookletsService.getBookletDetail(
           teacher.id,
           sectionId,
           examId,
@@ -746,15 +746,15 @@ export class BookletsController implements OnApplicationShutdown {
     description: 'Dependencia temporalmente indisponible.',
     type: CodedApiErrorDto,
   })
-  retryBooklet(
+  async retryBooklet(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', examIdPipe) examId: string,
     @Param('cuadernilloId', bookletIdPipe) bookletId: string,
     @Res({ passthrough: true }) res: Response,
-  ): Phase1BookletDto {
+  ): Promise<Phase1BookletDto> {
     try {
-      const booklet = this.bookletsService.retryBooklet(
+      const booklet = await this.bookletsService.retryBooklet(
         teacher.id,
         sectionId,
         examId,

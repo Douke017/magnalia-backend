@@ -1,4 +1,21 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: magnalia
+      POSTGRES_USER: magnalia
+      POSTGRES_PASSWORD: magnalia-local
+    ports:
+      - "127.0.0.1:${POSTGRES_LOCAL_PORT:-5432}:5432"
+    volumes:
+      - magnalia_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "magnalia", "-d", "magnalia"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   minio:
     image: cgr.dev/chainguard/minio:latest
     command: ["server", "/data", "--console-address", ":9001"]
@@ -27,14 +44,15 @@ services:
       dockerfile: Dockerfile
     image: magnalia-backend:local
     profiles: ["app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     env_file:
       - .env
     environment:
-      DATABASE_PATH: /data/plataforma.sqlite
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
       S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
     command: ["node", "dist/database/migrate.cli.js"]
-    volumes:
-      - magnalia_sqlite_data:/data
     restart: "no"
 
   api:
@@ -52,12 +70,10 @@ services:
       - .env
     environment:
       PORT: 3000
-      DATABASE_PATH: /data/plataforma.sqlite
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
       S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
     ports:
       - "${PORT:-3000}:3000"
-    volumes:
-      - magnalia_sqlite_data:/data
     restart: unless-stopped
 
   worker:
@@ -71,11 +87,9 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_PATH: /data/plataforma.sqlite
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
       S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
     command: ["node", "dist/worker.main.js"]
-    volumes:
-      - magnalia_sqlite_data:/data
     restart: unless-stopped
 
   caddy:
@@ -84,7 +98,7 @@ services:
     depends_on:
       - api
     environment:
-      API_DOMAIN: ${API_DOMAIN:?Define API_DOMAIN para habilitar TLS automático}
+      API_DOMAIN: ${API_DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"
@@ -96,6 +110,6 @@ services:
 
 volumes:
   magnalia_minio_data:
-  magnalia_sqlite_data:
+  magnalia_postgres_data:
   magnalia_caddy_data:
   magnalia_caddy_config:

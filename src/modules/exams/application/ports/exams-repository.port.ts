@@ -96,62 +96,62 @@ export type ExamEvent =
       readonly cambio: 'recepcion' | 'avance' | 'estado' | 'informe' };
 
 export interface ExamsRepositoryPort {
-  isExamOwner(teacherId: string, sectionId: string, examId: string): boolean;
-  getExamEventCursor(examId: string): number;
-  listExamEvents(examId: string, after: number): readonly { id: number; event: ExamEvent }[];
-  confirmReference(input: ConfirmReferenceInput): ConfirmReferenceResult;
-  isSectionOwner(teacherId: string, sectionId: string): boolean;
+  isExamOwner(teacherId: string, sectionId: string, examId: string): Promise<boolean>;
+  getExamEventCursor(examId: string): Promise<number>;
+  listExamEvents(examId: string, after: number): Promise<readonly { id: number; event: ExamEvent }[]>;
+  confirmReference(input: ConfirmReferenceInput): Promise<ConfirmReferenceResult>;
+  isSectionOwner(teacherId: string, sectionId: string): Promise<boolean>;
   itemBelongsToSection(
     teacherId: string,
     sectionId: string,
     itemId: string,
-  ): boolean;
+  ): Promise<boolean>;
   listExamsBySection(
     teacherId: string,
     sectionId: string,
-  ): ExamSummary[] | null;
+  ): Promise<ExamSummary[] | null>;
   getExamDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): ExamDetail | null;
+  ): Promise<ExamDetail | null>;
   getStatementMetadata(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): StatementDownloadMetadata | null;
+  ): Promise<StatementDownloadMetadata | null>;
   findIdempotencyExam(
     teacherId: string,
     idempotencyKey: string,
-  ): ExamIdempotencyHit | null;
-  registerPendingObject(input: RegisterPendingObjectInput): void;
+  ): Promise<ExamIdempotencyHit | null>;
+  registerPendingObject(input: RegisterPendingObjectInput): Promise<void>;
   scheduleUnconfirmedObjectCleanup(
     objectId: string,
     nowIso: string,
-  ): void;
+  ): Promise<void>;
   markObjectDeleted(
     objectId: string,
     expectedReconciliationAt?: string,
-  ): void;
+  ): Promise<void>;
   confirmExamWithJob(
     input: ConfirmExamWithJobInput,
-  ): ConfirmExamWithJobResult;
+  ): Promise<ConfirmExamWithJobResult>;
   requestRetryReference(
     teacherId: string,
     sectionId: string,
     examId: string,
     nowIso: string,
-  ): RequestRetryResult;
+  ): Promise<RequestRetryResult>;
   claimNextReferenceJob(
     nowIso: string,
     leaseSeconds: number,
-  ): ClaimedReferenceJob | null;
+  ): Promise<ClaimedReferenceJob | null>;
   renewJobLease(
     jobId: string,
     leaseToken: string,
     leaseSeconds: number,
     nowIso: string,
-  ): boolean;
+  ): Promise<boolean>;
   completeReferenceJob(input: {
     readonly jobId: string;
     readonly leaseToken: string;
@@ -162,14 +162,14 @@ export interface ExamsRepositoryPort {
     readonly modelo: string;
     readonly ejercicios: readonly ReferenceExercise[];
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
   markReferenceJobIncomplete(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly examId: string;
     readonly mensaje: string;
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
   markReferenceJobFailed(input: {
     readonly jobId: string;
     readonly leaseToken: string;
@@ -179,10 +179,10 @@ export interface ExamsRepositoryPort {
     readonly attempts: number;
     readonly maxAttempts: number;
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
   claimPendingObjectsForCleanup(
     cutoffIso: string,
     nowIso: string,
     limit: number,
-  ): ReconcilablePendingObject[];
+  ): Promise<ReconcilablePendingObject[]>;
 }

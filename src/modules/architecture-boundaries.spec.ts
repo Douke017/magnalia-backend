@@ -396,6 +396,8 @@ describe('Backend module boundaries checked with the TypeScript AST', () => {
       expect(content).not.toMatch(/STORAGE_DRIVER/);
       expect(content).not.toMatch(/STORAGE_LOCAL_DIR/);
       expect(content).not.toMatch(/LocalFsObjectStorageAdapter/);
+      expect(content).not.toMatch(/better-sqlite3/i);
+      expect(content).not.toMatch(/DATABASE_PATH/);
     }
   });
 });

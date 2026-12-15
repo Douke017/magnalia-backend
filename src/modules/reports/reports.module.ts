@@ -4,7 +4,7 @@ import { ReportStorageService } from './application/report-storage.service.js';
 import { ReportsService } from './application/reports.service.js';
 import { REPORT_PDF_GENERATOR_PORT } from './application/ports/report-pdf-generator.port.js';
 import { REPORTS_REPOSITORY_PORT } from './application/ports/reports-repository.port.js';
-import { ReportsSqliteRepository } from './infrastructure/reports.sqlite.repository.js';
+import { ReportsPostgresRepository } from './infrastructure/reports.postgres.repository.js';
 import { TypstCliCompilerAdapter } from './infrastructure/typst-cli-compiler.adapter.js';
 import { ReportsController } from './presentation/reports.controller.js';
 
@@ -14,7 +14,7 @@ import { ReportsController } from './presentation/reports.controller.js';
   providers: [
     ReportsService,
     ReportStorageService,
-    { provide: REPORTS_REPOSITORY_PORT, useClass: ReportsSqliteRepository },
+    { provide: REPORTS_REPOSITORY_PORT, useClass: ReportsPostgresRepository },
     {
       provide: REPORT_PDF_GENERATOR_PORT,
       useFactory: () =>

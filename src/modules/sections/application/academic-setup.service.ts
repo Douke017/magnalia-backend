@@ -46,11 +46,11 @@ export class AcademicSetupService {
     private readonly rosterParser: IRosterFileParser,
   ) {}
 
-  listTerms(): CatalogTerm[] {
-    return this.repository.listTerms();
+  async listTerms(): Promise<CatalogTerm[]> {
+    return await this.repository.listTerms();
   }
 
-  getOrCreateSection(command: CreateSectionCommand): SectionView {
+  async getOrCreateSection(command: CreateSectionCommand): Promise<SectionView> {
     const subjectCodeNorm = normalizeSubjectCode(command.subjectCode);
     const cleanSubjectName = cleanDisplayText(command.subjectName);
     const cleanDesignation = canonicalizeSectionDesignation(
@@ -79,7 +79,7 @@ export class AcademicSetupService {
       );
     }
 
-    return this.repository.getOrCreateSection({
+    return await this.repository.getOrCreateSection({
       teacherId: command.teacherId,
       termId: command.termId,
       subjectCodeNorm,
@@ -90,15 +90,15 @@ export class AcademicSetupService {
     });
   }
 
-  listItems(teacherId: string, sectionId: string): CompetencyItemView[] {
-    return this.repository.listItems(teacherId, sectionId);
+  async listItems(teacherId: string, sectionId: string): Promise<CompetencyItemView[]> {
+    return await this.repository.listItems(teacherId, sectionId);
   }
 
-  getOrCreateCompetencyItem(
+  async getOrCreateCompetencyItem(
     teacherId: string,
     sectionId: string,
     name: string,
-  ): CompetencyItemView {
+  ): Promise<CompetencyItemView> {
     const cleanName = cleanDisplayText(name);
     if (!minLength(cleanName, 1) || !maxLength(cleanName, 160)) {
       throw new InvalidAcademicRequestError(
@@ -106,7 +106,7 @@ export class AcademicSetupService {
       );
     }
 
-    return this.repository.getOrCreateCompetencyItem(
+    return await this.repository.getOrCreateCompetencyItem(
       teacherId,
       sectionId,
       cleanName,
@@ -115,16 +115,16 @@ export class AcademicSetupService {
     );
   }
 
-  deleteItem(
+  async deleteItem(
     teacherId: string,
     sectionId: string,
     itemId: string,
-  ): void {
-    this.repository.deleteItem(teacherId, sectionId, itemId);
+  ): Promise<void> {
+    await this.repository.deleteItem(teacherId, sectionId, itemId);
   }
 
-  listRoster(teacherId: string, sectionId: string): EnrollmentView[] {
-    return this.repository.listRoster(teacherId, sectionId);
+  async listRoster(teacherId: string, sectionId: string): Promise<EnrollmentView[]> {
+    return await this.repository.listRoster(teacherId, sectionId);
   }
 
   async importRoster(
@@ -132,7 +132,7 @@ export class AcademicSetupService {
     sectionId: string,
     file: RosterFileInput,
   ): Promise<RosterImportOutcome> {
-    if (!this.repository.verifySectionOwnership(teacherId, sectionId)) {
+    if (!(await this.repository.verifySectionOwnership(teacherId, sectionId))) {
       throw new AcademicResourceNotFoundError('Paralelo no encontrado.');
     }
 
@@ -199,7 +199,7 @@ export class AcademicSetupService {
       });
     }
 
-    return this.repository.applyImportRoster(
+    return await this.repository.applyImportRoster(
       teacherId,
       sectionId,
       Array.from(validRowsByEmail.values()),

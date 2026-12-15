@@ -48,7 +48,7 @@ interface InspectedPage {
   readonly sha256: string;
 }
 
-// Keep the serialized keys stable for fingerprints already stored in SQLite.
+// Keep the serialized keys stable for stored page fingerprints.
 function buildPageFingerprint(
   examId: string,
   enrollmentId: string,
@@ -108,12 +108,12 @@ export class BookletsService {
     private readonly config: AppConfig,
   ) {}
 
-  listBooklets(
+  async listBooklets(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): BookletSummary[] {
-    const list = this.repository.listBookletsByExam(
+  ): Promise<BookletSummary[]> {
+    const list = await this.repository.listBookletsByExam(
       teacherId,
       sectionId.toLowerCase(),
       examId.toLowerCase(),
@@ -124,13 +124,13 @@ export class BookletsService {
     return list;
   }
 
-  getBookletDetail(
+  async getBookletDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
-  ): BookletDetail {
-    const detail = this.repository.getBookletDetail(
+  ): Promise<BookletDetail> {
+    const detail = await this.repository.getBookletDetail(
       teacherId,
       sectionId.toLowerCase(),
       examId.toLowerCase(),
@@ -155,7 +155,7 @@ export class BookletsService {
       );
     }
 
-    const metadata = this.repository.getPageMetadata(
+    const metadata = await this.repository.getPageMetadata(
       teacherId,
       sectionId.toLowerCase(),
       examId.toLowerCase(),
@@ -255,7 +255,7 @@ export class BookletsService {
       });
     }
 
-    if (!this.repository.isExamOwnedByTeacher(input.teacherId, sectionId, examId)) {
+    if (!(await this.repository.isExamOwnedByTeacher(input.teacherId, sectionId, examId))) {
       throw new BookletNotFoundError();
     }
 
@@ -267,7 +267,7 @@ export class BookletsService {
       input.completePages === true,
     );
 
-    const existingHit = this.repository.findIdempotencyBooklet(
+    const existingHit = await this.repository.findIdempotencyBooklet(
       input.teacherId,
       idempotencyKey,
     );
@@ -279,11 +279,11 @@ export class BookletsService {
     }
 
     if (
-      !this.repository.enrollmentBelongsToSection(
+      !(await this.repository.enrollmentBelongsToSection(
         input.teacherId,
         sectionId,
         enrollmentId,
-      )
+      ))
     ) {
       throw new BookletNotFoundError();
     }
@@ -295,7 +295,7 @@ export class BookletsService {
       input.completePages === true,
     );
 
-    const fastDedup = this.repository.linkIdempotencyToDeduplicatedBooklet({
+    const fastDedup = await this.repository.linkIdempotencyToDeduplicatedBooklet({
       teacherId: input.teacherId,
       sectionId,
       examId,
@@ -347,7 +347,7 @@ export class BookletsService {
       });
     }
 
-    this.repository.registerPendingObjects(pendingObjects);
+    await this.repository.registerPendingObjects(pendingObjects);
 
     const allObjectIds = pendingObjects.map((item) => item.id);
 
@@ -371,7 +371,7 @@ export class BookletsService {
       }
     } catch (error) {
       const cleanupNowIso = new Date().toISOString();
-      this.scheduleObjectsCleanupBestEffort(allObjectIds, cleanupNowIso);
+      await this.scheduleObjectsCleanupBestEffort(allObjectIds, cleanupNowIso);
       if (error instanceof ObjectStorageUnavailableError) {
         throw new BookletDependencyUnavailableError(
           'No fue posible almacenar las paginas privadas del cuadernillo en este momento.',
@@ -381,11 +381,10 @@ export class BookletsService {
     }
 
     const confirmationNowIso = new Date().toISOString();
-    let confirmed: ReturnType<
-      BookletsRepositoryPort['confirmBookletWithJob']
-    >;
+    let confirmed: Awaited<ReturnType<BookletsRepositoryPort['confirmBookletWithJob']
+    >>;
     try {
-      confirmed = this.repository.confirmBookletWithJob({
+      confirmed = (await this.repository.confirmBookletWithJob({
         teacherId: input.teacherId,
         sectionId,
         examId,
@@ -399,9 +398,9 @@ export class BookletsService {
         pages: confirmedPages,
         maxAttempts: this.config.referenceMaxAttempts,
         nowIso: confirmationNowIso,
-      });
+      }));
     } catch (error) {
-      this.scheduleObjectsCleanupBestEffort(allObjectIds, confirmationNowIso);
+      await this.scheduleObjectsCleanupBestEffort(allObjectIds, confirmationNowIso);
       throw error;
     }
 
@@ -426,13 +425,13 @@ export class BookletsService {
     throw new BookletNotFoundError();
   }
 
-  retryBooklet(
+  async retryBooklet(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
-  ): BookletSummary {
-    const result = this.repository.requestRetryBooklet(
+  ): Promise<BookletSummary> {
+    const result = await this.repository.requestRetryBooklet(
       teacherId,
       sectionId.toLowerCase(),
       examId.toLowerCase(),
@@ -448,17 +447,17 @@ export class BookletsService {
     return result.booklet;
   }
 
-  private scheduleObjectsCleanupBestEffort(
+  private async scheduleObjectsCleanupBestEffort(
     objectIds: readonly string[],
     nowIso: string,
-  ): void {
+  ): Promise<void> {
     try {
-      this.repository.scheduleUnconfirmedObjectsCleanup(
+      await this.repository.scheduleUnconfirmedObjectsCleanup(
         objectIds,
         nowIso,
       );
     } catch {
-      // A SQLite failure here must preserve the primary 503 response.
+      // A database failure here must preserve the primary 503 response.
     }
   }
 }

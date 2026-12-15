@@ -99,8 +99,8 @@ export class ExamsService {
     private readonly config: AppConfig,
   ) {}
 
-  listExams(teacherId: string, sectionId: string): ExamSummary[] {
-    const items = this.repository.listExamsBySection(
+  async listExams(teacherId: string, sectionId: string): Promise<ExamSummary[]> {
+    const items = await this.repository.listExamsBySection(
       teacherId,
       sectionId,
     );
@@ -110,22 +110,22 @@ export class ExamsService {
     return items;
   }
 
-  confirmReference(input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>): ConfirmReferenceResult {
+  async confirmReference(input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>): Promise<ConfirmReferenceResult> {
     const fingerprint = createHash('sha256').update(JSON.stringify([
       input.exerciseId, input.baseVersionId, input.steps,
       ...(input.criterion === undefined ? [] : [input.criterion]),
     ])).digest('hex');
-    return this.repository.confirmReference({
+    return await this.repository.confirmReference({
       ...input, fingerprint, nowIso: new Date().toISOString(),
     });
   }
 
-  getExamDetail(
+  async getExamDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): ExamDetail {
-    const detail = this.repository.getExamDetail(
+  ): Promise<ExamDetail> {
+    const detail = await this.repository.getExamDetail(
       teacherId,
       sectionId,
       examId,
@@ -141,7 +141,7 @@ export class ExamsService {
     sectionId: string,
     examId: string,
   ): Promise<StatementDownloadResult> {
-    const meta = this.repository.getStatementMetadata(
+    const meta = await this.repository.getStatementMetadata(
       teacherId,
       sectionId,
       examId,
@@ -208,7 +208,7 @@ export class ExamsService {
       throw new InvalidStatementFileTypeError();
     }
 
-    if (!this.repository.isSectionOwner(input.teacherId, input.sectionId)) {
+    if (!(await this.repository.isSectionOwner(input.teacherId, input.sectionId))) {
       throw new ExamNotFoundError();
     }
 
@@ -222,7 +222,7 @@ export class ExamsService {
       sha256: inspected.sha256,
     });
 
-    const existingHit = this.repository.findIdempotencyExam(
+    const existingHit = await this.repository.findIdempotencyExam(
       input.teacherId,
       idempotencyKey,
     );
@@ -234,11 +234,11 @@ export class ExamsService {
     }
 
     if (
-      !this.repository.itemBelongsToSection(
+      !(await this.repository.itemBelongsToSection(
         input.teacherId,
         input.sectionId,
         itemId,
-      )
+      ))
     ) {
       throw new ExamNotFoundError();
     }
@@ -250,7 +250,7 @@ export class ExamsService {
     const storageKey = `enunciados/${input.sectionId}/${examId}/${objectId}.${ext}`;
     const nowIso = new Date().toISOString();
 
-    this.repository.registerPendingObject({
+    await this.repository.registerPendingObject({
       id: objectId,
       storageKey,
       mimeType: inspected.mimeType,
@@ -267,7 +267,7 @@ export class ExamsService {
         contentLength: inspected.sizeBytes,
       });
     } catch (error) {
-      this.scheduleObjectCleanupBestEffort(objectId);
+      await this.scheduleObjectCleanupBestEffort(objectId);
       if (error instanceof ObjectStorageUnavailableError) {
         throw new ExamDependencyUnavailableError(
           'No fue posible almacenar el enunciado privado en este momento.',
@@ -277,11 +277,10 @@ export class ExamsService {
     }
 
     const confirmationNowIso = new Date().toISOString();
-    let confirmed: ReturnType<
-      ExamsRepositoryPort['confirmExamWithJob']
-    >;
+    let confirmed: Awaited<ReturnType<ExamsRepositoryPort['confirmExamWithJob']
+    >>;
     try {
-      confirmed = this.repository.confirmExamWithJob({
+      confirmed = (await this.repository.confirmExamWithJob({
         teacherId: input.teacherId,
         sectionId: input.sectionId,
         itemId: itemId,
@@ -294,9 +293,9 @@ export class ExamsService {
         maximumScore: input.maximumScore,
         maxAttempts: this.config.referenceMaxAttempts,
         nowIso: confirmationNowIso,
-      });
+      }));
     } catch (error) {
-      this.scheduleObjectCleanupBestEffort(objectId);
+      await this.scheduleObjectCleanupBestEffort(objectId);
       throw error;
     }
 
@@ -325,12 +324,12 @@ export class ExamsService {
     throw new ExamNotFoundError();
   }
 
-  retryReference(
+  async retryReference(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): ExamSummary {
-    const result = this.repository.requestRetryReference(
+  ): Promise<ExamSummary> {
+    const result = await this.repository.requestRetryReference(
       teacherId,
       sectionId,
       examId,
@@ -345,14 +344,14 @@ export class ExamsService {
     return result.exam;
   }
 
-  private scheduleObjectCleanupBestEffort(objectId: string): void {
+  private async scheduleObjectCleanupBestEffort(objectId: string): Promise<void> {
     try {
-      this.repository.scheduleUnconfirmedObjectCleanup(
+      await this.repository.scheduleUnconfirmedObjectCleanup(
         objectId,
         new Date().toISOString(),
       );
     } catch {
-      // A SQLite failure here must preserve the primary 503 response.
+      // A database failure here must preserve the primary 503 response.
     }
   }
 
@@ -363,7 +362,7 @@ export class ExamsService {
   ): Promise<void> {
     try {
       await this.objectStorage.deleteObject(storageKey);
-      this.repository.markObjectDeleted(objectId, expectedReconciliationAt);
+      await this.repository.markObjectDeleted(objectId, expectedReconciliationAt);
     } catch {
       // Keep the object in PENDIENTE with reconciliacion_en set for retrying deletion.
     }

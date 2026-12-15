@@ -90,7 +90,6 @@ export const HTTP_ERROR_MESSAGES = {
 export const DEFAULT_CONFIG_VALUES = {
   NODE_ENV: 'development',
   PORT: 3000,
-  DATABASE_PATH: './data/plataforma.sqlite',
   SESSION_TTL_HOURS: 12,
   OAUTH_STATE_TTL_SECONDS: 300,
   S3_REGION: 'us-east-1',

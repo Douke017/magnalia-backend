@@ -1,68 +1,22 @@
-import type Database from 'better-sqlite3';
-import { openSqliteDatabase } from './database.service.js';
-import { runMigrations } from './migrator.js';
-import { resolveDatabasePath } from './resolve-database-path.js';
+import 'dotenv/config';
+import { SafeLogger } from '../common/logging/safe-logger.js';
+import { migratePostgres, readPostgresUrl } from './postgres-migrator.js';
+import { openPostgresPool } from './sql-connection.js';
 
-function runMigrateCli(): number {
-  let databasePath: string;
+async function run(): Promise<void> {
+  const pool = openPostgresPool(readPostgresUrl());
   try {
-    databasePath = resolveDatabasePath();
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Error de configuracion de DATABASE_PATH.';
-    process.stderr.write(
-      `${JSON.stringify({
-        operation: 'db:migrate',
-        event: 'invalid_configuration',
-        reason: message,
-      })}\n`,
-    );
-    return 1;
-  }
-
-  let db: Database.Database | undefined;
-  try {
-    try {
-      db = openSqliteDatabase(databasePath);
-    } catch {
-      process.stderr.write(
-        `${JSON.stringify({
-          operation: 'db:migrate',
-          event: 'database_unavailable',
-          reason: 'database_open_failed',
-        })}\n`,
-      );
-      return 1;
-    }
-
-    const result = runMigrations(db);
-    process.stdout.write(
-      `${JSON.stringify({
-        operation: 'db:migrate',
-        databasePath,
-        applied: result.applied,
-        omitted: result.skipped,
-      })}\n`,
-    );
-    return 0;
-  } catch (error) {
-    const safeReason =
-      error instanceof Error ? error.message : 'unexpected_migrate_error';
-    process.stderr.write(
-      `${JSON.stringify({
-        operation: 'db:migrate',
-        event: 'migration_failed',
-        reason: safeReason,
-      })}\n`,
-    );
-    return 1;
+    const applied = await migratePostgres(pool);
+    SafeLogger.info({ operation: 'db:migrate', event: applied ? 'migration_applied' : 'schema_current' });
   } finally {
-    if (db?.open) {
-      db.close();
-    }
+    await pool.end();
   }
 }
 
-process.exitCode = runMigrateCli();
+run().catch((error: unknown) => {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String(error.code)
+    : 'unexpected_error';
+  SafeLogger.error({ operation: 'db:migrate', event: 'migration_failed', code });
+  process.exitCode = 1;
+});

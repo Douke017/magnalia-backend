@@ -27,29 +27,29 @@ export interface CreateSectionRepoInput {
 }
 
 export interface IAcademicSetupRepository {
-  listTerms(): CatalogTerm[];
-  getOrCreateSection(input: CreateSectionRepoInput): SectionView;
-  verifySectionOwnership(teacherId: string, sectionId: string): boolean;
-  listItems(teacherId: string, sectionId: string): CompetencyItemView[];
+  listTerms(): Promise<CatalogTerm[]>;
+  getOrCreateSection(input: CreateSectionRepoInput): Promise<SectionView>;
+  verifySectionOwnership(teacherId: string, sectionId: string): Promise<boolean>;
+  listItems(teacherId: string, sectionId: string): Promise<CompetencyItemView[]>;
   getOrCreateCompetencyItem(
     teacherId: string,
     sectionId: string,
     cleanName: string,
     nameNorm: string,
     maxItems: number,
-  ): CompetencyItemView;
+  ): Promise<CompetencyItemView>;
   deleteItem(
     teacherId: string,
     sectionId: string,
     itemId: string,
-  ): void;
-  listRoster(teacherId: string, sectionId: string): EnrollmentView[];
+  ): Promise<void>;
+  listRoster(teacherId: string, sectionId: string): Promise<EnrollmentView[]>;
   applyImportRoster(
     teacherId: string,
     sectionId: string,
     validRows: readonly ValidatedRosterRow[],
     previousErrors: readonly RosterRowError[],
-  ): RosterImportOutcome;
+  ): Promise<RosterImportOutcome>;
 }
 
 export interface IRosterFileParser {

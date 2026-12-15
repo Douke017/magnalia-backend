@@ -1,21 +1,15 @@
-import type Database from 'better-sqlite3';
+import type { SqlConnection } from '../../../database/sql-connection.js';
 import { PROCESS_BOOKLET_JOB_TYPE } from '../application/types/booklets.types.js';
 
 export const TERMINAL_REFERENCE_FAILURE_MESSAGE =
   'La solucion de referencia no pudo completarse y el cuadernillo requiere revision docente.';
 
-export function resumeBookletsForReference(
-  db: Database.Database,
+export async function resumeBookletsForReference(
+  db: SqlConnection,
   examId: string,
   status: 'LISTA' | 'REQUIERE_REVISION' | 'FALLIDA',
   nowIso: string,
-): void {
-  if (
-    !db
-      .prepare("SELECT 1 FROM migraciones_aplicadas WHERE version = '010'")
-      .get()
-  )
-    return;
+): Promise<void> {
   const list = status === 'LISTA';
   const code = list ? null : 'REFERENCIA_INCOMPLETA';
   const message = list
@@ -24,11 +18,11 @@ export function resumeBookletsForReference(
       ? TERMINAL_REFERENCE_FAILURE_MESSAGE
       : 'La solución de referencia del examen requiere revisión docente.';
 
-  db.prepare(
+  await db.prepare(
     `
     UPDATE trabajo_cola SET estado = ?, intentos = 0, disponible_en = ?, actualizado_en = ?,
       lease_token = NULL, lease_expira_en = NULL, ultimo_error_codigo = ?
-    WHERE tipo = ? AND estado = 'COMPLETADO' AND recurso_id IN (
+    WHERE tipo = ? AND estado = 'COMPLETADO' AND cuadernillo_id IN (
       SELECT id FROM cuadernillo WHERE examen_id = ? AND estado = 'ESPERA_REFERENCIA'
     )
   `,
@@ -40,10 +34,10 @@ export function resumeBookletsForReference(
     PROCESS_BOOKLET_JOB_TYPE,
     examId,
   );
-  db.prepare(
+  await db.prepare(
     `
     UPDATE cuadernillo SET estado = ?, incidencia_codigo = ?, incidencia_mensaje = ?,
-      incidencia_reintentable = 0, actualizado_en = ?
+      incidencia_reintentable = FALSE, actualizado_en = ?
     WHERE examen_id = ? AND estado = 'ESPERA_REFERENCIA'
   `,
   ).run(

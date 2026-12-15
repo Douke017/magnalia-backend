@@ -40,7 +40,7 @@ export class ReportStorageService {
       const id = randomUUID();
       const key = `informes/${bookletId.toLowerCase()}/${id}.pdf`;
       const now = Date.now();
-      this.repository.reserveObject({
+      await this.repository.reserveObject({
         id,
         storageKey: key,
         sizeBytes: pdf.sizeBytes,

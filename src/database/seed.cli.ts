@@ -1,17 +1,17 @@
-import type Database from 'better-sqlite3';
-import { openSqliteDatabase } from './database.service.js';
-import { resolveDatabasePath } from './resolve-database-path.js';
+import 'dotenv/config';
+import { migratePostgres, readPostgresUrl } from './postgres-migrator.js';
 import { AcademicOfferConflictError, seedDemoData } from './seed.js';
+import { openPostgresPool, SqlConnection } from './sql-connection.js';
 
-function runSeedCli(): number {
-  let databasePath: string;
+async function runSeedCli(): Promise<number> {
+  let databaseUrl: string;
   try {
-    databasePath = resolveDatabasePath();
+    databaseUrl = readPostgresUrl();
   } catch (error) {
     const message =
       error instanceof Error
         ? error.message
-        : 'Error de configuracion de DATABASE_PATH.';
+        : 'Error de configuracion de DATABASE_URL.';
     process.stderr.write(
       `${JSON.stringify({
         operation: 'db:seed',
@@ -22,50 +22,14 @@ function runSeedCli(): number {
     return 1;
   }
 
-  let db: Database.Database | undefined;
+  const pool = openPostgresPool(databaseUrl);
   try {
-    try {
-      db = openSqliteDatabase(databasePath);
-    } catch {
-      process.stderr.write(
-        `${JSON.stringify({
-          operation: 'db:seed',
-          event: 'database_unavailable',
-          reason: 'database_open_failed',
-        })}\n`,
-      );
-      return 1;
-    }
-
-    const hasMigrationsTable = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migraciones_aplicadas'",
-      )
-      .get();
-    const hasRequiredMigration = hasMigrationsTable
-      ? db
-          .prepare(
-            "SELECT 1 FROM migraciones_aplicadas WHERE version = '007' LIMIT 1",
-          )
-          .get()
-      : undefined;
-    if (!hasRequiredMigration) {
-      process.stderr.write(
-        `${JSON.stringify({
-          operation: 'db:seed',
-          event: 'unmigrated_schema',
-          reason:
-            'La base de datos no tiene aplicadas las migraciones requeridas (minimo 007). Ejecute primero: npm run db:migrate',
-        })}\n`,
-      );
-      return 1;
-    }
-
-    const summary = seedDemoData(db);
+    await migratePostgres(pool);
+    const db = new SqlConnection(pool);
+    const summary = await seedDemoData(db);
     process.stdout.write(
       `${JSON.stringify({
         operation: 'db:seed',
-        databasePath,
         totals: summary,
       })}\n`,
     );
@@ -95,10 +59,14 @@ function runSeedCli(): number {
     );
     return 1;
   } finally {
-    if (db?.open) {
-      db.close();
-    }
+    await pool.end();
   }
 }
 
-process.exitCode = runSeedCli();
+runSeedCli()
+  .then((code) => {
+    process.exitCode = code;
+  })
+  .catch(() => {
+    process.exitCode = 1;
+  });

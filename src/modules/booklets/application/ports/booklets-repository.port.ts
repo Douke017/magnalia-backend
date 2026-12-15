@@ -99,34 +99,34 @@ export interface BookletsRepositoryPort {
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): boolean;
+  ): Promise<boolean>;
   enrollmentBelongsToSection(
     teacherId: string,
     sectionId: string,
     enrollmentId: string,
-  ): boolean;
+  ): Promise<boolean>;
   listBookletsByExam(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): BookletSummary[] | null;
+  ): Promise<BookletSummary[] | null>;
   getBookletDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
-  ): BookletDetail | null;
+  ): Promise<BookletDetail | null>;
   getPageMetadata(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
     number: number,
-  ): PageDownloadMetadata | null;
+  ): Promise<PageDownloadMetadata | null>;
   findIdempotencyBooklet(
     teacherId: string,
     idempotencyKey: string,
-  ): BookletIdempotencyHit | null;
+  ): Promise<BookletIdempotencyHit | null>;
   linkIdempotencyToDeduplicatedBooklet(input: {
     readonly teacherId: string;
     readonly sectionId: string;
@@ -136,35 +136,35 @@ export interface BookletsRepositoryPort {
     readonly requestFingerprint: string;
     readonly pageFingerprint: string;
     readonly nowIso: string;
-  }): LinkDeduplicatedBookletResult;
+  }): Promise<LinkDeduplicatedBookletResult>;
   registerPendingObjects(
     objects: readonly RegisterPageObjectInput[],
-  ): void;
+  ): Promise<void>;
   scheduleUnconfirmedObjectsCleanup(
     objectIds: readonly string[],
     nowIso: string,
-  ): void;
+  ): Promise<void>;
   confirmBookletWithJob(
     input: ConfirmBookletWithJobInput,
-  ): ConfirmBookletWithJobResult;
+  ): Promise<ConfirmBookletWithJobResult>;
   requestRetryBooklet(
     teacherId: string,
     sectionId: string,
     examId: string,
     bookletId: string,
     nowIso: string,
-  ): RequestBookletRetryResult;
+  ): Promise<RequestBookletRetryResult>;
   claimNextBookletJob(
     nowIso: string,
     leaseSeconds: number,
     continuePipeline?: boolean,
-  ): ClaimedBookletJob | null;
+  ): Promise<ClaimedBookletJob | null>;
   renewBookletJobLease(
     jobId: string,
     leaseToken: string,
     leaseSeconds: number,
     nowIso: string,
-  ): boolean;
+  ): Promise<boolean>;
   finalizeBookletTranscription(input: {
     readonly jobId: string;
     readonly leaseToken: string;
@@ -173,7 +173,7 @@ export interface BookletsRepositoryPort {
     readonly transcripcion: readonly TranscribedStep[];
     readonly continuePipeline?: boolean;
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
   markBookletJobForReview(input: {
     readonly jobId: string;
     readonly leaseToken: string;
@@ -184,7 +184,7 @@ export interface BookletsRepositoryPort {
     readonly transcripcion?: readonly TranscribedStep[];
     readonly observaciones?: readonly Phase1Observation[];
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
   markBookletJobFailed(input: {
     readonly jobId: string;
     readonly leaseToken: string;
@@ -194,5 +194,5 @@ export interface BookletsRepositoryPort {
     readonly attempts: number;
     readonly maxAttempts: number;
     readonly nowIso: string;
-  }): boolean;
+  }): Promise<boolean>;
 }

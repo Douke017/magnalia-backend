@@ -28,7 +28,7 @@ export class ReportsService {
   async download(
     ids: ReportLocator,
   ): Promise<StoredObjectStream & { version: number }> {
-    const report = this.repository.findReport(ids);
+    const report = await this.repository.findReport(ids);
     if (!report) throw new ReportNotFoundError();
     if (report.status === 'pending') throw new ReportPendingError();
     if (report.status === 'inconsistent')

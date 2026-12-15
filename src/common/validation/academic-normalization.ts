@@ -1,7 +1,7 @@
 /**
  * Canonical academic normalization and validation utilities (D-02).
  * Preserve accented display text in NFC and generate deterministic keys
- * for comparison and SQLite unique indexes.
+ * for comparison and PostgreSQL unique indexes.
  */
 
 export const SUBJECT_CODE_REGEX = /^[A-Z]{3}-\d{3}$/;

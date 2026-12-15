@@ -44,7 +44,7 @@ export class ReferenceWorkerService {
   async processNextJob(
     now: Date = new Date(),
   ): Promise<ProcessReferenceJobResult> {
-    const claimed = this.repository.claimNextReferenceJob(
+    const claimed = await this.repository.claimNextReferenceJob(
       now.toISOString(),
       this.config.workerLeaseSeconds,
     );
@@ -57,9 +57,12 @@ export class ReferenceWorkerService {
       1000,
       Math.floor((this.config.workerLeaseSeconds * 1000) / 3),
     );
-    const heartbeatTimer = setInterval(() => {
+    let renewingLease = false;
+    const heartbeatTimer = setInterval(async () => {
+      if (renewingLease) return;
+      renewingLease = true;
       try {
-        const renewed = this.repository.renewJobLease(
+        const renewed = await this.repository.renewJobLease(
           claimed.jobId,
           claimed.leaseToken,
           this.config.workerLeaseSeconds,
@@ -72,6 +75,8 @@ export class ReferenceWorkerService {
       } catch {
         leaseLost = true;
         clearInterval(heartbeatTimer);
+      } finally {
+        renewingLease = false;
       }
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
@@ -97,7 +102,7 @@ export class ReferenceWorkerService {
       }
 
       if (solved.status === 'INCOMPLETA') {
-        const applied = this.repository.markReferenceJobIncomplete({
+        const applied = await this.repository.markReferenceJobIncomplete({
           jobId: claimed.jobId,
           leaseToken: claimed.leaseToken,
           examId: claimed.examId,
@@ -115,7 +120,7 @@ export class ReferenceWorkerService {
         };
       }
 
-      const applied = this.repository.completeReferenceJob({
+      const applied = await this.repository.completeReferenceJob({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         examId: claimed.examId,
@@ -144,7 +149,7 @@ export class ReferenceWorkerService {
       }
 
       if (error instanceof InvalidReferenceResultError) {
-        const applied = this.repository.markReferenceJobFailed({
+        const applied = await this.repository.markReferenceJobFailed({
           jobId: claimed.jobId,
           leaseToken: claimed.leaseToken,
           examId: claimed.examId,
@@ -176,7 +181,7 @@ export class ReferenceWorkerService {
               )
             : 'Ocurrio un fallo temporal al generar la solucion de referencia.';
 
-      const applied = this.repository.markReferenceJobFailed({
+      const applied = await this.repository.markReferenceJobFailed({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         examId: claimed.examId,
@@ -207,7 +212,7 @@ export class ReferenceWorkerService {
     const cutoffIso = new Date(
       now.getTime() - maxAgeSeconds * 1000,
     ).toISOString();
-    const claimed = this.repository.claimPendingObjectsForCleanup(
+    const claimed = await this.repository.claimPendingObjectsForCleanup(
       cutoffIso,
       nowIso,
       limit,
@@ -218,7 +223,7 @@ export class ReferenceWorkerService {
       try {
         await this.objectStorage.deleteObject(candidate.storageKey);
         if (candidate.alreadyClaimed) {
-          this.repository.markObjectDeleted(
+          await this.repository.markObjectDeleted(
             candidate.id,
             candidate.reconciliationAt,
           );

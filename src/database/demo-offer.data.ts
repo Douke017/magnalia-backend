@@ -1,11 +1,10 @@
-import type Database from 'better-sqlite3';
 import { ACCESS_ROLES } from '../common/constants/app.constants.js';
 import {
   loadAcademicOffer,
   type AcademicOfferDataset,
   type SeedSummary,
 } from './academic-offer.loader.js';
-import { runImmediateTransaction } from './database.service.js';
+import type { SqlConnection } from './sql-connection.js';
 
 export const SEED_IDS = {
   people: {
@@ -114,89 +113,6 @@ export const DEMO_ACADEMIC_OFFER: AcademicOfferDataset = {
   ],
 };
 
-const LEGACY_DEMO_SECTION_TRANSITIONS: ReadonlyArray<{
-  readonly id: string;
-  readonly legacyNorm: string;
-  readonly nextDesignation: string;
-  readonly nextNorm: string;
-}> = [
-  {
-    id: SEED_IDS.sections.calculusA,
-    legacyNorm: 'paralelo a',
-    nextDesignation: 'Paralelo 1',
-    nextNorm: 'paralelo 1',
-  },
-  {
-    id: SEED_IDS.sections.calculusB,
-    legacyNorm: 'paralelo b',
-    nextDesignation: 'Paralelo 2',
-    nextNorm: 'paralelo 2',
-  },
-  {
-    id: SEED_IDS.sections.algebraA,
-    legacyNorm: 'paralelo a',
-    nextDesignation: 'Paralelo 1',
-    nextNorm: 'paralelo 1',
-  },
-  {
-    id: SEED_IDS.sections.calculusC,
-    legacyNorm: 'paralelo c',
-    nextDesignation: 'Paralelo 3',
-    nextNorm: 'paralelo 3',
-  },
-];
-
-function migrateLegacyDemoSectionDesignations(db: Database.Database): void {
-  const selectRow = db.prepare(
-    `SELECT materia_id, semestre_id, designacion_norm
-     FROM paralelo
-     WHERE id = ?
-     LIMIT 1`,
-  );
-  const checkCollision = db.prepare(
-    `SELECT 1
-     FROM paralelo
-     WHERE materia_id = ? AND semestre_id = ? AND designacion_norm = ? AND id != ?
-     LIMIT 1`,
-  );
-  const updateRow = db.prepare(
-    `UPDATE paralelo
-     SET designacion = ?, designacion_norm = ?
-     WHERE id = ? AND designacion_norm = ?`,
-  );
-
-  for (const item of LEGACY_DEMO_SECTION_TRANSITIONS) {
-    const existing = selectRow.get(item.id) as
-      | {
-          materia_id: string;
-          semestre_id: string;
-          designacion_norm: string;
-        }
-      | undefined;
-    if (!existing || existing.designacion_norm !== item.legacyNorm) {
-      continue;
-    }
-    const collision = checkCollision.get(
-      existing.materia_id,
-      existing.semestre_id,
-      item.nextNorm,
-      item.id,
-    );
-    if (collision) {
-      continue;
-    }
-    updateRow.run(
-      item.nextDesignation,
-      item.nextNorm,
-      item.id,
-      item.legacyNorm,
-    );
-  }
-}
-
-export function seedDemoData(db: Database.Database): SeedSummary {
-  return runImmediateTransaction(db, () => {
-    migrateLegacyDemoSectionDesignations(db);
-    return loadAcademicOffer(db, DEMO_ACADEMIC_OFFER);
-  });
+export async function seedDemoData(db: SqlConnection): Promise<SeedSummary> {
+  return loadAcademicOffer(db, DEMO_ACADEMIC_OFFER);
 }

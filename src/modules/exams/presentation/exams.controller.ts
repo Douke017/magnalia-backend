@@ -302,14 +302,14 @@ export class ExamsController implements OnApplicationShutdown {
   @ApiPayloadTooLargeResponse({ type: CodedApiErrorDto })
   @ApiConflictResponse({ type: ReferenceConfirmationConflictDto })
   @ApiServiceUnavailableResponse({ type: CodedApiErrorDto })
-  confirmReference(
+  async confirmReference(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', UuidParamPipe) examId: string,
     @Headers('idempotency-key') key: string | undefined,
     @Body() value: unknown,
     @Res({ passthrough: true }) response: Response,
-  ): Phase1ExamDetailDto {
+  ): Promise<Phase1ExamDetailDto> {
     if (!isValidUuid(key)) {
       throw buildApiErrorException(
         400, 'SOLICITUD_INVALIDA', 'La cabecera Idempotency-Key es obligatoria y debe ser un UUID valido.',
@@ -317,7 +317,7 @@ export class ExamsController implements OnApplicationShutdown {
     }
     const body = parseReferenceConfirmation(value);
     try {
-      const result = this.examsService.confirmReference({
+      const result = await this.examsService.confirmReference({
         teacherId: teacher.id, sectionId, examId, key: key.toLowerCase(),
         exerciseId: body.ejercicioId, baseVersionId: body.referenciaVersionBase, steps: body.pasos,
         criterion: body.criterioResultado,
@@ -379,13 +379,13 @@ export class ExamsController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  listExams(
+  async listExams(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
-  ): Phase1ExamDto[] {
+  ): Promise<Phase1ExamDto[]> {
     try {
-      return this.examsService
-        .listExams(teacher.id, sectionId)
+      return (await this.examsService
+        .listExams(teacher.id, sectionId))
         .map(mapSummaryDto);
     } catch (error) {
       translateExamsError(error);
@@ -539,14 +539,14 @@ export class ExamsController implements OnApplicationShutdown {
     description: 'Recurso inexistente o ajeno, con la misma respuesta.',
     type: CodedApiErrorDto,
   })
-  getExam(
+  async getExam(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', examIdPipe) examId: string,
-  ): Phase1ExamDetailDto {
+  ): Promise<Phase1ExamDetailDto> {
     try {
       return mapDetailDto(
-        this.examsService.getExamDetail(
+        await this.examsService.getExamDetail(
           teacher.id,
           sectionId,
           examId,
@@ -705,14 +705,14 @@ export class ExamsController implements OnApplicationShutdown {
     description: 'Dependencia temporalmente indisponible.',
     type: CodedApiErrorDto,
   })
-  retryReference(
+  async retryReference(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
     @Param('examenId', examIdPipe) examId: string,
     @Res({ passthrough: true }) res: Response,
-  ): Phase1ExamDto {
+  ): Promise<Phase1ExamDto> {
     try {
-      const exam = this.examsService.retryReference(
+      const exam = await this.examsService.retryReference(
         teacher.id,
         sectionId,
         examId,

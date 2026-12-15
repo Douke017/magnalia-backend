@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resumeBookletsForReference } from '../../booklets/infrastructure/resume-booklets.js';
 import { Injectable } from '@nestjs/common';
-import type Database from 'better-sqlite3';
+import type { SqlConnection } from '../../../database/sql-connection.js';
 import { parentExerciseKeys, readReferenceEntries } from '../application/reference-identity.js';
 import type {
   ProcessingIssueCode,
@@ -10,8 +10,7 @@ import type {
 import type { StatementMimeType } from '../../../common/validation/file-magic.js';
 import {
   DatabaseService,
-  isSqliteBusyError,
-  runImmediateTransaction,
+  isDatabaseTemporarilyUnavailable,
 } from '../../../database/database.service.js';
 import type {
   ConfirmExamWithJobInput,
@@ -45,7 +44,7 @@ interface ExamRow {
   estado_referencia: ReferenceStatus;
   incidencia_codigo: ProcessingIssueCode | null;
   incidencia_mensaje: string | null;
-  incidencia_reintentable: number;
+  incidencia_reintentable: boolean;
   actualizado_en: string;
 }
 
@@ -58,7 +57,7 @@ interface ExamDetailRow extends ExamRow {
 
 interface JobCandidateRow {
   id: string;
-  recurso_id: string;
+  examen_id: string;
   estado: string;
   intentos: number;
   max_intentos: number;
@@ -68,12 +67,12 @@ function addSecondsIso(baseIso: string, seconds: number): string {
   return new Date(Date.parse(baseIso) + seconds * 1000).toISOString();
 }
 
-function scheduleUnconfirmedObjectCleanupTx(
-  db: Database.Database,
+async function scheduleUnconfirmedObjectCleanupTx(
+  db: SqlConnection,
   objectId: string,
   nowIso: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  await db.prepare(
     `UPDATE objeto_privado
      SET estado = 'PENDIENTE',
          reconciliacion_en = ?
@@ -102,10 +101,10 @@ function mapDetail(row: ExamDetailRow): ExamDetail {
     const withinLimit =
       row.trabajo_intentos !== null && row.trabajo_max_intentos !== null
         ? row.trabajo_intentos < row.trabajo_max_intentos
-        : row.incidencia_reintentable === 1;
+        : row.incidencia_reintentable;
     const retryable =
       row.estado_referencia === 'FALLIDA' &&
-      row.incidencia_reintentable === 1 &&
+      row.incidencia_reintentable &&
       withinLimit;
     issue.push({
       codigo: row.incidencia_codigo,
@@ -124,12 +123,12 @@ function mapDetail(row: ExamDetailRow): ExamDetail {
 }
 
 @Injectable()
-export class ExamsSqliteRepository implements ExamsRepositoryPort {
+export class ExamsPostgresRepository implements ExamsRepositoryPort {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  isSectionOwner(teacherId: string, sectionId: string): boolean {
-    const db = this.databaseService.getConnection();
-    const row = db
+  async isSectionOwner(teacherId: string, sectionId: string): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const row = await db
       .prepare(
         'SELECT 1 FROM paralelo WHERE id = ? AND docente_id = ? LIMIT 1',
       )
@@ -137,13 +136,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     return row !== undefined;
   }
 
-  itemBelongsToSection(
+  async itemBelongsToSection(
     teacherId: string,
     sectionId: string,
     itemId: string,
-  ): boolean {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const row = await db
       .prepare(
         `SELECT 1
          FROM elemento_competencia e
@@ -155,12 +154,12 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     return row !== undefined;
   }
 
-  listExamsBySection(
+  async listExamsBySection(
     teacherId: string,
     sectionId: string,
-  ): ExamSummary[] | null {
-    const db = this.databaseService.getConnection();
-    const isOwner = db
+  ): Promise<ExamSummary[] | null> {
+    const db = this.databaseService.sql;
+    const isOwner = await db
       .prepare(
         'SELECT 1 FROM paralelo WHERE id = ? AND docente_id = ? LIMIT 1',
       )
@@ -169,46 +168,51 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
       return null;
     }
 
-    const rows = db
+    const rows = (await db
       .prepare(
         `SELECT
-           id,
-           elemento_id,
-           titulo,
-           puntaje_maximo,
-           estado_referencia,
-           incidencia_codigo,
-           incidencia_mensaje,
-           incidencia_reintentable,
-           actualizado_en
-         FROM examen
-         WHERE paralelo_id = ?
-         ORDER BY actualizado_en DESC, id ASC`,
+           ex.id,
+           ee.elemento_id,
+           ex.titulo,
+           ex.puntaje_maximo,
+           ex.estado_referencia,
+           ex.incidencia_codigo,
+           ex.incidencia_mensaje,
+           ex.incidencia_reintentable,
+           ex.actualizado_en
+         FROM examen ex
+         INNER JOIN (
+           SELECT DISTINCT ON (examen_id) examen_id, elemento_id
+           FROM examen_elemento
+           ORDER BY examen_id, elemento_id
+         ) ee ON ee.examen_id = ex.id
+         WHERE ex.paralelo_id = ?
+         ORDER BY ex.actualizado_en DESC, ex.id ASC`,
       )
-      .all(sectionId) as ExamRow[];
+      .all(sectionId)) as ExamRow[];
 
     return rows.map(mapSummary);
   }
 
-  isExamOwner(teacherId: string, sectionId: string, examId: string): boolean {
-    return Boolean(this.databaseService.getConnection().prepare(`
+  async isExamOwner(teacherId: string, sectionId: string, examId: string): Promise<boolean> {
+    return Boolean(await this.databaseService.sql.prepare(`
       SELECT 1 FROM examen e JOIN paralelo p ON p.id = e.paralelo_id
       WHERE e.id = ? AND p.id = ? AND p.docente_id = ?
     `).get(examId, sectionId, teacherId));
   }
 
-  getExamEventCursor(examId: string): number {
-    const row = this.databaseService.getConnection().prepare(`
+  async getExamEventCursor(examId: string): Promise<number> {
+    const row = (await this.databaseService.sql.prepare(`
       SELECT COALESCE(MAX(id), 0) AS id FROM evento_examen WHERE examen_id = ?
-    `).get(examId) as { id: number };
+    `).get(examId)) as { id: number };
     return row.id;
   }
 
-  listExamEvents(examId: string, after: number): readonly { id: number; event: ExamEvent }[] {
-    const rows = this.databaseService.getConnection().prepare(`
+  async listExamEvents(examId: string, after: number): Promise<readonly { id: number; event: ExamEvent }[]> {
+    const rows = (await this.databaseService.sql.prepare(`
       SELECT id, cuadernillo_id, cambio FROM evento_examen WHERE examen_id = ? AND id > ?
       ORDER BY id LIMIT 100
-    `).all(examId, after) as Array<
+    `).all(examId, after)) as Array<
       { id: number; cuadernillo_id: null; cambio: 'estado' | 'version' } |
       { id: number; cuadernillo_id: string; cambio: 'recepcion' | 'avance' | 'estado' | 'informe' }
     >;
@@ -220,17 +224,18 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     }));
   }
 
-  confirmReference(input: ConfirmReferenceInput): ConfirmReferenceResult {
-    const db = this.databaseService.getConnection();
+  async confirmReference(input: ConfirmReferenceInput): Promise<ConfirmReferenceResult> {
+    const db = this.databaseService.sql;
     try {
-      return runImmediateTransaction(db, (): ConfirmReferenceResult => {
-        const detail = this.getExamDetail(input.teacherId, input.sectionId, input.examId);
+      return await db.transaction(async (): Promise<ConfirmReferenceResult> => {
+        await db.prepare('SELECT id FROM examen WHERE id = ? FOR UPDATE').get(input.examId);
+        const detail = await this.getExamDetail(input.teacherId, input.sectionId, input.examId);
         if (!detail) return { kind: 'missing' };
-        const replay = db.prepare(`
+        const replay = (await db.prepare(`
           SELECT c.huella, r.id, r.ejercicios_json, r.creado_en FROM confirmacion_referencia c
           JOIN referencia_examen r ON r.id = c.referencia_id AND r.examen_id = c.examen_id
           WHERE c.examen_id = ? AND c.docente_id = ? AND c.clave = ?
-        `).get(input.examId, input.teacherId, input.key) as
+        `).get(input.examId, input.teacherId, input.key)) as
           { huella: string; id: string; ejercicios_json: string; creado_en: string } | undefined;
         if (replay) {
           if (replay.huella !== input.fingerprint) return { kind: 'key_reused' };
@@ -259,38 +264,38 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
               }
             : entry,
         );
-        db.prepare('UPDATE referencia_examen SET vigente = 0 WHERE id = ?').run(input.baseVersionId);
-        db.prepare(`
-          INSERT INTO referencia_examen (id, examen_id, objeto_enunciado_id, enunciado_sha256, modelo, ejercicios_json, creado_en)
-          SELECT ?, examen_id, objeto_enunciado_id, enunciado_sha256, modelo, ?, ?
+        await db.prepare('UPDATE referencia_examen SET vigente = FALSE WHERE id = ?').run(input.baseVersionId);
+        await db.prepare(`
+          INSERT INTO referencia_examen (id, examen_id, objeto_enunciado_id, modelo, ejercicios_json, creado_en)
+          SELECT ?, examen_id, objeto_enunciado_id, modelo, ?, ?
           FROM referencia_examen WHERE id = ?
         `).run(referenceId, JSON.stringify(entries), input.nowIso, input.baseVersionId);
-        db.prepare(`
+        await db.prepare(`
           INSERT INTO confirmacion_referencia (examen_id, docente_id, clave, huella, referencia_id)
           VALUES (?, ?, ?, ?, ?)
         `).run(input.examId, input.teacherId, input.key, input.fingerprint, referenceId);
-        db.prepare('UPDATE examen SET actualizado_en = ? WHERE id = ?').run(input.nowIso, input.examId);
+        await db.prepare('UPDATE examen SET actualizado_en = ? WHERE id = ?').run(input.nowIso, input.examId);
         return { kind: 'confirmed', exam: {
           ...detail, actualizadoEn: input.nowIso, referenciaVersion: referenceId, referencia: entries,
         } };
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) throw new ExamDependencyUnavailableError();
+      if (isDatabaseTemporarilyUnavailable(error)) throw new ExamDependencyUnavailableError();
       throw error;
     }
   }
 
-  getExamDetail(
+  async getExamDetail(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): ExamDetail | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<ExamDetail | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            ex.id,
-           ex.elemento_id,
+           ee.elemento_id,
            ex.titulo,
            ex.puntaje_maximo,
            ex.estado_referencia,
@@ -304,9 +309,14 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            tc.max_intentos AS trabajo_max_intentos
          FROM examen ex
          INNER JOIN paralelo p ON p.id = ex.paralelo_id
-         LEFT JOIN referencia_examen ref ON ref.examen_id = ex.id AND ref.vigente = 1
+         INNER JOIN (
+           SELECT DISTINCT ON (examen_id) examen_id, elemento_id
+           FROM examen_elemento
+           ORDER BY examen_id, elemento_id
+         ) ee ON ee.examen_id = ex.id
+         LEFT JOIN referencia_examen ref ON ref.examen_id = ex.id AND ref.vigente = TRUE
          LEFT JOIN trabajo_cola tc
-           ON tc.recurso_id = ex.id AND tc.tipo = ?
+           ON tc.examen_id = ex.id AND tc.tipo = ?
          WHERE ex.id = ? AND ex.paralelo_id = ? AND p.docente_id = ?
          LIMIT 1`,
       )
@@ -315,7 +325,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         examId,
         sectionId,
         teacherId,
-      ) as ExamDetailRow | undefined;
+      )) as ExamDetailRow | undefined;
 
     if (!row) {
       return null;
@@ -323,13 +333,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     return mapDetail(row);
   }
 
-  getStatementMetadata(
+  async getStatementMetadata(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): StatementDownloadMetadata | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<StatementDownloadMetadata | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            ex.id AS examen_id,
@@ -345,7 +355,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            AND op.estado = 'CONFIRMADO'
          LIMIT 1`,
       )
-      .get(examId, sectionId, teacherId) as
+      .get(examId, sectionId, teacherId)) as
       | {
           examen_id: string;
           clave_almacenamiento: string;
@@ -366,17 +376,17 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     };
   }
 
-  findIdempotencyExam(
+  async findIdempotencyExam(
     teacherId: string,
     idempotencyKey: string,
-  ): ExamIdempotencyHit | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<ExamIdempotencyHit | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `SELECT
            ci.huella_solicitud,
            ex.id,
-           ex.elemento_id,
+           ee.elemento_id,
            ex.titulo,
            ex.puntaje_maximo,
            ex.estado_referencia,
@@ -385,13 +395,18 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            ex.incidencia_reintentable,
            ex.actualizado_en
          FROM clave_idempotencia ci
-         INNER JOIN examen ex ON ex.id = ci.recurso_id
+         INNER JOIN examen ex ON ex.id = ci.examen_id
+         INNER JOIN (
+           SELECT DISTINCT ON (examen_id) examen_id, elemento_id
+           FROM examen_elemento
+           ORDER BY examen_id, elemento_id
+         ) ee ON ee.examen_id = ex.id
          WHERE ci.docente_id = ?
            AND ci.tipo_operacion = ?
            AND ci.clave = ?
          LIMIT 1`,
       )
-      .get(teacherId, EXAM_IDEMPOTENCY_OPERATION, idempotencyKey) as
+      .get(teacherId, EXAM_IDEMPOTENCY_OPERATION, idempotencyKey)) as
       | (ExamRow & { huella_solicitud: string })
       | undefined;
 
@@ -405,12 +420,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     };
   }
 
-  registerPendingObject(input: RegisterPendingObjectInput): void {
-    const db = this.databaseService.getConnection();
+  async registerPendingObject(input: RegisterPendingObjectInput): Promise<void> {
+    const db = this.databaseService.sql;
     try {
-      db.prepare(
+      await db.prepare(
         `INSERT INTO objeto_privado (
            id,
+           proposito,
            clave_almacenamiento,
            mime_type,
            tamano_bytes,
@@ -419,7 +435,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            creado_en,
            confirmado_en,
            reconciliacion_en
-         ) VALUES (?, ?, ?, ?, ?, 'PENDIENTE', ?, NULL, NULL)`,
+         ) VALUES (?, 'ENUNCIADO', ?, ?, ?, ?, 'PENDIENTE', ?, NULL, NULL)`,
       ).run(
         input.id,
         input.storageKey,
@@ -429,7 +445,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         input.createdAt,
       );
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new ExamDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -438,15 +454,15 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     }
   }
 
-  scheduleUnconfirmedObjectCleanup(
+  async scheduleUnconfirmedObjectCleanup(
     objectId: string,
     nowIso: string,
-  ): void {
-    const db = this.databaseService.getConnection();
+  ): Promise<void> {
+    const db = this.databaseService.sql;
     try {
-      scheduleUnconfirmedObjectCleanupTx(db, objectId, nowIso);
+      await scheduleUnconfirmedObjectCleanupTx(db, objectId, nowIso);
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new ExamDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -455,13 +471,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     }
   }
 
-  markObjectDeleted(
+  async markObjectDeleted(
     objectId: string,
     expectedReconciliationAt?: string,
-  ): void {
-    const db = this.databaseService.getConnection();
+  ): Promise<void> {
+    const db = this.databaseService.sql;
     if (expectedReconciliationAt !== undefined) {
-      db.prepare(
+      await db.prepare(
         `UPDATE objeto_privado
          SET estado = 'ELIMINADO'
          WHERE id = ?
@@ -470,26 +486,26 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
       ).run(objectId, expectedReconciliationAt);
       return;
     }
-    db.prepare(
+    await db.prepare(
       `UPDATE objeto_privado
        SET estado = 'ELIMINADO'
        WHERE id = ? AND estado = 'PENDIENTE'`,
     ).run(objectId);
   }
 
-  confirmExamWithJob(
+  async confirmExamWithJob(
     input: ConfirmExamWithJobInput,
-  ): ConfirmExamWithJobResult {
-    const db = this.databaseService.getConnection();
+  ): Promise<ConfirmExamWithJobResult> {
+    const db = this.databaseService.sql;
     try {
-      return runImmediateTransaction(db, (): ConfirmExamWithJobResult => {
-        const existingOwner = db
+      return await db.transaction(async (): Promise<ConfirmExamWithJobResult> => {
+        const existingOwner = await db
           .prepare(
             'SELECT 1 FROM paralelo WHERE id = ? AND docente_id = ? LIMIT 1',
           )
           .get(input.sectionId, input.teacherId);
         if (!existingOwner) {
-          scheduleUnconfirmedObjectCleanupTx(
+          await scheduleUnconfirmedObjectCleanupTx(
             db,
             input.statementObjectId,
             input.nowIso,
@@ -497,12 +513,12 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           return { result: 'NO_ENCONTRADO' };
         }
 
-        const existingKey = db
+        const existingKey = (await db
           .prepare(
             `SELECT
                ci.huella_solicitud,
                ex.id,
-               ex.elemento_id,
+               ee.elemento_id,
                ex.titulo,
                ex.puntaje_maximo,
                ex.estado_referencia,
@@ -511,7 +527,12 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                ex.incidencia_reintentable,
                ex.actualizado_en
              FROM clave_idempotencia ci
-             INNER JOIN examen ex ON ex.id = ci.recurso_id
+             INNER JOIN examen ex ON ex.id = ci.examen_id
+             INNER JOIN (
+               SELECT DISTINCT ON (examen_id) examen_id, elemento_id
+               FROM examen_elemento
+               ORDER BY examen_id, elemento_id
+             ) ee ON ee.examen_id = ex.id
              WHERE ci.docente_id = ?
                AND ci.tipo_operacion = ?
                AND ci.clave = ?
@@ -521,10 +542,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
             input.teacherId,
             EXAM_IDEMPOTENCY_OPERATION,
             input.idempotencyKey,
-          ) as (ExamRow & { huella_solicitud: string }) | undefined;
+          )) as (ExamRow & { huella_solicitud: string }) | undefined;
 
         if (existingKey) {
-          scheduleUnconfirmedObjectCleanupTx(
+          await scheduleUnconfirmedObjectCleanupTx(
             db,
             input.statementObjectId,
             input.nowIso,
@@ -538,13 +559,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           return { result: 'CLAVE_REUTILIZADA' };
         }
 
-        const itemOk = db
+        const itemOk = await db
           .prepare(
             'SELECT 1 FROM elemento_competencia WHERE id = ? AND paralelo_id = ? LIMIT 1',
           )
           .get(input.itemId, input.sectionId);
         if (!itemOk) {
-          scheduleUnconfirmedObjectCleanupTx(
+          await scheduleUnconfirmedObjectCleanupTx(
             db,
             input.statementObjectId,
             input.nowIso,
@@ -552,7 +573,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           return { result: 'NO_ENCONTRADO' };
         }
 
-        const updatedObject = db
+        const updatedObject = await db
           .prepare(
             `UPDATE objeto_privado
              SET estado = 'CONFIRMADO', confirmado_en = ?
@@ -560,7 +581,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           )
           .run(input.nowIso, input.statementObjectId);
         if (updatedObject.changes !== 1) {
-          scheduleUnconfirmedObjectCleanupTx(
+          await scheduleUnconfirmedObjectCleanupTx(
             db,
             input.statementObjectId,
             input.nowIso,
@@ -568,11 +589,11 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           return { result: 'OBJETO_EXPIRADO' };
         }
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO examen (
              id,
              paralelo_id,
-             elemento_id,
+             tipo,
              objeto_enunciado_id,
              titulo,
              puntaje_maximo,
@@ -582,11 +603,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
              incidencia_reintentable,
              creado_en,
              actualizado_en
-           ) VALUES (?, ?, ?, ?, ?, ?, 'EN_COLA', NULL, NULL, 0, ?, ?)`,
+           ) VALUES (?, ?, 'REGULAR', ?, ?, ?, 'EN_COLA', NULL, NULL, FALSE, ?, ?)`,
         ).run(
           input.examId,
           input.sectionId,
-          input.itemId,
           input.statementObjectId,
           input.title,
           input.maximumScore,
@@ -594,13 +614,18 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           input.nowIso,
         );
 
-        db.prepare(
+        await db.prepare(
+          `INSERT INTO examen_elemento (paralelo_id, examen_id, elemento_id)
+           VALUES (?, ?, ?)`,
+        ).run(input.sectionId, input.examId, input.itemId);
+
+        await db.prepare(
           `INSERT INTO clave_idempotencia (
              docente_id,
              tipo_operacion,
              clave,
              huella_solicitud,
-             recurso_id,
+             examen_id,
              creado_en
            ) VALUES (?, ?, ?, ?, ?, ?)`,
         ).run(
@@ -612,11 +637,11 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           input.nowIso,
         );
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO trabajo_cola (
              id,
              tipo,
-             recurso_id,
+             examen_id,
              estado,
              intentos,
              max_intentos,
@@ -650,7 +675,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         };
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new ExamDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -659,20 +684,20 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     }
   }
 
-  requestRetryReference(
+  async requestRetryReference(
     teacherId: string,
     sectionId: string,
     examId: string,
     nowIso: string,
-  ): RequestRetryResult {
-    const db = this.databaseService.getConnection();
+  ): Promise<RequestRetryResult> {
+    const db = this.databaseService.sql;
     try {
-      return runImmediateTransaction(db, (): RequestRetryResult => {
-        const row = db
+      return await db.transaction(async (): Promise<RequestRetryResult> => {
+        const row = (await db
           .prepare(
             `SELECT
                ex.id,
-               ex.elemento_id,
+               ee.elemento_id,
                ex.titulo,
                ex.puntaje_maximo,
                ex.estado_referencia,
@@ -685,8 +710,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                tc.max_intentos AS trabajo_max_intentos
              FROM examen ex
              INNER JOIN paralelo p ON p.id = ex.paralelo_id
+             INNER JOIN (
+               SELECT DISTINCT ON (examen_id) examen_id, elemento_id
+               FROM examen_elemento
+               ORDER BY examen_id, elemento_id
+             ) ee ON ee.examen_id = ex.id
              LEFT JOIN trabajo_cola tc
-               ON tc.recurso_id = ex.id AND tc.tipo = ?
+               ON tc.examen_id = ex.id AND tc.tipo = ?
              WHERE ex.id = ? AND ex.paralelo_id = ? AND p.docente_id = ?
              LIMIT 1`,
           )
@@ -695,7 +725,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
             examId,
             sectionId,
             teacherId,
-          ) as
+          )) as
           | (ExamRow & {
               trabajo_id: string | null;
               trabajo_intentos: number | null;
@@ -719,7 +749,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
 
         const canRetry =
           row.estado_referencia === 'FALLIDA' &&
-          row.incidencia_reintentable === 1 &&
+          row.incidencia_reintentable &&
           row.trabajo_id !== null &&
           row.trabajo_intentos !== null &&
           row.trabajo_max_intentos !== null &&
@@ -729,7 +759,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           return { result: 'REINTENTO_NO_DISPONIBLE' };
         }
 
-        db.prepare(
+        await db.prepare(
           `UPDATE trabajo_cola
            SET estado = 'EN_COLA',
                lease_token = NULL,
@@ -739,12 +769,12 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
            WHERE id = ? AND estado = 'FALLIDO'`,
         ).run(nowIso, nowIso, row.trabajo_id);
 
-        db.prepare(
+        await db.prepare(
           `UPDATE examen
            SET estado_referencia = 'EN_COLA',
                incidencia_codigo = NULL,
                incidencia_mensaje = NULL,
-               incidencia_reintentable = 0,
+               incidencia_reintentable = FALSE,
                actualizado_en = ?
            WHERE id = ?`,
         ).run(nowIso, examId);
@@ -762,7 +792,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         };
       });
     } catch (error) {
-      if (isSqliteBusyError(error)) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
         throw new ExamDependencyUnavailableError(
           'La base de datos esta temporalmente ocupada. Intente nuevamente.',
         );
@@ -771,18 +801,16 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     }
   }
 
-  claimNextReferenceJob(
+  async claimNextReferenceJob(
     nowIso: string,
     leaseSeconds: number,
-  ): ClaimedReferenceJob | null {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(
-      db,
-      (): ClaimedReferenceJob | null => {
+  ): Promise<ClaimedReferenceJob | null> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<ClaimedReferenceJob | null> => {
         for (;;) {
-          const candidate = db
+          const candidate = (await db
             .prepare(
-              `SELECT id, recurso_id, estado, intentos, max_intentos
+              `SELECT id, examen_id, estado, intentos, max_intentos
                FROM trabajo_cola
                WHERE tipo = ?
                  AND (
@@ -790,9 +818,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                    OR (estado = 'PROCESANDO' AND lease_expira_en IS NOT NULL AND lease_expira_en <= ?)
                  )
                ORDER BY disponible_en ASC, creado_en ASC
+               FOR UPDATE SKIP LOCKED
                LIMIT 1`,
             )
-            .get(EXAM_REFERENCE_JOB_TYPE, nowIso, nowIso) as
+            .get(EXAM_REFERENCE_JOB_TYPE, nowIso, nowIso)) as
             | JobCandidateRow
             | undefined;
 
@@ -801,7 +830,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           }
 
           if (candidate.intentos >= candidate.max_intentos) {
-            db.prepare(
+            await db.prepare(
               `UPDATE trabajo_cola
                SET estado = 'FALLIDO',
                    lease_token = NULL,
@@ -811,19 +840,19 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                WHERE id = ?`,
             ).run(nowIso, candidate.id);
 
-            const updatedExam = db.prepare(
+            const updatedExam = await db.prepare(
               `UPDATE examen
                SET estado_referencia = 'FALLIDA',
                    incidencia_codigo = 'DEPENDENCIA_TEMPORAL',
                    incidencia_mensaje = 'Se agoto el limite de intentos para generar la solucion de referencia.',
-                   incidencia_reintentable = 0,
+                   incidencia_reintentable = FALSE,
                    actualizado_en = ?
                WHERE id = ? AND estado_referencia != 'LISTA'`,
-            ).run(nowIso, candidate.recurso_id);
+            ).run(nowIso, candidate.examen_id);
 
             if (updatedExam.changes === 1) {
-              resumeBookletsForReference(
-                db, candidate.recurso_id, 'FALLIDA', nowIso,
+              await resumeBookletsForReference(
+                db, candidate.examen_id, 'FALLIDA', nowIso,
               );
             }
             continue;
@@ -832,7 +861,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
           const leaseToken = randomUUID();
           const leaseExpiresAt = addSecondsIso(nowIso, leaseSeconds);
 
-          const claimed = db
+          const claimed = (await db
             .prepare(
               `UPDATE trabajo_cola
                SET estado = 'PROCESANDO',
@@ -845,7 +874,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                    (estado = 'EN_COLA' AND disponible_en <= ?)
                    OR (estado = 'PROCESANDO' AND lease_expira_en IS NOT NULL AND lease_expira_en <= ?)
                  )
-               RETURNING id, recurso_id, intentos, max_intentos, lease_token`,
+               RETURNING id, examen_id, intentos, max_intentos, lease_token`,
             )
             .get(
               leaseToken,
@@ -854,10 +883,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
               candidate.id,
               nowIso,
               nowIso,
-            ) as
+            )) as
             | {
                 id: string;
-                recurso_id: string;
+                examen_id: string;
                 intentos: number;
                 max_intentos: number;
                 lease_token: string;
@@ -868,17 +897,17 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
             continue;
           }
 
-          db.prepare(
+          await db.prepare(
             `UPDATE examen
              SET estado_referencia = 'PROCESANDO',
                  incidencia_codigo = NULL,
                  incidencia_mensaje = NULL,
-                 incidencia_reintentable = 0,
+                 incidencia_reintentable = FALSE,
                  actualizado_en = ?
              WHERE id = ? AND estado_referencia != 'LISTA'`,
-          ).run(nowIso, claimed.recurso_id);
+          ).run(nowIso, claimed.examen_id);
 
-          const examData = db
+          const examData = (await db
             .prepare(
               `SELECT
                  ex.id AS examen_id,
@@ -892,7 +921,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
                WHERE ex.id = ?
                LIMIT 1`,
             )
-            .get(claimed.recurso_id) as
+            .get(claimed.examen_id)) as
             | {
                 examen_id: string;
                 objeto_enunciado_id: string;
@@ -924,15 +953,15 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     );
   }
 
-  renewJobLease(
+  async renewJobLease(
     jobId: string,
     leaseToken: string,
     leaseSeconds: number,
     nowIso: string,
-  ): boolean {
-    const db = this.databaseService.getConnection();
+  ): Promise<boolean> {
+    const db = this.databaseService.sql;
     const nextExpiry = addSecondsIso(nowIso, leaseSeconds);
-    const result = db
+    const result = await db
       .prepare(
         `UPDATE trabajo_cola
          SET lease_expira_en = ?, actualizado_en = ?
@@ -946,7 +975,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     return result.changes === 1;
   }
 
-  completeReferenceJob(input: {
+  async completeReferenceJob(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly examId: string;
@@ -956,10 +985,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     readonly modelo: string;
     readonly ejercicios: readonly ReferenceExercise[];
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'COMPLETADO',
@@ -979,59 +1008,57 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         return false;
       }
 
-      const existingRef = db
+      const existingRef = await db
         .prepare('SELECT 1 FROM referencia_examen WHERE examen_id = ? LIMIT 1')
         .get(input.examId);
       if (existingRef) {
         return false;
       }
 
-      db.prepare(
+      await db.prepare(
         `INSERT INTO referencia_examen (
            id,
            examen_id,
            objeto_enunciado_id,
-           enunciado_sha256,
            modelo,
            ejercicios_json,
            creado_en
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(
         input.referenceId,
         input.examId,
         input.statementObjectId,
-        input.statementSha256,
         input.modelo,
         JSON.stringify(input.ejercicios),
         input.nowIso,
       );
 
-      db.prepare(
+      await db.prepare(
         `UPDATE examen
          SET estado_referencia = 'LISTA',
              incidencia_codigo = NULL,
              incidencia_mensaje = NULL,
-             incidencia_reintentable = 0,
+             incidencia_reintentable = FALSE,
              actualizado_en = ?
          WHERE id = ?`,
       ).run(input.nowIso, input.examId);
 
-      resumeBookletsForReference(db, input.examId, 'LISTA', input.nowIso);
+      await resumeBookletsForReference(db, input.examId, 'LISTA', input.nowIso);
 
       return true;
     });
   }
 
-  markReferenceJobIncomplete(input: {
+  async markReferenceJobIncomplete(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly examId: string;
     readonly mensaje: string;
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'REQUIERE_REVISION',
@@ -1051,25 +1078,25 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         return false;
       }
 
-      const updatedExam = db.prepare(
+      const updatedExam = await db.prepare(
         `UPDATE examen
          SET estado_referencia = 'REQUIERE_REVISION',
              incidencia_codigo = 'REFERENCIA_INCOMPLETA',
              incidencia_mensaje = ?,
-             incidencia_reintentable = 0,
+             incidencia_reintentable = FALSE,
              actualizado_en = ?
          WHERE id = ? AND estado_referencia != 'LISTA'`,
       ).run(input.mensaje, input.nowIso, input.examId);
 
       if (updatedExam.changes === 1) {
-        resumeBookletsForReference(db, input.examId, 'REQUIERE_REVISION', input.nowIso);
+        await resumeBookletsForReference(db, input.examId, 'REQUIERE_REVISION', input.nowIso);
       }
 
       return true;
     });
   }
 
-  markReferenceJobFailed(input: {
+  async markReferenceJobFailed(input: {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly examId: string;
@@ -1078,10 +1105,10 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     readonly attempts: number;
     readonly maxAttempts: number;
     readonly nowIso: string;
-  }): boolean {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): boolean => {
-      const updatedJob = db
+  }): Promise<boolean> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<boolean> => {
+      const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola
            SET estado = 'FALLIDO',
@@ -1107,8 +1134,8 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         return false;
       }
 
-      const retryable = input.attempts < input.maxAttempts ? 1 : 0;
-      const updatedExam = db.prepare(
+      const retryable = input.attempts < input.maxAttempts;
+      const updatedExam = await db.prepare(
         `UPDATE examen
          SET estado_referencia = 'FALLIDA',
              incidencia_codigo = ?,
@@ -1124,8 +1151,8 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
         input.examId,
       );
 
-      if (updatedExam.changes === 1 && retryable === 0) {
-        resumeBookletsForReference(
+      if (updatedExam.changes === 1 && !retryable) {
+        await resumeBookletsForReference(
           db, input.examId, 'FALLIDA', input.nowIso,
         );
       }
@@ -1134,14 +1161,14 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
     });
   }
 
-  claimPendingObjectsForCleanup(
+  async claimPendingObjectsForCleanup(
     cutoffIso: string,
     nowIso: string,
     limit: number,
-  ): ReconcilablePendingObject[] {
-    const db = this.databaseService.getConnection();
-    return runImmediateTransaction(db, (): ReconcilablePendingObject[] => {
-      const candidates = db
+  ): Promise<ReconcilablePendingObject[]> {
+    const db = this.databaseService.sql;
+    return await db.transaction(async (): Promise<ReconcilablePendingObject[]> => {
+      const candidates = (await db
         .prepare(
           `SELECT op.id, op.clave_almacenamiento, op.reconciliacion_en
            FROM objeto_privado op
@@ -1162,10 +1189,13 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
              AND NOT EXISTS (
                SELECT 1 FROM cuadernillo_pagina cp WHERE cp.objeto_id = op.id
              )
+             AND NOT EXISTS (
+               SELECT 1 FROM informe_cuadernillo inf WHERE inf.objeto_id = op.id
+             )
            ORDER BY op.creado_en ASC
            LIMIT ?`,
         )
-        .all(nowIso, cutoffIso, cutoffIso, limit) as Array<{
+        .all(nowIso, cutoffIso, cutoffIso, limit)) as Array<{
         id: string;
         clave_almacenamiento: string;
         reconciliacion_en: string | null;
@@ -1183,7 +1213,7 @@ export class ExamsSqliteRepository implements ExamsRepositoryPort {
 
       const claimed: ReconcilablePendingObject[] = [];
       for (const row of candidates) {
-        const res = claimStmt.run(nowIso, row.id);
+        const res = await claimStmt.run(nowIso, row.id);
         if (res.changes === 1) {
           claimed.push({
             id: row.id,

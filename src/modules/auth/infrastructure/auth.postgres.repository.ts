@@ -3,10 +3,7 @@ import {
   ACCESS_ROLES,
   type AccessRole,
 } from '../../../common/constants/app.constants.js';
-import {
-  DatabaseService,
-  runImmediateTransaction,
-} from '../../../database/database.service.js';
+import { DatabaseService } from '../../../database/database.service.js';
 import type {
   ConfirmTeacherSignInInput,
   ConfirmTeacherSignInResult,
@@ -32,24 +29,23 @@ function isGoogleSubUniqueConstraintError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) {
     return false;
   }
-  const candidate = error as { code?: unknown; message?: unknown };
+  const candidate = error as { code?: unknown; constraint?: unknown };
   return (
-    candidate.code === 'SQLITE_CONSTRAINT_UNIQUE' &&
-    typeof candidate.message === 'string' &&
-    candidate.message.includes('persona.google_sub')
+    candidate.code === '23505' &&
+    candidate.constraint === 'persona_google_sub_key'
   );
 }
 
 @Injectable()
-export class AuthSqliteRepository implements IAuthRepository {
+export class AuthPostgresRepository implements IAuthRepository {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  createOAuthState(status: string, nonce: string, expiresAtIso: string): void {
-    const db = this.databaseService.getConnection();
+  async createOAuthState(status: string, nonce: string, expiresAtIso: string): Promise<void> {
+    const db = this.databaseService.sql;
     const nowIso = new Date().toISOString();
-    runImmediateTransaction(db, () => {
-      db.prepare('DELETE FROM oauth_estado WHERE expira_en <= ?').run(nowIso);
-      db.prepare(
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM oauth_estado WHERE expira_en <= ?').run(nowIso);
+      await db.prepare(
         `
         INSERT INTO oauth_estado (estado, nonce, creado_en, expira_en, consumido_en)
         VALUES (?, ?, ?, ?, NULL)
@@ -58,12 +54,12 @@ export class AuthSqliteRepository implements IAuthRepository {
     });
   }
 
-  consumeOAuthState(
+  async consumeOAuthState(
     status: string,
     nowIso: string,
-  ): { nonce: string } | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<{ nonce: string } | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `
         UPDATE oauth_estado
@@ -74,34 +70,34 @@ export class AuthSqliteRepository implements IAuthRepository {
         RETURNING nonce
         `,
       )
-      .get(nowIso, status, nowIso) as { nonce: string } | undefined;
+      .get(nowIso, status, nowIso)) as { nonce: string } | undefined;
 
     return row ? { nonce: row.nonce } : null;
   }
 
-  confirmTeacherSignIn(
+  async confirmTeacherSignIn(
     input: ConfirmTeacherSignInInput,
-  ): ConfirmTeacherSignInResult {
-    const db = this.databaseService.getConnection();
+  ): Promise<ConfirmTeacherSignInResult> {
+    const db = this.databaseService.sql;
 
-    return runImmediateTransaction(db, (): ConfirmTeacherSignInResult => {
-        const person = db
+    return await db.transaction(async (): Promise<ConfirmTeacherSignInResult> => {
+        const person = (await db
           .prepare(
             `
             SELECT id, correo_universitario, nombre_completo, perfil_acceso, google_sub
             FROM persona
-            WHERE correo_universitario = ?
+            WHERE lower(correo_universitario) = lower(?)
             LIMIT 1
             `,
           )
-          .get(input.universityEmail) as PersonRow | undefined;
+          .get(input.universityEmail)) as PersonRow | undefined;
 
         if (!person || person.perfil_acceso !== ACCESS_ROLES.DOCENTE) {
           return { ok: false, reason: 'teacher_authorization_missing' };
         }
 
         if (person.google_sub === null) {
-          const existingOwner = db
+          const existingOwner = (await db
             .prepare(
               `
               SELECT id
@@ -110,14 +106,14 @@ export class AuthSqliteRepository implements IAuthRepository {
               LIMIT 1
               `,
             )
-            .get(input.googleSub) as { id: string } | undefined;
+            .get(input.googleSub)) as { id: string } | undefined;
 
           if (existingOwner && existingOwner.id !== person.id) {
             return { ok: false, reason: 'identity_subject_mismatch' };
           }
 
           try {
-            const bindResult = db
+            const bindResult = await db
               .prepare(
                 `
                 UPDATE persona
@@ -141,7 +137,7 @@ export class AuthSqliteRepository implements IAuthRepository {
         }
 
         if (input.existingSessionTokenHash) {
-          db.prepare(
+          await db.prepare(
             `
             UPDATE sesion
             SET revocada_en = ?
@@ -150,7 +146,7 @@ export class AuthSqliteRepository implements IAuthRepository {
           ).run(input.nowIso, input.existingSessionTokenHash);
         }
 
-        db.prepare(
+        await db.prepare(
           `
           INSERT INTO sesion (id, token_hash, docente_id, creada_en, expira_en, revocada_en)
           VALUES (?, ?, ?, ?, ?, NULL)
@@ -168,12 +164,12 @@ export class AuthSqliteRepository implements IAuthRepository {
     );
   }
 
-  findActiveSessionByTokenHash(
+  async findActiveSessionByTokenHash(
     tokenHash: string,
     nowIso: string,
-  ): ActiveSessionRecord | null {
-    const db = this.databaseService.getConnection();
-    const row = db
+  ): Promise<ActiveSessionRecord | null> {
+    const db = this.databaseService.sql;
+    const row = (await db
       .prepare(
         `
         SELECT
@@ -189,7 +185,7 @@ export class AuthSqliteRepository implements IAuthRepository {
         LIMIT 1
         `,
       )
-      .get(tokenHash, nowIso, ACCESS_ROLES.DOCENTE) as
+      .get(tokenHash, nowIso, ACCESS_ROLES.DOCENTE)) as
       | ActiveSessionRow
       | undefined;
 
@@ -204,9 +200,9 @@ export class AuthSqliteRepository implements IAuthRepository {
     };
   }
 
-  revokeSessionByTokenHash(tokenHash: string, nowIso: string): boolean {
-    const db = this.databaseService.getConnection();
-    const result = db
+  async revokeSessionByTokenHash(tokenHash: string, nowIso: string): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const result = await db
       .prepare(
         `
         UPDATE sesion

@@ -7,7 +7,6 @@ import {
 import { normalizeComparisonKey } from '../../../common/validation/academic-normalization.js';
 import {
   DatabaseService,
-  runImmediateTransaction,
 } from '../../../database/database.service.js';
 import type {
   CreateSectionRepoInput,
@@ -29,7 +28,7 @@ import type { SectionView } from '../application/types/section-view.js';
 interface TermRow {
   id: string;
   periodo: string;
-  vigente?: number;
+  vigente?: boolean;
 }
 
 interface SubjectExistingRow {
@@ -87,47 +86,47 @@ function comparePeriodDesc(a: string, b: string): number {
 }
 
 @Injectable()
-export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
+export class AcademicSetupPostgresRepository implements IAcademicSetupRepository {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  listTerms(): CatalogTerm[] {
-    const db = this.databaseService.getConnection();
-    const rows = db
+  async listTerms(): Promise<CatalogTerm[]> {
+    const db = this.databaseService.sql;
+    const rows = (await db
       .prepare('SELECT id, periodo, vigente FROM semestre')
-      .all() as Array<{ id: string; periodo: string; vigente: number }>;
+      .all()) as Array<{ id: string; periodo: string; vigente: boolean }>;
 
     return rows
       .slice()
       .sort((a, b) => {
         if (a.vigente !== b.vigente) {
-          return b.vigente - a.vigente;
+          return Number(b.vigente) - Number(a.vigente);
         }
         return comparePeriodDesc(a.periodo, b.periodo);
       })
       .map((row) => ({
         id: row.id,
         periodo: row.periodo,
-        vigente: row.vigente === 1,
+        vigente: Boolean(row.vigente),
       }));
   }
 
-  getOrCreateSection(input: CreateSectionRepoInput): SectionView {
-    const db = this.databaseService.getConnection();
+  async getOrCreateSection(input: CreateSectionRepoInput): Promise<SectionView> {
+    const db = this.databaseService.sql;
 
-    return runImmediateTransaction(db, () => {
-      const term = db
+    return await db.transaction(async () => {
+      const term = (await db
         .prepare('SELECT id, periodo FROM semestre WHERE id = ? LIMIT 1')
-        .get(input.termId) as TermRow | undefined;
+        .get(input.termId)) as TermRow | undefined;
 
       if (!term) {
         throw new AcademicResourceNotFoundError('Semestre no encontrado.');
       }
 
-      const existingSubject = db
+      const existingSubject = (await db
         .prepare(
           'SELECT id, codigo, nombre FROM materia WHERE codigo_norm = ? LIMIT 1',
         )
-        .get(input.subjectCodeNorm) as SubjectExistingRow | undefined;
+        .get(input.subjectCodeNorm)) as SubjectExistingRow | undefined;
 
       let subjectId: string;
       let subjectCode: string;
@@ -147,12 +146,12 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         subjectId = randomUUID();
         subjectCode = input.subjectCodeNorm;
         subjectName = input.cleanSubjectName;
-        db.prepare(
+        await db.prepare(
           'INSERT INTO materia (id, codigo, nombre, codigo_norm) VALUES (?, ?, ?, ?)',
         ).run(subjectId, subjectCode, subjectName, input.subjectCodeNorm);
       }
 
-      const existingSection = db
+      const existingSection = (await db
         .prepare(
           `
           SELECT id, docente_id, designacion
@@ -161,7 +160,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
           LIMIT 1
           `,
         )
-        .get(subjectId, term.id, input.designationNorm) as
+        .get(subjectId, term.id, input.designationNorm)) as
         | SectionExistingRow
         | undefined;
 
@@ -177,7 +176,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
       } else {
         sectionId = randomUUID();
         sectionDesignation = input.cleanDesignation;
-        db.prepare(
+        await db.prepare(
           `
           INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
           VALUES (?, ?, ?, ?, ?, ?)
@@ -206,28 +205,28 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
     });
   }
 
-  verifySectionOwnership(teacherId: string, sectionId: string): boolean {
-    const db = this.databaseService.getConnection();
-    const found = db
+  async verifySectionOwnership(teacherId: string, sectionId: string): Promise<boolean> {
+    const db = this.databaseService.sql;
+    const found = await db
       .prepare('SELECT 1 FROM paralelo WHERE id = ? AND docente_id = ? LIMIT 1')
       .get(sectionId, teacherId);
     return found !== undefined;
   }
 
-  private assertSectionOwnership(
+  private async assertSectionOwnership(
     teacherId: string,
     sectionId: string,
-  ): void {
-    if (!this.verifySectionOwnership(teacherId, sectionId)) {
+  ): Promise<void> {
+    if (!(await this.verifySectionOwnership(teacherId, sectionId))) {
       throw new AcademicResourceNotFoundError('Paralelo no encontrado.');
     }
   }
 
-  listItems(teacherId: string, sectionId: string): CompetencyItemView[] {
-    this.assertSectionOwnership(teacherId, sectionId);
+  async listItems(teacherId: string, sectionId: string): Promise<CompetencyItemView[]> {
+    await this.assertSectionOwnership(teacherId, sectionId);
 
-    const db = this.databaseService.getConnection();
-    const rows = db
+    const db = this.databaseService.sql;
+    const rows = (await db
       .prepare(
         `
         SELECT id, nombre
@@ -236,7 +235,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         ORDER BY creado_en ASC, nombre_norm ASC
         `,
       )
-      .all(sectionId) as ItemRow[];
+      .all(sectionId)) as ItemRow[];
 
     return rows.map((row) => ({
       id: row.id,
@@ -244,19 +243,20 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
     }));
   }
 
-  getOrCreateCompetencyItem(
+  async getOrCreateCompetencyItem(
     teacherId: string,
     sectionId: string,
     cleanName: string,
     nameNorm: string,
     maxItems: number,
-  ): CompetencyItemView {
-    const db = this.databaseService.getConnection();
+  ): Promise<CompetencyItemView> {
+    const db = this.databaseService.sql;
 
-    return runImmediateTransaction(db, () => {
-      this.assertSectionOwnership(teacherId, sectionId);
+    return await db.transaction(async () => {
+      await this.assertSectionOwnership(teacherId, sectionId);
+      await db.prepare('SELECT id FROM paralelo WHERE id = ? FOR UPDATE').get(sectionId);
 
-      const existing = db
+      const existing = (await db
         .prepare(
           `
           SELECT id, nombre
@@ -265,7 +265,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
           LIMIT 1
           `,
         )
-        .get(sectionId, nameNorm) as ItemRow | undefined;
+        .get(sectionId, nameNorm)) as ItemRow | undefined;
 
       if (existing) {
         return {
@@ -274,11 +274,11 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         };
       }
 
-      const countRow = db
+      const countRow = (await db
         .prepare(
           'SELECT COUNT(*) AS total FROM elemento_competencia WHERE paralelo_id = ?',
         )
-        .get(sectionId) as { total: number };
+        .get(sectionId)) as { total: number };
       if (countRow.total >= maxItems) {
         throw new AcademicConflictError(
           `Un paralelo admite como maximo ${maxItems} elementos de competencia.`,
@@ -286,7 +286,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
       }
 
       const id = randomUUID();
-      db.prepare(
+      await db.prepare(
         `
         INSERT INTO elemento_competencia (id, paralelo_id, nombre, nombre_norm, creado_en)
         VALUES (?, ?, ?, ?, ?)
@@ -300,15 +300,15 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
     });
   }
 
-  deleteItem(
+  async deleteItem(
     teacherId: string,
     sectionId: string,
     itemId: string,
-  ): void {
-    const db = this.databaseService.getConnection();
+  ): Promise<void> {
+    const db = this.databaseService.sql;
 
-    runImmediateTransaction(db, () => {
-      const owned = db
+    await db.transaction(async () => {
+      const owned = await db
         .prepare(
           `
           SELECT e.id
@@ -326,8 +326,8 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         );
       }
 
-      const hasExam = db
-        .prepare('SELECT 1 FROM examen WHERE elemento_id = ? LIMIT 1')
+      const hasExam = await db
+        .prepare('SELECT 1 FROM examen_elemento WHERE elemento_id = ? LIMIT 1')
         .get(itemId);
 
       if (hasExam) {
@@ -336,17 +336,17 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         );
       }
 
-      db.prepare(
+      await db.prepare(
         'DELETE FROM elemento_competencia WHERE id = ? AND paralelo_id = ?',
       ).run(itemId, sectionId);
     });
   }
 
-  listRoster(teacherId: string, sectionId: string): EnrollmentView[] {
-    this.assertSectionOwnership(teacherId, sectionId);
+  async listRoster(teacherId: string, sectionId: string): Promise<EnrollmentView[]> {
+    await this.assertSectionOwnership(teacherId, sectionId);
 
-    const db = this.databaseService.getConnection();
-    const rows = db
+    const db = this.databaseService.sql;
+    const rows = (await db
       .prepare(
         `
         SELECT
@@ -356,10 +356,10 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
         FROM inscripcion i
         INNER JOIN persona p ON p.id = i.persona_id
         WHERE i.paralelo_id = ?
-        ORDER BY p.nombre_completo COLLATE NOCASE ASC, p.correo_universitario COLLATE NOCASE ASC
+        ORDER BY lower(p.nombre_completo) ASC, lower(p.correo_universitario) ASC
         `,
       )
-      .all(sectionId) as EnrollmentRow[];
+      .all(sectionId)) as EnrollmentRow[];
 
     return rows.map((row) => ({
       id: row.id,
@@ -368,22 +368,23 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
     }));
   }
 
-  applyImportRoster(
+  async applyImportRoster(
     teacherId: string,
     sectionId: string,
     validRows: readonly ValidatedRosterRow[],
     previousErrors: readonly RosterRowError[],
-  ): RosterImportOutcome {
-    const db = this.databaseService.getConnection();
+  ): Promise<RosterImportOutcome> {
+    const db = this.databaseService.sql;
 
-    return runImmediateTransaction(db, () => {
-      this.assertSectionOwnership(teacherId, sectionId);
+    return await db.transaction(async () => {
+      await this.assertSectionOwnership(teacherId, sectionId);
+      await db.prepare('SELECT id FROM paralelo WHERE id = ? FOR UPDATE').get(sectionId);
 
       const findPersonByEmail = db.prepare(
         `
         SELECT id, nombre_completo, perfil_acceso
         FROM persona
-        WHERE correo_universitario = ? COLLATE NOCASE
+        WHERE lower(correo_universitario) = lower(?)
         LIMIT 1
         `,
       );
@@ -392,7 +393,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
       const resolvedPeople = new Map<string, PersonByEmailRow | null>();
 
       for (const row of validRows) {
-        const person = findPersonByEmail.get(row.emailNorm) as
+        const person = (await findPersonByEmail.get(row.emailNorm)) as
           | PersonByEmailRow
           | undefined;
         if (!person) {
@@ -445,7 +446,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
           personId = existingPerson.id;
         } else {
           personId = randomUUID();
-          insertPerson.run(
+          await insertPerson.run(
             personId,
             row.emailNorm,
             row.cleanName,
@@ -454,7 +455,7 @@ export class AcademicSetupSqliteRepository implements IAcademicSetupRepository {
           );
         }
 
-        const insertResult = insertEnrollment.run(
+        const insertResult = await insertEnrollment.run(
           randomUUID(),
           sectionId,
           personId,

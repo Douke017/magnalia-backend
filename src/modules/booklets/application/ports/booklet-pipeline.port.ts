@@ -84,33 +84,33 @@ export interface BookletReportStorage {
 }
 
 export interface BookletPipelineRepository {
-  pendingPages(bookletId: string): number[];
+  pendingPages(bookletId: string): Promise<number[]>;
   saveCheckpoint(
     lease: ClaimedBookletJob,
     page: number,
     result: PageTranscription,
     nowIso: string,
-  ): boolean;
-  getTranscription(bookletId: string): TranscribedStep[];
-  getInput(bookletId: string): {
+  ): Promise<boolean>;
+  getTranscription(bookletId: string): Promise<TranscribedStep[]>;
+  getInput(bookletId: string): Promise<{
     referenceId: string;
     completePages: boolean;
     referenceEntries: readonly ReferenceEntry[];
     report: GenerateReportPdfInput;
-  };
+  }>;
   finalizeComparison(
     lease: ClaimedBookletJob,
     referenceId: string,
     result: ScoredComparisonResult,
     uncertainReading: boolean,
     nowIso: string,
-  ): boolean;
+  ): Promise<boolean>;
   finalizeReport(
     lease: ClaimedBookletJob,
     objectId: string,
     uncertainReading: boolean,
     nowIso: string,
-  ): boolean;
+  ): Promise<boolean>;
 }
 
 export class InvalidBookletResultError extends Error {}

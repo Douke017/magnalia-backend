@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { ReportStorageService } from '../reports/application/report-storage.service.js';
 import { ReportsModule } from '../reports/reports.module.js';
-import { confirmBookletReport } from '../reports/infrastructure/reports.sqlite.repository.js';
+import { confirmBookletReport } from '../reports/infrastructure/reports.postgres.repository.js';
 import { BookletPipelineService } from './application/booklet-pipeline.service.js';
 import {
   BOOKLET_COMPARATOR,
@@ -11,16 +11,16 @@ import {
   BOOKLET_TRANSCRIBER,
 } from './application/ports/booklet-pipeline.port.js';
 import {
-  BookletPipelineSqliteRepository,
+  BookletPipelinePostgresRepository,
   CONFIRM_BOOKLET_REPORT_OBJECT,
-} from './infrastructure/booklet-pipeline.sqlite.repository.js';
+} from './infrastructure/booklet-pipeline.postgres.repository.js';
 import { GeminiBookletEvaluatorAdapter } from './infrastructure/gemini-booklet-evaluator.adapter.js';
 import { GeminiTranscriberAdapter } from './infrastructure/gemini-transcriber.adapter.js';
 import { BookletsService } from './application/booklets.service.js';
 import { BookletsWorkerService } from './application/booklets-worker.service.js';
 import { BOOKLET_STAGE_EXECUTOR_PORT } from './application/ports/booklet-stage-executor.port.js';
 import { BOOKLETS_REPOSITORY_PORT } from './application/ports/booklets-repository.port.js';
-import { BookletsSqliteRepository } from './infrastructure/booklets.sqlite.repository.js';
+import { BookletsPostgresRepository } from './infrastructure/booklets.postgres.repository.js';
 import { BookletsController } from './presentation/booklets.controller.js';
 
 @Module({
@@ -34,7 +34,7 @@ import { BookletsController } from './presentation/booklets.controller.js';
     { provide: BOOKLET_COMPARATOR, useClass: GeminiBookletEvaluatorAdapter },
     {
       provide: BOOKLET_PIPELINE_REPOSITORY,
-      useClass: BookletPipelineSqliteRepository,
+      useClass: BookletPipelinePostgresRepository,
     },
     {
       provide: BOOKLET_REPORT_STORAGE,
@@ -46,7 +46,7 @@ import { BookletsController } from './presentation/booklets.controller.js';
     },
     {
       provide: BOOKLETS_REPOSITORY_PORT,
-      useClass: BookletsSqliteRepository,
+      useClass: BookletsPostgresRepository,
     },
     {
       provide: BOOKLET_STAGE_EXECUTOR_PORT,

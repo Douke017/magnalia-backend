@@ -12,14 +12,14 @@ export class SectionsService {
     private readonly sectionsRepository: ISectionsRepository,
   ) {}
 
-  listAssignments(teacherId: string): SectionView[] {
-    return this.sectionsRepository.listByTeacher(teacherId);
+  async listAssignments(teacherId: string): Promise<SectionView[]> {
+    return await this.sectionsRepository.listByTeacher(teacherId);
   }
 
-  getDetail(
+  async getDetail(
     teacherId: string,
     sectionId: string,
-  ): SectionView | null {
-    return this.sectionsRepository.findByTeacherAndId(teacherId, sectionId);
+  ): Promise<SectionView | null> {
+    return await this.sectionsRepository.findByTeacherAndId(teacherId, sectionId);
   }
 }

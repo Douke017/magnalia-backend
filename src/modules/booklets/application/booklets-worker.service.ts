@@ -59,7 +59,7 @@ export class BookletsWorkerService {
       return { processed: false };
     }
 
-    const claimed = this.repository.claimNextBookletJob(
+    const claimed = await this.repository.claimNextBookletJob(
       now.toISOString(),
       this.config.workerLeaseSeconds,
       usePipeline,
@@ -73,9 +73,12 @@ export class BookletsWorkerService {
       Math.floor((this.config.workerLeaseSeconds * 1000) / 3),
     );
     let leaseLost = false;
-    const heartbeatTimer = setInterval(() => {
+    let renewingLease = false;
+    const heartbeatTimer = setInterval(async () => {
+      if (renewingLease) return;
+      renewingLease = true;
       try {
-        const renewed = this.repository.renewBookletJobLease(
+        const renewed = await this.repository.renewBookletJobLease(
           claimed.jobId,
           claimed.leaseToken,
           this.config.workerLeaseSeconds,
@@ -86,7 +89,9 @@ export class BookletsWorkerService {
           clearInterval(heartbeatTimer);
         }
       } catch {
-        // Retry on the next heartbeat if SQLite is busy.
+        // Retry on the next heartbeat if the database is temporarily unavailable.
+      } finally {
+        renewingLease = false;
       }
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
@@ -133,7 +138,7 @@ export class BookletsWorkerService {
       const finishIso = new Date().toISOString();
 
       if (stageResult.result === 'transcription_ready') {
-        const applied = this.repository.finalizeBookletTranscription({
+        const applied = await this.repository.finalizeBookletTranscription({
           jobId: claimed.jobId,
           leaseToken: claimed.leaseToken,
           bookletId: claimed.bookletId,
@@ -151,7 +156,7 @@ export class BookletsWorkerService {
 
       if (stageResult.result === 'REQUIERE_REVISION') {
         const applied =
-          this.repository.markBookletJobForReview({
+          await this.repository.markBookletJobForReview({
             jobId: claimed.jobId,
             leaseToken: claimed.leaseToken,
             bookletId: claimed.bookletId,
@@ -173,7 +178,7 @@ export class BookletsWorkerService {
         };
       }
 
-      const applied = this.repository.markBookletJobFailed({
+      const applied = await this.repository.markBookletJobFailed({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         bookletId: claimed.bookletId,
@@ -218,7 +223,7 @@ export class BookletsWorkerService {
               ? 'No fue posible leer una pagina original del cuadernillo desde almacenamiento.'
               : 'Ocurrio un fallo temporal al procesar el cuadernillo.';
 
-      const applied = this.repository.markBookletJobFailed({
+      const applied = await this.repository.markBookletJobFailed({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         bookletId: claimed.bookletId,
