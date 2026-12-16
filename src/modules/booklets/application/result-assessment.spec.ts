@@ -293,6 +293,38 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     expect(score([answer], [{ ...verdict, estado: 'INCORRECTO' }], false).total).toBe(0);
   });
 
+  it('distinguishes zero from pending for two exercises with the same page and step number', () => {
+    const second = { ...answer, ejercicio: '3b', latex: 'x=2' };
+    const input = {
+      ...baseInput,
+      maximum: 0.01,
+      reference: [
+        entry('3a', { resultadoEsperado: 'x=7', puntajeMaximo: 0.004 }),
+        entry('3b', { resultadoEsperado: 'x=9', puntajeMaximo: 0.006 }),
+      ],
+      transcription: [answer, second],
+      verdicts: [
+        { ...verdict, estado: 'INCORRECTO' },
+        { ...verdict, ejercicioId: 'id-3b', estado: 'INCONCLUSO', resultadoLeido: second.latex, evidencia: stepAnchor(second) },
+      ] satisfies ModelItemVerdict[],
+    };
+    const complete = assessBookletResults({ ...input, completePages: true });
+    expect(complete.total).toBe(0);
+    expect(complete.assessment.items).toMatchObject([
+      { estado: 'INCORRECTO', puntos: 0, evidencia: stepAnchor(answer) },
+      { estado: 'INCONCLUSO', puntos: 0, evidencia: stepAnchor(second) },
+    ]);
+    expect(complete.assessment.subtotal).toEqual({ puntos: 0, puntajeMaximo: 0.01 });
+
+    const incomplete = assessBookletResults({ ...input, completePages: false });
+    expect(incomplete.total).toBeNull();
+    expect(incomplete.assessment.items).toMatchObject([
+      { estado: 'INCORRECTO', puntos: 0 },
+      { estado: 'PENDIENTE', puntos: null },
+    ]);
+    expect(incomplete.assessment.subtotal).toEqual({ puntos: 0, puntajeMaximo: 0.004 });
+  });
+
   it.each([[2, 6, 5, null], [2, 6, null, null], [0.1, 0.2, 0.3, 0.3], [0.004, 0.006, 0.01, 0.01]])(
     'emits a total only when the exact sum of %s and %s matches the explicit scale %s',
     (a, b, maximum, total) => {

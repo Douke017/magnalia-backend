@@ -3,7 +3,7 @@ import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common
 import { Inject, Injectable } from '@nestjs/common';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
-import { parentExerciseKeys } from '../../exams/application/reference-identity.js';
+import { parentExerciseKeys } from '../../exams/domain/reference-exercises.js';
 import {
   InvalidBookletResultError,
   type BookletComparator,

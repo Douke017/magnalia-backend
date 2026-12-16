@@ -246,7 +246,8 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
         vigente: { id: nextTerm, periodo: '2-2026' },
       });
 
-      expect((await agent.get(path).expect(200)).body).toMatchObject({
+      const evaluated = (await agent.get(path).expect(200)).body;
+      expect(evaluated).toMatchObject({
         estado: 'LISTO',
         puntajeEstimado: 2,
         informeDisponible: true,
@@ -286,6 +287,55 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
         )
         .all(bookletId);
       expect(scoredItems).toEqual([{ ejercicio: '1', estado: 'CORRECTO', puntos: 2 }]);
+
+      const comparedReference = sql.prepare<[string], { referencia_comparada_id: string }>(
+        'SELECT referencia_comparada_id FROM cuadernillo WHERE id = ?',
+      );
+      const originalExam = (await agent.get(examRoute).expect(200)).body;
+      const originalReferenceId = originalExam.referenciaVersion as string;
+      expect(originalReferenceId).toEqual(expect.any(String));
+      expect(await comparedReference.get(bookletId)).toEqual({
+        referencia_comparada_id: originalReferenceId,
+      });
+      expect(evaluated).toMatchObject({
+        referenciaComparada: { referenciaVersion: originalReferenceId, cuadernilloVersion: 1 },
+        valoracionPorResultado: { referenciaVersion: originalReferenceId, cuadernilloVersion: 1 },
+      });
+
+      const revisedSteps = [{ numero: 1, latex: 'x=3' }];
+      const revisedCriterion = { resultadoEsperado: 'x=3', puntajeMaximo: 2 };
+      const revisedExam = (
+        await agent.post(examRoute + '/referencia/confirmaciones')
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            ejercicioId: originalExam.referencia[0].ejercicioId,
+            referenciaVersionBase: originalReferenceId,
+            pasos: revisedSteps,
+            criterioResultado: revisedCriterion,
+          })
+          .expect(201)
+      ).body;
+      const revisedReferenceId = revisedExam.referenciaVersion as string;
+      expect(revisedReferenceId).toEqual(expect.any(String));
+      expect(revisedReferenceId).not.toBe(originalReferenceId);
+      expect((await agent.get(examRoute).expect(200)).body).toMatchObject({
+        referenciaVersion: revisedReferenceId,
+        referencia: [{ pasos: revisedSteps, criterioResultado: revisedCriterion }],
+      });
+      const currentReference = await sql.prepare<[string], { id: string }>(
+        'SELECT id FROM referencia_examen WHERE examen_id = ? AND vigente',
+      ).get(exam);
+      expect(currentReference).toEqual({ id: revisedReferenceId });
+      expect(await comparedReference.get(bookletId)).toEqual({
+        referencia_comparada_id: originalReferenceId,
+      });
+      const historical = (await agent.get(path).expect(200)).body;
+      expect(historical.referenciaComparada).toEqual(evaluated.referenciaComparada);
+      expect(historical.valoracionPorResultado).toEqual(evaluated.valoracionPorResultado);
+      expect(historical.observaciones).toEqual(evaluated.observaciones);
+      expect(historical.puntajeEstimado).toBe(2);
+      const historicalPdf = await agent.get(path + '/informe').expect(200);
+      expect(Buffer.from(historicalPdf.body)).toEqual(pdfBytes);
 
       // Verify DB-enforced integrity: XOR on objeto_privado, same-section FK on examen_elemento, and reference immutability.
       const pdfObj = await sql

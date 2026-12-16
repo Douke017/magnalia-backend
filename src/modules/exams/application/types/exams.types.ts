@@ -3,31 +3,20 @@ import type {
   ReferenceStatus,
 } from '../../../../common/constants/app.constants.js';
 import type { StatementMimeType } from '../../../../common/validation/file-magic.js';
+import type { ReferenceExercise } from '../../domain/reference-exercises.js';
+import type { ResultCriterion } from '../../domain/result-criterion.js';
+
+export type { ReferenceExercise, ReferenceStep } from '../../domain/reference-exercises.js';
+export type { ResultCriterion } from '../../domain/result-criterion.js';
 
 export const EXAM_IDEMPOTENCY_OPERATION = 'EXAMEN';
 export const EXAM_REFERENCE_JOB_TYPE = 'REFERENCIA_EXAMEN';
-
-export interface ReferenceStep {
-  readonly numero: number;
-  readonly latex: string;
-}
-
-export interface ReferenceExercise {
-  readonly ejercicio: string;
-  readonly pasos: readonly ReferenceStep[];
-  readonly criterioResultado?: ResultCriterion | null;
-}
 
 export interface ReferenceEntry extends ReferenceExercise {
   readonly ejercicioId: string;
   readonly claveEjercicio: string;
   readonly clavePadre: string | null;
   readonly criterioResultado: ResultCriterion | null;
-}
-
-export interface ResultCriterion {
-  readonly resultadoEsperado: string;
-  readonly puntajeMaximo: number | null;
 }
 
 export interface ProcessingIssue {

@@ -1,4 +1,9 @@
-import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
+import {
+  isReferenceExerciseLabel,
+  isReferenceStepContent,
+  isReferenceStepNumber,
+  stripGroupingCriteria,
+} from '../domain/reference-exercises.js';
 import { InvalidReferenceResultError } from './ports/reference-solver.port.js';
 import { parseProposedResultCriterion } from './result-criterion-parser.js';
 import type {
@@ -6,13 +11,7 @@ import type {
   ReferenceStep,
 } from './types/exams.types.js';
 
-const MAX_EXERCISE_LENGTH = 80;
-const MAX_LATEX_LENGTH = 9000;
 const MAX_ISSUE_MESSAGE_LENGTH = 240;
-
-function unicodeLength(value: string): number {
-  return Array.from(value).length;
-}
 
 export function sanitizeIssueMessage(
   raw: string | undefined,
@@ -52,8 +51,7 @@ export function validateReferenceExercises(
       );
     }
     const exercise = record['ejercicio'].trim();
-    const exerciseLen = unicodeLength(exercise);
-    if (exerciseLen < 1 || exerciseLen > MAX_EXERCISE_LENGTH) {
+    if (!isReferenceExerciseLabel(exercise)) {
       throw new InvalidReferenceResultError(
         'El identificador del ejercicio excede los limites permitidos.',
       );
@@ -84,9 +82,7 @@ export function validateReferenceExercises(
       const number = stepRecord['numero'];
       if (
         typeof number !== 'number' ||
-        !Number.isInteger(number) ||
-        number < 1 ||
-        seenNumbers.has(number)
+        !isReferenceStepNumber(number, seenNumbers)
       ) {
         throw new InvalidReferenceResultError(
           'Cada paso debe tener un numero entero positivo unico.',
@@ -100,8 +96,7 @@ export function validateReferenceExercises(
         );
       }
       const latex = stepRecord['latex'].trim();
-      const latexLen = unicodeLength(latex);
-      if (latexLen < 1 || latexLen > MAX_LATEX_LENGTH) {
+      if (!isReferenceStepContent(latex)) {
         throw new InvalidReferenceResultError(
           'El contenido LaTeX de un paso esta vacio o supera el maximo permitido.',
         );
@@ -125,21 +120,5 @@ export function validateReferenceExercises(
     );
   }
 
-  const parentKeys = new Set(
-    normalized.flatMap(({ ejercicio }) => {
-      const { parentKey } = exerciseIdentity(ejercicio);
-      return parentKey === null ? [] : [parentKey];
-    }),
-  );
-
-  return normalized.map((entry) => {
-    if (!entry.criterioResultado) {
-      return entry;
-    }
-    const { key } = exerciseIdentity(entry.ejercicio);
-    if (parentKeys.has(key)) {
-      return { ejercicio: entry.ejercicio, pasos: entry.pasos };
-    }
-    return entry;
-  });
+  return stripGroupingCriteria(normalized);
 }

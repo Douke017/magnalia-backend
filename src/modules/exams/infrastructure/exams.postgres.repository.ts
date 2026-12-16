@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { resumeBookletsForReference } from '../../booklets/infrastructure/resume-booklets.js';
 import { Injectable } from '@nestjs/common';
 import type { SqlConnection } from '../../../database/sql-connection.js';
-import { parentExerciseKeys, readReferenceEntries } from '../application/reference-identity.js';
+import { readReferenceEntries } from '../application/reference-identity.js';
+import { parentExerciseKeys } from '../domain/reference-exercises.js';
 import type {
   ProcessingIssueCode,
   ReferenceStatus,

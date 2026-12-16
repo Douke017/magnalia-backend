@@ -1,5 +1,5 @@
 import { exerciseIdentity, exerciseKeyInReference } from '../../../common/validation/exercise-identity.js';
-import type { TranscribedStep } from './types/booklets.types.js';
+import type { TranscribedStep } from './booklet-evaluation.types.js';
 
 type Anchor = Pick<TranscribedStep, 'pagina' | 'paso'> & { readonly ejercicio?: string };
 

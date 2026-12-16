@@ -1,5 +1,5 @@
 import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
-import type { TranscribedStep } from './types/booklets.types.js';
+import type { TranscribedStep } from './booklet-evaluation.types.js';
 
 export function numberExerciseSteps(
   transcription: readonly TranscribedStep[],

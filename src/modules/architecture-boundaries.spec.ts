@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const SRC_ROOT = resolve(process.cwd(), 'src');
@@ -170,7 +170,34 @@ function findForbiddenDependencies(
   return violations;
 }
 
+function findDomainViolations(domainRoot: string, file: string, dependencies: readonly ExtractedDependency[]): string[] {
+  const sharedModules = new Set([
+    resolve(SRC_ROOT, 'common/constants/app.constants.js'),
+    resolve(SRC_ROOT, 'common/validation/exercise-identity.js'),
+    resolve(SRC_ROOT, 'common/validation/math-delimiters.js'),
+    resolve(SRC_ROOT, 'common/validation/score-precision.js'),
+  ]);
+  return dependencies.flatMap(({ specifier, importedNames }) => {
+    const target = resolve(dirname(file), specifier);
+    const relativeToDomain = relative(domainRoot, target);
+    const isLocal = relativeToDomain !== '..' && !relativeToDomain.startsWith('..' + sep) &&
+      !isAbsolute(relativeToDomain);
+    return specifier.startsWith('.') && !importedNames.includes('SafeLogger') &&
+      (isLocal || sharedModules.has(target)) ? [] : [file + ': forbidden domain dependency ' + specifier];
+  });
+}
+
 describe('Backend module boundaries checked with the TypeScript AST', () => {
+  it.each(['exams', 'booklets'])('%s/domain imports only its domain and pure shared modules', (module) => {
+    const root = resolve(SRC_ROOT, 'modules', module, 'domain');
+    const files = collectTsFiles(root);
+    expect(files.length).toBeGreaterThan(0);
+    const violations = files.flatMap((file) => findDomainViolations(
+      root, file, extractDependenciesFromSource(file, readFileSync(file, 'utf8')),
+    ));
+    expect(violations).toEqual([]);
+  });
+
   it('sections/application does not import or re-export Swagger, HTTP exceptions, presentation, or infrastructure', () => {
     const files = collectTsFiles(
       join(SRC_ROOT, 'modules', 'sections', 'application'),

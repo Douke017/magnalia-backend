@@ -24,11 +24,10 @@ import {
 } from './ports/booklets-repository.port.js';
 import {
   uncertainReadingObservations,
-  validateComparison,
   validatePage,
 } from './pipeline-validation.js';
-import { numberExerciseSteps } from './booklet-step-identity.js';
-import { assessBookletResults } from './result-assessment.js';
+import { numberExerciseSteps } from '../domain/booklet-step-identity.js';
+import { compareBookletResults } from './compare-booklet-results.js';
 
 type StageResult = 'CONSOLIDADO' | 'DESCARTADO' | 'REQUIERE_REVISION';
 
@@ -68,30 +67,14 @@ export class BookletPipelineService {
           transcription,
           exam: { maximumScore },
         } = report;
-        const rawEvaluation = await this.comparator.compare({
+        const result = await compareBookletResults(this.comparator, {
           referenceEntries,
           transcription,
           completePages,
-        });
-        const validatedComparison = validateComparison(
-          rawEvaluation,
-          transcription,
-        );
-        const { assessment, total } = assessBookletResults({
-          reference: referenceEntries,
-          transcription,
-          verdicts: rawEvaluation.verdicts,
           referenceId,
           version: report.version,
-          maximum: maximumScore,
-          completePages,
+          maximumScore,
         });
-        const result = {
-          model: validatedComparison.model,
-          observations: validatedComparison.observations,
-          assessment,
-          estimatedScore: total,
-        };
         return !lostLease() &&
           (await this.repository.finalizeComparison(
             lease,

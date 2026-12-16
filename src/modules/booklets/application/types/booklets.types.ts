@@ -1,12 +1,23 @@
 import type { Readable } from 'node:stream';
-import type {
-  ObservationCategory,
-  ProcessingIssueCode,
-  BookletStatus,
-  StepReading,
-} from '../../../../common/constants/app.constants.js';
+import type { BookletStatus } from '../../../../common/constants/app.constants.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import type { ReferenceEntry } from '../../../exams/application/types/exams.types.js';
+
+import type {
+  BookletIssue,
+  Phase1Observation,
+  ResultAssessment,
+  TranscribedStep,
+} from '../../domain/booklet-evaluation.types.js';
+
+export {
+  RESULT_ASSESSMENT_STATUSES,
+  type BookletIssue,
+  type Phase1Observation,
+  type ResultAssessment,
+  type ResultAssessmentItem,
+  type TranscribedStep,
+} from '../../domain/booklet-evaluation.types.js';
 
 export const BOOKLET_IDEMPOTENCY_OPERATION = 'RECIBIR_CUADERNILLO';
 export const PROCESS_BOOKLET_JOB_TYPE = 'PROCESAR_CUADERNILLO';
@@ -22,29 +33,6 @@ export interface BookletSummary {
 export interface ReceivedPage {
   readonly numero: number;
   readonly tipo: PageMimeType;
-}
-
-export interface TranscribedStep {
-  readonly ejercicio: string;
-  readonly pagina: number;
-  readonly paso: number;
-  readonly latex: string | null;
-  readonly lectura: StepReading;
-  readonly marcaCierre?: 'RESPUESTA' | 'INCONCLUSO' | 'LIMITE_VISIBLE';
-}
-
-export interface Phase1Observation {
-  readonly ejercicio: string;
-  readonly pagina: number;
-  readonly paso: number;
-  readonly categoria: ObservationCategory;
-  readonly detalle: string;
-}
-
-export interface BookletIssue {
-  readonly codigo: ProcessingIssueCode;
-  readonly mensaje: string;
-  readonly reintentable: boolean;
 }
 
 export interface ComparedReference {
@@ -91,28 +79,6 @@ export interface ReceiveBookletInput {
   readonly enrollmentId: string;
   readonly completePages?: boolean;
   readonly pages: readonly PageFileInput[];
-}
-
-export const RESULT_ASSESSMENT_STATUSES = ['CORRECTO', 'INCORRECTO', 'INCONCLUSO', 'PENDIENTE'] as const;
-
-export interface ResultAssessmentItem {
-  readonly ejercicioId: string;
-  readonly ejercicio: string;
-  readonly estado: typeof RESULT_ASSESSMENT_STATUSES[number];
-  readonly motivo: string;
-  readonly resultadoEsperado: string | null;
-  readonly resultadoLeido: string | null;
-  readonly puntajeMaximo: number | null;
-  readonly puntos: number | null;
-  readonly evidencia: { readonly pagina: number; readonly paso: number; readonly ejercicio?: string } | null;
-}
-
-export interface ResultAssessment {
-  readonly referenciaVersion: string;
-  readonly cuadernilloVersion: number;
-  readonly puntajeMaximo: number | null;
-  readonly items: readonly ResultAssessmentItem[];
-  readonly subtotal: { readonly puntos: number; readonly puntajeMaximo: number } | null;
 }
 
 export class BookletNotFoundError extends Error {
