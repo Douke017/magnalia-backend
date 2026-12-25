@@ -16,7 +16,7 @@ ARG TYPST_VERSION=0.15.1
 WORKDIR /app
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl xz-utils fonts-dejavu-core \
+  && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
   && case "${TARGETARCH}" in \
        amd64) TYPST_ARCH="x86_64-unknown-linux-musl" ;; \
        arm64) TYPST_ARCH="aarch64-unknown-linux-musl" ;; \

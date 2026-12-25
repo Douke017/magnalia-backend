@@ -7,6 +7,7 @@ import {
   type StoredObjectStream,
 } from '../../../storage/object-storage.port.js';
 import {
+  ReportDatabaseUnavailableError,
   type ReportLocator,
   REPORTS_REPOSITORY_PORT,
   type ReportsRepositoryPort,
@@ -28,7 +29,15 @@ export class ReportsService {
   async download(
     ids: ReportLocator,
   ): Promise<StoredObjectStream & { version: number }> {
-    const report = await this.repository.findReport(ids);
+    let report;
+    try {
+      report = await this.repository.findReport(ids);
+    } catch (error) {
+      if (error instanceof ReportDatabaseUnavailableError) {
+        throw new ReportUnavailableError();
+      }
+      throw error;
+    }
     if (!report) throw new ReportNotFoundError();
     if (report.status === 'pending') throw new ReportPendingError();
     if (report.status === 'inconsistent')

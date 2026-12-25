@@ -69,7 +69,7 @@
             "description": "Ingreso docente exitoso. Establece la cookie HttpOnly sesion_docente y redirige a /paralelos.",
             "headers": {
               "Location": {
-                "description": "Destino /paralelos de la PWA. La sesión se entrega exclusivamente en la cookie HttpOnly.",
+                "description": "Destino /paralelos de la PWA (mismo origen por cookie HttpOnly; si CORS_ORIGIN esta activo, redirige al origen externo con fragmento #sesion=).",
                 "schema": {
                   "type": "string",
                   "example": "/paralelos"
@@ -154,6 +154,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -230,9 +233,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -305,9 +321,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -398,9 +427,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -438,9 +480,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -508,9 +563,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -593,9 +661,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -672,9 +753,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -742,9 +836,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -849,9 +956,22 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -987,6 +1107,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -1056,6 +1179,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -1190,6 +1316,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -1265,6 +1394,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -1388,6 +1520,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -1492,6 +1627,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -1568,6 +1706,16 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -1712,6 +1860,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -1790,6 +1941,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -1933,6 +2087,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -2017,6 +2174,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }
@@ -2145,6 +2305,9 @@
         },
         "security": [
           {
+            "sesion_docente_bearer": []
+          },
+          {
             "sesion_docente": []
           }
         ],
@@ -2257,6 +2420,9 @@
           }
         },
         "security": [
+          {
+            "sesion_docente_bearer": []
+          },
           {
             "sesion_docente": []
           }

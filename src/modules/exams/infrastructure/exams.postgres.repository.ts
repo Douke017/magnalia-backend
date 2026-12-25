@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { resumeBookletsForReference } from '../../booklets/infrastructure/resume-booklets.js';
 import { Injectable } from '@nestjs/common';
-import type { SqlConnection } from '../../../database/sql-connection.js';
+import { resumeBookletsForReference } from '../../../database/booklet-reference-resume.js';
+import {
+  EXAM_EVENTS_PG_CHANNEL,
+  type SqlConnection,
+} from '../../../database/sql-connection.js';
 import { readReferenceEntries } from '../application/reference-identity.js';
 import { parentExerciseKeys } from '../domain/reference-exercises.js';
 import type {
@@ -62,6 +65,56 @@ interface JobCandidateRow {
   estado: string;
   intentos: number;
   max_intentos: number;
+}
+
+function parseExamEventPayload(
+  raw: string,
+  expectedExamId: string,
+): ExamEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record['examenId'] !== expectedExamId) {
+    return null;
+  }
+  if (
+    record['tipo'] === 'referencia' &&
+    (record['cambio'] === 'estado' || record['cambio'] === 'version')
+  ) {
+    return {
+      tipo: 'referencia',
+      examenId: expectedExamId,
+      cambio: record['cambio'],
+    };
+  }
+  if (
+    record['tipo'] === 'cuadernillo' &&
+    typeof record['cuadernilloId'] === 'string' &&
+    record['cuadernilloId'].length > 0 &&
+    (record['cambio'] === 'recepcion' ||
+      record['cambio'] === 'avance' ||
+      record['cambio'] === 'estado' ||
+      record['cambio'] === 'informe')
+  ) {
+    return {
+      tipo: 'cuadernillo',
+      examenId: expectedExamId,
+      cuadernilloId: record['cuadernilloId'],
+      cambio: record['cambio'],
+    };
+  }
+  return null;
+}
+
+function buildReferenceConfirmOperation(examId: string): string {
+  return `CONFIRMAR_REFERENCIA:${examId}`;
 }
 
 function addSecondsIso(baseIso: string, seconds: number): string {
@@ -202,41 +255,38 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
     `).get(examId, sectionId, teacherId));
   }
 
-  async getExamEventCursor(examId: string): Promise<number> {
-    const row = (await this.databaseService.sql.prepare(`
-      SELECT COALESCE(MAX(id), 0) AS id FROM evento_examen WHERE examen_id = ?
-    `).get(examId)) as { id: number };
-    return row.id;
-  }
-
-  async listExamEvents(examId: string, after: number): Promise<readonly { id: number; event: ExamEvent }[]> {
-    const rows = (await this.databaseService.sql.prepare(`
-      SELECT id, cuadernillo_id, cambio FROM evento_examen WHERE examen_id = ? AND id > ?
-      ORDER BY id LIMIT 100
-    `).all(examId, after)) as Array<
-      { id: number; cuadernillo_id: null; cambio: 'estado' | 'version' } |
-      { id: number; cuadernillo_id: string; cambio: 'recepcion' | 'avance' | 'estado' | 'informe' }
-    >;
-    return rows.map((row) => ({
-      id: row.id,
-      event: row.cuadernillo_id === null
-        ? { tipo: 'referencia', examenId: examId, cambio: row.cambio }
-        : { tipo: 'cuadernillo', examenId: examId, cuadernilloId: row.cuadernillo_id, cambio: row.cambio },
-    }));
+  async subscribeExamEvents(
+    examId: string,
+    onEvent: (event: ExamEvent) => void,
+    onDisconnect?: () => void,
+  ): Promise<() => void> {
+    return await this.databaseService.subscribeChannel(
+      EXAM_EVENTS_PG_CHANNEL,
+      (payload) => {
+        const event = parseExamEventPayload(payload, examId);
+        if (event) {
+          onEvent(event);
+        }
+      },
+      onDisconnect,
+    );
   }
 
   async confirmReference(input: ConfirmReferenceInput): Promise<ConfirmReferenceResult> {
     const db = this.databaseService.sql;
+    const operationType = buildReferenceConfirmOperation(input.examId);
     try {
       return await db.transaction(async (): Promise<ConfirmReferenceResult> => {
         await db.prepare('SELECT id FROM examen WHERE id = ? FOR UPDATE').get(input.examId);
         const detail = await this.getExamDetail(input.teacherId, input.sectionId, input.examId);
         if (!detail) return { kind: 'missing' };
         const replay = (await db.prepare(`
-          SELECT c.huella, r.id, r.ejercicios_json, r.creado_en FROM confirmacion_referencia c
-          JOIN referencia_examen r ON r.id = c.referencia_id AND r.examen_id = c.examen_id
-          WHERE c.examen_id = ? AND c.docente_id = ? AND c.clave = ?
-        `).get(input.examId, input.teacherId, input.key)) as
+          SELECT ci.huella_solicitud AS huella, r.id, r.ejercicios_json, r.creado_en
+          FROM clave_idempotencia ci
+          INNER JOIN referencia_examen r ON r.id = ci.referencia_id AND r.examen_id = ci.examen_id
+          WHERE ci.docente_id = ? AND ci.tipo_operacion = ? AND ci.clave = ?
+          LIMIT 1
+        `).get(input.teacherId, operationType, input.key)) as
           { huella: string; id: string; ejercicios_json: string; creado_en: string } | undefined;
         if (replay) {
           if (replay.huella !== input.fingerprint) return { kind: 'key_reused' };
@@ -272,9 +322,26 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           FROM referencia_examen WHERE id = ?
         `).run(referenceId, JSON.stringify(entries), input.nowIso, input.baseVersionId);
         await db.prepare(`
-          INSERT INTO confirmacion_referencia (examen_id, docente_id, clave, huella, referencia_id)
-          VALUES (?, ?, ?, ?, ?)
-        `).run(input.examId, input.teacherId, input.key, input.fingerprint, referenceId);
+          INSERT INTO clave_idempotencia (
+            docente_id,
+            tipo_operacion,
+            clave,
+            huella_solicitud,
+            examen_id,
+            cuadernillo_id,
+            referencia_id,
+            creado_en
+          )
+          VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+        `).run(
+          input.teacherId,
+          operationType,
+          input.key,
+          input.fingerprint,
+          input.examId,
+          referenceId,
+          input.nowIso,
+        );
         await db.prepare('UPDATE examen SET actualizado_en = ? WHERE id = ?').run(input.nowIso, input.examId);
         return { kind: 'confirmed', exam: {
           ...detail, actualizadoEn: input.nowIso, referenciaVersion: referenceId, referencia: entries,
@@ -982,7 +1049,6 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
     readonly examId: string;
     readonly referenceId: string;
     readonly statementObjectId: string;
-    readonly statementSha256: string;
     readonly modelo: string;
     readonly ejercicios: readonly ReferenceExercise[];
     readonly nowIso: string;
@@ -1194,6 +1260,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
                SELECT 1 FROM informe_cuadernillo inf WHERE inf.objeto_id = op.id
              )
            ORDER BY op.creado_en ASC
+           FOR UPDATE SKIP LOCKED
            LIMIT ?`,
         )
         .all(nowIso, cutoffIso, cutoffIso, limit)) as Array<{

@@ -3,15 +3,18 @@ import {
   Get,
   NotFoundException,
   Param,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiCookieAuth,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -25,6 +28,7 @@ import type { AuthenticatedTeacher } from '../../auth/application/types/auth.typ
 import { CurrentTeacher } from '../../auth/presentation/decorators/current-teacher.decorator.js';
 import { TeacherAuthGuard } from '../../auth/presentation/guards/teacher-auth.guard.js';
 import { SectionsService } from '../application/sections.service.js';
+import { AcademicDependencyUnavailableError } from '../application/types/academic-setup.types.js';
 import {
   SECTION_DETAIL_EXAMPLE,
   SECTION_LIST_EXAMPLE,
@@ -33,6 +37,11 @@ import {
 
 @ApiTags('Paralelos')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
+@ApiServiceUnavailableResponse({
+  description: 'Dependencia temporalmente indisponible.',
+  type: ApiErrorDto,
+})
 @UseGuards(TeacherAuthGuard)
 @Controller('paralelos')
 export class SectionsController {
@@ -62,7 +71,14 @@ export class SectionsController {
   async listMySections(
     @CurrentTeacher() teacher: AuthenticatedTeacher,
   ): Promise<SectionSummaryDto[]> {
-    return await this.sectionsService.listAssignments(teacher.id);
+    try {
+      return await this.sectionsService.listAssignments(teacher.id);
+    } catch (error) {
+      if (error instanceof AcademicDependencyUnavailableError) {
+        throw new ServiceUnavailableException(error.message);
+      }
+      throw error;
+    }
   }
 
   @Get(':id')
@@ -112,13 +128,20 @@ export class SectionsController {
     @CurrentTeacher() teacher: AuthenticatedTeacher,
     @Param('id', UuidParamPipe) sectionId: string,
   ): Promise<SectionSummaryDto> {
-    const section = await this.sectionsService.getDetail(
-      teacher.id,
-      sectionId,
-    );
-    if (!section) {
-      throw new NotFoundException(HTTP_ERROR_MESSAGES.SECTION_NOT_FOUND);
+    try {
+      const section = await this.sectionsService.getDetail(
+        teacher.id,
+        sectionId,
+      );
+      if (!section) {
+        throw new NotFoundException(HTTP_ERROR_MESSAGES.SECTION_NOT_FOUND);
+      }
+      return section;
+    } catch (error) {
+      if (error instanceof AcademicDependencyUnavailableError) {
+        throw new ServiceUnavailableException(error.message);
+      }
+      throw error;
     }
-    return section;
   }
 }

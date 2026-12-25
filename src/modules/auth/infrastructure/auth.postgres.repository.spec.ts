@@ -91,23 +91,37 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       });
     });
 
-    it('prunes expired OAuth states on creation and consumes each state once with UPDATE RETURNING', async () => {
+    it('prunes expired sessions automatically during teacher sign-in', async () => {
       const expiredIso = new Date(Date.now() - 60_000).toISOString();
-      const futureIso = new Date(Date.now() + 300_000).toISOString();
+      const futureIso = new Date(Date.now() + 3600_000).toISOString();
       const nowIso = new Date().toISOString();
 
-      await repository.createOAuthState('estado-expirado', 'nonce-exp', expiredIso);
-      await repository.createOAuthState('estado-vigente', 'nonce-ok', futureIso);
+      await databaseService.sql
+        .prepare(
+          `INSERT INTO sesion (id, token_hash, docente_id, creada_en, expira_en, revocada_en)
+           VALUES (?, 'expired-token-hash', ?, ?, ?, NULL)`,
+        )
+        .run(
+          randomUUID(),
+          SEED_IDS.people.teacherTwo,
+          expiredIso,
+          expiredIso,
+        );
+
+      const signIn = await repository.confirmTeacherSignIn({
+        universityEmail: SEED_EMAILS.teacherOne,
+        googleSub: 'sub-ana-prune',
+        newSessionId: randomUUID(),
+        newSessionTokenHash: 'active-token-hash',
+        nowIso,
+        expiresAtIso: futureIso,
+      });
+      expect(signIn.ok).toBe(true);
 
       const remaining = (await databaseService.sql
-        .prepare('SELECT estado FROM oauth_estado ORDER BY estado')
-        .all()) as Array<{ estado: string }>;
-      expect(remaining).toEqual([{ estado: 'estado-vigente' }]);
-
-      expect(await repository.consumeOAuthState('estado-vigente', nowIso)).toEqual({
-        nonce: 'nonce-ok',
-      });
-      expect(await repository.consumeOAuthState('estado-vigente', nowIso)).toBeNull();
+        .prepare('SELECT token_hash FROM sesion ORDER BY token_hash')
+        .all()) as Array<{ token_hash: string }>;
+      expect(remaining).toEqual([{ token_hash: 'active-token-hash' }]);
     });
   },
 );

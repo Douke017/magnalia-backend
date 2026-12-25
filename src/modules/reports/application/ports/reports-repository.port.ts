@@ -21,6 +21,15 @@ export type ReportStatus =
   | { status: 'inconsistent' }
   | { status: 'available'; storageKey: string; sizeBytes: number; version: number };
 
+export class ReportDatabaseUnavailableError extends Error {
+  constructor(
+    message = 'La base de datos esta temporalmente ocupada. Intente nuevamente.',
+  ) {
+    super(message);
+    this.name = 'ReportDatabaseUnavailableError';
+  }
+}
+
 export interface ReportsRepositoryPort {
   reserveObject(reservation: ReportReservation): Promise<void>;
   findReport(ids: ReportLocator): Promise<ReportStatus | undefined>;

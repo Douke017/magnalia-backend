@@ -1,4 +1,7 @@
 import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
   createHmac,
   randomBytes,
   randomUUID,
@@ -23,6 +26,16 @@ import type {
   AuthenticatedTeacher,
 } from './types/auth.types.js';
 
+interface SealedOAuthStatePayload {
+  readonly state: string;
+  readonly nonce: string;
+  readonly codeVerifier: string;
+  readonly expiresAtMs: number;
+}
+
+const AES_GCM_IV_BYTES = 12;
+const AES_GCM_TAG_BYTES = 16;
+
 function safeStringEquals(left: string, right: string): boolean {
   const leftBuf = Buffer.from(left, 'utf8');
   const rightBuf = Buffer.from(right, 'utf8');
@@ -32,31 +45,78 @@ function safeStringEquals(left: string, right: string): boolean {
   return timingSafeEqual(leftBuf, rightBuf);
 }
 
+function deriveOAuthCookieKey(secret: string): Buffer {
+  return createHash('sha256')
+    .update('magnalia-oauth-cookie-v1:')
+    .update(secret, 'utf8')
+    .digest();
+}
+
+function buildPkceChallenge(codeVerifier: string): string {
+  return createHash('sha256').update(codeVerifier, 'ascii').digest('base64url');
+}
+
+function isSealedOAuthStatePayload(
+  value: unknown,
+): value is SealedOAuthStatePayload {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate['state'] === 'string' &&
+    candidate['state'].length >= 16 &&
+    typeof candidate['nonce'] === 'string' &&
+    candidate['nonce'].length >= 16 &&
+    typeof candidate['codeVerifier'] === 'string' &&
+    candidate['codeVerifier'].length >= 32 &&
+    typeof candidate['expiresAtMs'] === 'number' &&
+    Number.isFinite(candidate['expiresAtMs'])
+  );
+}
+
 @Injectable()
 export class AuthService {
+  private readonly oauthCookieKey: Buffer;
+
   constructor(
     @Inject(APP_CONFIG_KEY) private readonly config: AppConfig,
     @Inject(IDENTITY_PROVIDER_PORT)
     private readonly identityProvider: IIdentityProvider,
     @Inject(AUTH_REPOSITORY_PORT)
     private readonly authRepository: IAuthRepository,
-  ) {}
+  ) {
+    this.oauthCookieKey = deriveOAuthCookieKey(this.config.sessionSecret);
+  }
 
   async startSignIn(): Promise<AuthStartResult> {
     const state = randomBytes(24).toString('base64url');
     const nonce = randomBytes(24).toString('base64url');
+    const codeVerifier = randomBytes(32).toString('base64url');
+    const codeChallenge = buildPkceChallenge(codeVerifier);
     const stateTtlMs = this.config.oauthStateTtlSeconds * 1000;
-    const expiresAtIso = new Date(Date.now() + stateTtlMs).toISOString();
+    const expiresAtMs = Date.now() + stateTtlMs;
 
-    await this.authRepository.createOAuthState(state, nonce, expiresAtIso);
+    const cookieState = this.sealOAuthState({
+      state,
+      nonce,
+      codeVerifier,
+      expiresAtMs,
+    });
 
     const redirectUrl = this.identityProvider.buildAuthorizationUrl({
       state,
       nonce,
       allowedDomain: this.config.allowedEmailDomain,
+      codeChallenge,
     });
 
-    return { redirectUrl, state, stateTtlMs };
+    return await Promise.resolve({
+      redirectUrl,
+      state,
+      cookieState,
+      stateTtlMs,
+    });
   }
 
   async completeSignIn(
@@ -70,12 +130,7 @@ export class AuthService {
       };
     }
 
-    if (
-      !input.code ||
-      !input.state ||
-      !input.cookieState ||
-      !safeStringEquals(input.state, input.cookieState)
-    ) {
+    if (!input.code || !input.state || !input.cookieState) {
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -83,12 +138,24 @@ export class AuthService {
       };
     }
 
-    const stateConsumedAtIso = new Date().toISOString();
-    const consumedState = await this.authRepository.consumeOAuthState(
-      input.state,
-      stateConsumedAtIso,
-    );
-    if (!consumedState) {
+    const unsealed = this.unsealOAuthState(input.cookieState);
+    if (!unsealed) {
+      return {
+        ok: false,
+        kind: 'invalid_identity',
+        reasonCode: 'invalid_or_missing_state',
+      };
+    }
+
+    if (!safeStringEquals(input.state, unsealed.state)) {
+      return {
+        ok: false,
+        kind: 'invalid_identity',
+        reasonCode: 'invalid_or_missing_state',
+      };
+    }
+
+    if (unsealed.expiresAtMs <= Date.now()) {
       return {
         ok: false,
         kind: 'invalid_identity',
@@ -100,7 +167,8 @@ export class AuthService {
     try {
       identity = await this.identityProvider.exchangeCodeAndVerifyIdentity(
         input.code,
-        consumedState.nonce,
+        unsealed.nonce,
+        unsealed.codeVerifier,
       );
     } catch (error) {
       if (error instanceof IdentityProviderUnavailableError) {
@@ -217,9 +285,14 @@ export class AuthService {
   }
 
   async isSessionActive(teacher: AuthenticatedTeacher): Promise<boolean> {
-    return (await this.authRepository.findActiveSessionByTokenHash(
-      teacher.sessionTokenHash, new Date().toISOString(),
-    ))?.teacherId === teacher.id;
+    return (
+      (
+        await this.authRepository.findActiveSessionByTokenHash(
+          teacher.sessionTokenHash,
+          new Date().toISOString(),
+        )
+      )?.teacherId === teacher.id
+    );
   }
 
   async closeSession(sessionTokenHash: string): Promise<void> {
@@ -227,6 +300,48 @@ export class AuthService {
       sessionTokenHash,
       new Date().toISOString(),
     );
+  }
+
+  private sealOAuthState(payload: SealedOAuthStatePayload): string {
+    const iv = randomBytes(AES_GCM_IV_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', this.oauthCookieKey, iv);
+    const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return `${iv.toString('base64url')}.${encrypted.toString('base64url')}.${authTag.toString('base64url')}`;
+  }
+
+  private unsealOAuthState(token: string): SealedOAuthStatePayload | null {
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      return null;
+    }
+    const [ivPart, cipherPart, tagPart] = parts;
+    if (!ivPart || !cipherPart || !tagPart) {
+      return null;
+    }
+    try {
+      const iv = Buffer.from(ivPart, 'base64url');
+      const encrypted = Buffer.from(cipherPart, 'base64url');
+      const authTag = Buffer.from(tagPart, 'base64url');
+      if (
+        iv.length !== AES_GCM_IV_BYTES ||
+        authTag.length !== AES_GCM_TAG_BYTES ||
+        encrypted.length === 0
+      ) {
+        return null;
+      }
+      const decipher = createDecipheriv('aes-256-gcm', this.oauthCookieKey, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([
+        decipher.update(encrypted),
+        decipher.final(),
+      ]).toString('utf8');
+      const parsed: unknown = JSON.parse(decrypted);
+      return isSealedOAuthStatePayload(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   private hashSessionToken(rawToken: string): string {

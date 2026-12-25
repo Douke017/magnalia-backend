@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { DatabaseService } from '../../../database/database.service.js';
+import {
+  DatabaseService,
+  isDatabaseTemporarilyUnavailable,
+} from '../../../database/database.service.js';
 import type { ISectionsRepository } from '../application/ports/sections-repository.port.js';
+import { AcademicDependencyUnavailableError } from '../application/types/academic-setup.types.js';
 import type { SectionView } from '../application/types/section-view.js';
 
 interface SectionJoinRow {
@@ -31,25 +35,30 @@ export class SectionsPostgresRepository implements ISectionsRepository {
 
   async listByTeacher(teacherId: string): Promise<SectionView[]> {
     const db = this.databaseService.sql;
-    const rows = (await db
-      .prepare(
-        `
-        SELECT
-          p.id AS id,
-          p.designacion AS designacion,
-          m.codigo AS materia_codigo,
-          m.nombre AS materia_nombre,
-          s.periodo AS semestre_periodo
-        FROM paralelo p
-        INNER JOIN materia m ON m.id = p.materia_id
-        INNER JOIN semestre s ON s.id = p.semestre_id
-        WHERE p.docente_id = ?
-        ORDER BY s.periodo DESC, m.codigo ASC, p.designacion ASC
-        `,
-      )
-      .all(teacherId)) as SectionJoinRow[];
+    try {
+      const rows = (await db
+        .prepare(
+          `SELECT
+             p.id AS id,
+             p.designacion AS designacion,
+             m.codigo AS materia_codigo,
+             m.nombre AS materia_nombre,
+             s.periodo AS semestre_periodo
+           FROM paralelo p
+           INNER JOIN materia m ON m.id = p.materia_id
+           INNER JOIN semestre s ON s.id = p.semestre_id
+           WHERE p.docente_id = ?
+           ORDER BY s.periodo DESC, m.codigo ASC, p.designacion ASC`,
+        )
+        .all(teacherId)) as SectionJoinRow[];
 
-    return rows.map(mapRowToReading);
+      return rows.map(mapRowToReading);
+    } catch (error) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
+        throw new AcademicDependencyUnavailableError();
+      }
+      throw error;
+    }
   }
 
   async findByTeacherAndId(
@@ -57,24 +66,29 @@ export class SectionsPostgresRepository implements ISectionsRepository {
     sectionId: string,
   ): Promise<SectionView | null> {
     const db = this.databaseService.sql;
-    const row = (await db
-      .prepare(
-        `
-        SELECT
-          p.id AS id,
-          p.designacion AS designacion,
-          m.codigo AS materia_codigo,
-          m.nombre AS materia_nombre,
-          s.periodo AS semestre_periodo
-        FROM paralelo p
-        INNER JOIN materia m ON m.id = p.materia_id
-        INNER JOIN semestre s ON s.id = p.semestre_id
-        WHERE p.docente_id = ? AND p.id = ?
-        LIMIT 1
-        `,
-      )
-      .get(teacherId, sectionId)) as SectionJoinRow | undefined;
+    try {
+      const row = (await db
+        .prepare(
+          `SELECT
+             p.id AS id,
+             p.designacion AS designacion,
+             m.codigo AS materia_codigo,
+             m.nombre AS materia_nombre,
+             s.periodo AS semestre_periodo
+           FROM paralelo p
+           INNER JOIN materia m ON m.id = p.materia_id
+           INNER JOIN semestre s ON s.id = p.semestre_id
+           WHERE p.docente_id = ? AND p.id = ?
+           LIMIT 1`,
+        )
+        .get(teacherId, sectionId)) as SectionJoinRow | undefined;
 
-    return row ? mapRowToReading(row) : null;
+      return row ? mapRowToReading(row) : null;
+    } catch (error) {
+      if (isDatabaseTemporarilyUnavailable(error)) {
+        throw new AcademicDependencyUnavailableError();
+      }
+      throw error;
+    }
   }
 }

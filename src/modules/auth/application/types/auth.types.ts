@@ -14,6 +14,7 @@ export interface AuthenticatedTeacher {
 export interface AuthStartResult {
   readonly redirectUrl: string;
   readonly state: string;
+  readonly cookieState: string;
   readonly stateTtlMs: number;
 }
 

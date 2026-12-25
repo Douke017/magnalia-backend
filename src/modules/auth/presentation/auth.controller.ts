@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiCookieAuth,
   ApiForbiddenResponse,
   ApiFoundResponse,
@@ -133,7 +134,7 @@ export class AuthController {
   async startGoogle(@Res() response: Response): Promise<void> {
     const result = await this.authService.startSignIn();
 
-    response.cookie(OAUTH_STATE_COOKIE_NAME, result.state, {
+    response.cookie(OAUTH_STATE_COOKIE_NAME, result.cookieState, {
       httpOnly: true,
       sameSite: 'lax',
       secure: this.config.sessionCookieSecure,
@@ -182,7 +183,8 @@ export class AuthController {
       'Ingreso docente exitoso. Establece la cookie HttpOnly sesion_docente y redirige a /paralelos.',
     headers: {
       Location: {
-        description: 'Destino /paralelos de la PWA. La sesión se entrega exclusivamente en la cookie HttpOnly.',
+        description:
+          'Destino /paralelos de la PWA (mismo origen por cookie HttpOnly; si CORS_ORIGIN esta activo, redirige al origen externo con fragmento #sesion=).',
         schema: {
           type: 'string',
           example: ROUTES_PUBLIC_REDIRECT.SECTIONS_HOME,
@@ -313,6 +315,7 @@ export class AuthController {
   @UseGuards(TeacherAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+  @ApiBearerAuth('sesion_docente_bearer')
   @ApiOperation({
     operationId: 'AuthController_cerrarSesion',
     summary: 'Cerrar sesion docente',

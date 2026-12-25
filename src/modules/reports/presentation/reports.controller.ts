@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
   ApiNotFoundResponse,
@@ -49,6 +50,7 @@ function errorHttp(
 
 @ApiTags('Informe')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
 @UseGuards(TeacherAuthGuard)
 @Controller(
   'paralelos/:id/examenes/:examenId/cuadernillos/:cuadernilloId/informe',

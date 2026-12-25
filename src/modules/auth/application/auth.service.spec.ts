@@ -24,14 +24,19 @@ import type { VerifiedIdentity } from './types/auth.types.js';
 
 class StubIdentityProvider implements IIdentityProvider {
   buildAuthorizationUrl(params: AuthorizationRequestParams): string {
-    return `https://idp.test.local/authorize?state=${params.state}`;
+    const query = new URLSearchParams({
+      state: params.state,
+      ...(params.codeChallenge ? { code_challenge: params.codeChallenge } : {}),
+    });
+    return `https://idp.test.local/authorize?${query.toString()}`;
   }
 
   exchangeCodeAndVerifyIdentity(
     code: string,
     expectedNonce: string,
+    codeVerifier?: string,
   ): Promise<VerifiedIdentity> {
-    if (!expectedNonce) {
+    if (!expectedNonce || !codeVerifier) {
       return Promise.reject(new InvalidIdentityError('missing_nonce'));
     }
     if (code === 'unavailable') {
@@ -107,7 +112,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const login1 = await authService.completeSignIn({
         code: SEED_EMAILS.teacherOne,
         state: start1.state,
-        cookieState: start1.state,
+        cookieState: start1.cookieState,
       });
       expect(login1.ok).toBe(true);
       if (!login1.ok) throw new Error('Se esperaba ingreso exitoso del docente 1.');
@@ -132,7 +137,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
         authService.completeSignIn({
           code: SEED_EMAILS.teacherTwo,
           state: start2.state,
-          cookieState: start2.state,
+          cookieState: start2.cookieState,
           existingSessionToken: tokenTeacherOne,
         }),
       ).rejects.toThrow(/simulated_session_insert_failure/);
@@ -152,7 +157,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const login2 = await authService.completeSignIn({
         code: SEED_EMAILS.teacherTwo,
         state: start3.state,
-        cookieState: start3.state,
+        cookieState: start3.cookieState,
         existingSessionToken: tokenTeacherOne,
       });
 
@@ -172,7 +177,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const login1 = await authService.completeSignIn({
         code: `${SEED_EMAILS.teacherOne}|${sharedSub}`,
         state: start1.state,
-        cookieState: start1.state,
+        cookieState: start1.cookieState,
       });
       expect(login1.ok).toBe(true);
       if (!login1.ok) throw new Error('Se esperaba ingreso exitoso del docente 1.');
@@ -182,7 +187,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const conflictOutcome = await authService.completeSignIn({
         code: `${SEED_EMAILS.teacherTwo}|${sharedSub}`,
         state: start2.state,
-        cookieState: start2.state,
+        cookieState: start2.cookieState,
         existingSessionToken: tokenTeacherOne,
       });
 
@@ -202,7 +207,7 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const unavailableOutcome = await authService.completeSignIn({
         code: 'unavailable',
         state: startUnavailable.state,
-        cookieState: startUnavailable.state,
+        cookieState: startUnavailable.cookieState,
       });
       expect(unavailableOutcome).toEqual({
         ok: false,
@@ -214,12 +219,23 @@ describe.runIf(Boolean(TEST_POSTGRES_URL))(
       const invalidOutcome = await authService.completeSignIn({
         code: 'invalid',
         state: startInvalid.state,
-        cookieState: startInvalid.state,
+        cookieState: startInvalid.cookieState,
       });
       expect(invalidOutcome).toEqual({
         ok: false,
         kind: 'invalid_identity',
         reasonCode: 'invalid_token',
+      });
+
+      const tamperedOutcome = await authService.completeSignIn({
+        code: SEED_EMAILS.teacherOne,
+        state: startInvalid.state,
+        cookieState: `${startInvalid.cookieState}tampered`,
+      });
+      expect(tamperedOutcome).toEqual({
+        ok: false,
+        kind: 'invalid_identity',
+        reasonCode: 'invalid_or_missing_state',
       });
     });
   },

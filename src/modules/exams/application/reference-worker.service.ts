@@ -73,8 +73,7 @@ export class ReferenceWorkerService {
           clearInterval(heartbeatTimer);
         }
       } catch {
-        leaseLost = true;
-        clearInterval(heartbeatTimer);
+        // Retry on the next heartbeat if the database is temporarily unavailable.
       } finally {
         renewingLease = false;
       }
@@ -126,7 +125,6 @@ export class ReferenceWorkerService {
         examId: claimed.examId,
         referenceId: randomUUID(),
         statementObjectId: claimed.statementObjectId,
-        statementSha256: claimed.statementSha256,
         modelo: solved.model.trim() || this.config.referenceSolverModel,
         ejercicios: solved.exercises,
         nowIso: new Date().toISOString(),

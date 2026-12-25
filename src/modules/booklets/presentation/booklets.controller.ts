@@ -27,6 +27,7 @@ import {
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiConflictResponse,
   ApiConsumes,
@@ -371,6 +372,7 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
 
 @ApiTags('Cuadernillo')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
 @UseGuards(TeacherAuthGuard)
 @Controller('paralelos/:id/examenes/:examenId/cuadernillos')
 export class BookletsController implements OnApplicationShutdown {

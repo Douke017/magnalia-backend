@@ -17,7 +17,7 @@ export function configureApplication(app: INestApplication): AppConfig {
   const config = app.get<AppConfig>(APP_CONFIG_KEY);
   const expressApp = app.getHttpAdapter().getInstance() as express.Express;
 
-  expressApp.set('trust proxy', 1);
+  expressApp.set('trust proxy', config.trustProxy);
 
   if (config.corsOrigin) {
     app.enableCors({

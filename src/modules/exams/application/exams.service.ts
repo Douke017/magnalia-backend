@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ConfirmReferenceInput, ConfirmReferenceResult } from './ports/exams-repository.port.js';
+import type {
+  ConfirmReferenceInput,
+  ConfirmReferenceResult,
+  ExamEvent,
+} from './ports/exams-repository.port.js';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -98,6 +102,31 @@ export class ExamsService {
     @Inject(APP_CONFIG_KEY)
     private readonly config: AppConfig,
   ) {}
+
+  async isExamOwner(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+  ): Promise<boolean> {
+    return await this.repository.isExamOwner(teacherId, sectionId, examId);
+  }
+
+  async subscribeExamEvents(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+    onEvent: (event: ExamEvent) => void,
+    onDisconnect?: () => void,
+  ): Promise<() => void> {
+    if (!(await this.repository.isExamOwner(teacherId, sectionId, examId))) {
+      throw new ExamNotFoundError();
+    }
+    return await this.repository.subscribeExamEvents(
+      examId,
+      onEvent,
+      onDisconnect,
+    );
+  }
 
   async listExams(teacherId: string, sectionId: string): Promise<ExamSummary[]> {
     const items = await this.repository.listExamsBySection(

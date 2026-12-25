@@ -1,5 +1,5 @@
 import { scoreFromUnits, scoreUnits } from '../../../common/validation/score-precision.js';
-import { cleanReadResult } from './read-result.js';
+import { cleanReadResult } from '../../../common/validation/read-result.js';
 import { evidenceExerciseKey, indexTranscriptionEvidence } from './transcription-evidence.js';
 import {
   RESULT_ASSESSMENT_STATUSES,

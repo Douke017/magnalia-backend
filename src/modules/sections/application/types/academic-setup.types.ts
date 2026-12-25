@@ -105,3 +105,12 @@ export class InvalidRosterError extends Error {
     this.name = 'InvalidRosterError';
   }
 }
+
+export class AcademicDependencyUnavailableError extends Error {
+  constructor(
+    message = 'La base de datos esta temporalmente ocupada. Intente nuevamente.',
+  ) {
+    super(message);
+    this.name = 'AcademicDependencyUnavailableError';
+  }
+}

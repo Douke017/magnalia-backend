@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { OAuth2Client } from 'google-auth-library';
+import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
+import { withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   type AuthorizationRequestParams,
@@ -48,7 +49,11 @@ function isTransientProviderError(error: unknown): boolean {
     return true;
   }
 
-  if (candidate.name === 'AbortError' || candidate.name === 'FetchError') {
+  if (
+    candidate.name === 'AbortError' ||
+    candidate.name === 'FetchError' ||
+    candidate.name === 'TimeoutError'
+  ) {
     return true;
   }
 
@@ -73,6 +78,8 @@ function isTransientProviderError(error: unknown): boolean {
   return false;
 }
 
+const GOOGLE_OIDC_TIMEOUT_MS = 15_000;
+
 @Injectable()
 export class GoogleOidcAdapter implements IIdentityProvider {
   private readonly oauthClient: OAuth2Client;
@@ -95,24 +102,39 @@ export class GoogleOidcAdapter implements IIdentityProvider {
       nonce: params.nonce,
       hd: params.allowedDomain,
       prompt: 'select_account',
+      ...(params.codeChallenge
+        ? {
+            code_challenge: params.codeChallenge,
+            code_challenge_method: CodeChallengeMethod.S256,
+          }
+        : {}),
     });
   }
 
   async exchangeCodeAndVerifyIdentity(
     code: string,
     expectedNonce: string,
+    codeVerifier?: string,
   ): Promise<VerifiedIdentity> {
     try {
-      const tokenResponse = await this.oauthClient.getToken(code);
+      const tokenResponse = await withProviderDeadline(
+        GOOGLE_OIDC_TIMEOUT_MS,
+        () =>
+          codeVerifier
+            ? this.oauthClient.getToken({ code, codeVerifier })
+            : this.oauthClient.getToken(code),
+      );
       const idToken = tokenResponse.tokens.id_token;
       if (!idToken) {
         throw new InvalidIdentityError('missing_id_token');
       }
 
-      const ticket = await this.oauthClient.verifyIdToken({
-        idToken,
-        audience: this.clientId,
-      });
+      const ticket = await withProviderDeadline(GOOGLE_OIDC_TIMEOUT_MS, () =>
+        this.oauthClient.verifyIdToken({
+          idToken,
+          audience: this.clientId,
+        }),
+      );
       const payload = ticket.getPayload();
       if (!payload) {
         throw new InvalidIdentityError('missing_token_payload');

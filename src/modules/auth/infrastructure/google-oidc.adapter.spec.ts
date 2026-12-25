@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import { validateAppEnv } from '../../../config/app.config.js';
 import {
   IdentityProviderUnavailableError,
@@ -7,10 +7,15 @@ import {
 import { GoogleOidcAdapter } from './google-oidc.adapter.js';
 
 describe('GoogleOidcAdapter infrastructure', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const googleConfig = validateAppEnv({
     NODE_ENV: 'test',
     PORT: '3000',
-    DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
+    DATABASE_URL:
+      'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
     ALLOWED_EMAIL_DOMAIN: 'ucb.edu.bo',
     GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
     GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
@@ -26,13 +31,14 @@ describe('GoogleOidcAdapter infrastructure', () => {
 
   const futureExp = (): number => Math.floor(Date.now() / 1000) + 3600;
 
-  it('builds the Google authorization URL with state, nonce, openid scope, and the institutional domain', () => {
+  it('builds the Google authorization URL with state, nonce, PKCE S256, openid scope, and the institutional domain', () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const url = new URL(
       adapter.buildAuthorizationUrl({
         state: 'estado-prueba',
         nonce: 'nonce-prueba',
         allowedDomain: 'ucb.edu.bo',
+        codeChallenge: 'pkce-challenge-s256',
       }),
     );
 
@@ -42,6 +48,8 @@ describe('GoogleOidcAdapter infrastructure', () => {
     expect(url.searchParams.get('nonce')).toBe('nonce-prueba');
     expect(url.searchParams.get('hd')).toBe('ucb.edu.bo');
     expect(url.searchParams.get('scope')).toContain('openid');
+    expect(url.searchParams.get('code_challenge')).toBe('pkce-challenge-s256');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
   });
 
   it('validates issuer, audience, expiry, and nonce and returns the normalized identity with hd', async () => {
@@ -49,7 +57,9 @@ describe('GoogleOidcAdapter infrastructure', () => {
     const internalClient = (
       adapter as unknown as {
         oauthClient: {
-          getToken: (code: string) => Promise<{ tokens: { id_token?: string } }>;
+          getToken: (
+            code: string | { code: string; codeVerifier?: string },
+          ) => Promise<{ tokens: { id_token?: string } }>;
           verifyIdToken: (opts: {
             idToken: string;
             audience: string;
@@ -58,7 +68,7 @@ describe('GoogleOidcAdapter infrastructure', () => {
       }
     ).oauthClient;
 
-    vi.spyOn(internalClient, 'getToken').mockResolvedValue({
+    const getTokenSpy = vi.spyOn(internalClient, 'getToken').mockResolvedValue({
       tokens: { id_token: 'id-token-simulado' },
     });
     vi.spyOn(internalClient, 'verifyIdToken').mockResolvedValue({
@@ -78,8 +88,13 @@ describe('GoogleOidcAdapter infrastructure', () => {
     const verified = await adapter.exchangeCodeAndVerifyIdentity(
       'codigo-prueba',
       'nonce-esperado',
+      'pkce-verifier-value',
     );
 
+    expect(getTokenSpy).toHaveBeenCalledWith({
+      code: 'codigo-prueba',
+      codeVerifier: 'pkce-verifier-value',
+    });
     expect(verified).toEqual({
       subject: 'google-sub-123',
       email: 'ana.martinez@ucb.edu.bo',
@@ -157,7 +172,7 @@ describe('GoogleOidcAdapter infrastructure', () => {
     }
   });
 
-  it('maps Google network and 5xx failures to IdentityProviderUnavailableError', async () => {
+  it('maps Google network, timeout, and 5xx failures to IdentityProviderUnavailableError', async () => {
     const adapter = new GoogleOidcAdapter(googleConfig);
     const internalClient = (
       adapter as unknown as {
@@ -180,6 +195,16 @@ describe('GoogleOidcAdapter infrastructure', () => {
       response: { status: 503 },
     });
     vi.spyOn(internalClient, 'getToken').mockRejectedValueOnce(upstream503);
+
+    await expect(
+      adapter.exchangeCodeAndVerifyIdentity('codigo-prueba', 'nonce-esperado'),
+    ).rejects.toBeInstanceOf(IdentityProviderUnavailableError);
+
+    const timeoutErr = new DOMException(
+      'Dependency deadline exceeded',
+      'TimeoutError',
+    );
+    vi.spyOn(internalClient, 'getToken').mockRejectedValueOnce(timeoutErr);
 
     await expect(
       adapter.exchangeCodeAndVerifyIdentity('codigo-prueba', 'nonce-esperado'),

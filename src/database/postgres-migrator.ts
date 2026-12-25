@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { POSTGRES_SCHEMA } from './postgres-schema.js';
 import { POSTGRES_WRITE_LOCK } from './sql-connection.js';
 
-export const POSTGRES_SCHEMA_VERSION = 'postgres-003';
+export const POSTGRES_SCHEMA_VERSION = 'postgres-004';
 
 export async function migratePostgres(pool: Pool): Promise<boolean> {
   const client = await pool.connect();
@@ -27,7 +27,11 @@ export async function migratePostgres(pool: Pool): Promise<boolean> {
     await client.query(POSTGRES_SCHEMA);
     await client.query(
       'INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en) VALUES ($1, $2, $3)',
-      [POSTGRES_SCHEMA_VERSION, 'Esquema nativo PostgreSQL 16', new Date().toISOString()],
+      [
+        POSTGRES_SCHEMA_VERSION,
+        'Esquema nativo PostgreSQL 16 depurado (3FN)',
+        new Date().toISOString(),
+      ],
     );
     await client.query('COMMIT');
     return true;

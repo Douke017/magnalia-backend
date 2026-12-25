@@ -97,8 +97,11 @@ export type ExamEvent =
 
 export interface ExamsRepositoryPort {
   isExamOwner(teacherId: string, sectionId: string, examId: string): Promise<boolean>;
-  getExamEventCursor(examId: string): Promise<number>;
-  listExamEvents(examId: string, after: number): Promise<readonly { id: number; event: ExamEvent }[]>;
+  subscribeExamEvents(
+    examId: string,
+    onEvent: (event: ExamEvent) => void,
+    onDisconnect?: () => void,
+  ): Promise<() => void>;
   confirmReference(input: ConfirmReferenceInput): Promise<ConfirmReferenceResult>;
   isSectionOwner(teacherId: string, sectionId: string): Promise<boolean>;
   itemBelongsToSection(
@@ -158,7 +161,6 @@ export interface ExamsRepositoryPort {
     readonly examId: string;
     readonly referenceId: string;
     readonly statementObjectId: string;
-    readonly statementSha256: string;
     readonly modelo: string;
     readonly ejercicios: readonly ReferenceExercise[];
     readonly nowIso: string;

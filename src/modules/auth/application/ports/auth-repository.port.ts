@@ -28,8 +28,6 @@ export type ConfirmTeacherSignInResult =
     };
 
 export interface IAuthRepository {
-  createOAuthState(status: string, nonce: string, expiresAtIso: string): Promise<void>;
-  consumeOAuthState(status: string, nowIso: string): Promise<{ nonce: string } | null>;
   confirmTeacherSignIn(
     input: ConfirmTeacherSignInInput,
   ): Promise<ConfirmTeacherSignInResult>;

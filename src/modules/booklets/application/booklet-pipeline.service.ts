@@ -153,7 +153,6 @@ export class BookletPipelineService {
         mensaje:
           'El cuadernillo no contiene pasos que se puedan leer con certeza.',
         reintentable: false,
-        transcripcion: transcription,
         observaciones: uncertainReadingObservations(transcription),
       }))
         ? 'REQUIERE_REVISION'
@@ -161,7 +160,6 @@ export class BookletPipelineService {
     }
     return (await this.jobs.finalizeBookletTranscription({
       ...lease,
-      transcripcion: transcription,
       nowIso,
       continuePipeline: true,
     }))

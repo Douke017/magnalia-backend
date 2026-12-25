@@ -40,41 +40,6 @@ function isGoogleSubUniqueConstraintError(error: unknown): boolean {
 export class AuthPostgresRepository implements IAuthRepository {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  async createOAuthState(status: string, nonce: string, expiresAtIso: string): Promise<void> {
-    const db = this.databaseService.sql;
-    const nowIso = new Date().toISOString();
-    await db.transaction(async () => {
-      await db.prepare('DELETE FROM oauth_estado WHERE expira_en <= ?').run(nowIso);
-      await db.prepare(
-        `
-        INSERT INTO oauth_estado (estado, nonce, creado_en, expira_en, consumido_en)
-        VALUES (?, ?, ?, ?, NULL)
-        `,
-      ).run(status, nonce, nowIso, expiresAtIso);
-    });
-  }
-
-  async consumeOAuthState(
-    status: string,
-    nowIso: string,
-  ): Promise<{ nonce: string } | null> {
-    const db = this.databaseService.sql;
-    const row = (await db
-      .prepare(
-        `
-        UPDATE oauth_estado
-        SET consumido_en = ?
-        WHERE estado = ?
-          AND consumido_en IS NULL
-          AND expira_en > ?
-        RETURNING nonce
-        `,
-      )
-      .get(nowIso, status, nowIso)) as { nonce: string } | undefined;
-
-    return row ? { nonce: row.nonce } : null;
-  }
-
   async confirmTeacherSignIn(
     input: ConfirmTeacherSignInInput,
   ): Promise<ConfirmTeacherSignInResult> {
@@ -135,6 +100,10 @@ export class AuthPostgresRepository implements IAuthRepository {
         } else if (person.google_sub !== input.googleSub) {
           return { ok: false, reason: 'identity_subject_mismatch' };
         }
+
+        await db
+          .prepare('DELETE FROM sesion WHERE expira_en <= ?')
+          .run(input.nowIso);
 
         if (input.existingSessionTokenHash) {
           await db.prepare(

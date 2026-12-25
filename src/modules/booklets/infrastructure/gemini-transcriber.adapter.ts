@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   InvalidBookletResultError,
@@ -46,9 +47,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
   private client?: GoogleGenAI;
 
   constructor(@Inject(APP_CONFIG_KEY) config: AppConfig) {
-    this.model =
-      process.env['GEMINI_TRANSCRIPTION_MODEL']?.trim() ||
-      config.referenceSolverModel;
+    this.model = config.geminiTranscriptionModel;
     this.apiKey = config.geminiApiKey;
   }
 
@@ -59,15 +58,40 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
     if (!this.apiKey)
       throw new Error('Proveedor de transcripción sin credencial.');
     this.client ??= new GoogleGenAI({ apiKey: this.apiKey });
-    const response = await withProviderDeadline(GEMINI_REQUEST_TIMEOUT_MS, (signal) => this.client!.interactions.create({
-      model: this.model,
-      store: false,
-      system_instruction: INSTRUCTION,
-      input: [
-        { type: 'image', data: bytes.toString('base64'), mime_type: mimeType },
-      ],
-      response_format: { type: 'text', mime_type: 'application/json', schema },
-    }, { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } }));
+    let response;
+    try {
+      response = await withProviderDeadline(
+        GEMINI_REQUEST_TIMEOUT_MS,
+        (signal) =>
+          this.client!.interactions.create(
+            {
+              model: this.model,
+              store: false,
+              system_instruction: INSTRUCTION,
+              input: [
+                {
+                  type: 'image',
+                  data: bytes.toString('base64'),
+                  mime_type: mimeType,
+                },
+              ],
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema,
+              },
+            },
+            { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } },
+          ),
+      );
+    } catch (error) {
+      SafeLogger.warn({
+        operation: 'worker.transcription',
+        event: 'transcriber_provider_failed',
+        reason: error instanceof Error ? error.name : 'unknown_error',
+      });
+      throw error;
+    }
 
     try {
       const data = JSON.parse(response.output_text ?? '') as {

@@ -6,7 +6,7 @@ describe('validateAppEnv', () => {
     PORT: '3100',
     DATABASE_URL: 'postgresql://magnalia:magnalia-local@127.0.0.1:5432/magnalia',
     ALLOWED_EMAIL_DOMAIN: 'UCB.EDU.BO',
-    SESSION_SECRET: 'secreto-ficticio-test',
+    SESSION_SECRET: 'secreto-ficticio-de-al-menos-32-caracteres-ok',
     GOOGLE_CLIENT_ID: '0000-ficticio.apps.googleusercontent.com',
     GOOGLE_CLIENT_SECRET: 'GOCSPX-ficticio',
     GOOGLE_REDIRECT_URI: 'http://localhost:3100/api/auth/google/callback',
@@ -179,5 +179,43 @@ describe('validateAppEnv', () => {
         S3_ENDPOINT: 'ftp://invalido.local',
       }),
     ).toThrow(/S3_ENDPOINT/);
+  });
+
+  it('requires SESSION_SECRET of at least 32 characters in production and validates centralized optional env vars', () => {
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'production',
+        GOOGLE_REDIRECT_URI:
+          'https://piloto.ucb.edu.bo/api/auth/google/callback',
+        SESSION_COOKIE_SECURE: 'true',
+        SESSION_SECRET: 'demasiado-corto',
+      }),
+    ).toThrow(/SESSION_SECRET/);
+
+    expect(() =>
+      validateAppEnv({
+        ...baseValidEnv,
+        NODE_ENV: 'production',
+        GOOGLE_REDIRECT_URI:
+          'https://piloto.ucb.edu.bo/api/auth/google/callback',
+        SESSION_COOKIE_SECURE: 'true',
+        PGSSLMODE: 'no-verify',
+      }),
+    ).toThrow(/PGSSLMODE/);
+
+    const custom = validateAppEnv({
+      ...baseValidEnv,
+      PG_POOL_MAX: '12',
+      PGSSLMODE: 'verify-full',
+      TRUST_PROXY: 'false',
+      GEMINI_TRANSCRIPTION_MODEL: 'gemini-4-flash',
+      TYPST_BIN: '/usr/local/bin/typst',
+    });
+    expect(custom.pgPoolMax).toBe(12);
+    expect(custom.pgSslMode).toBe('verify-full');
+    expect(custom.trustProxy).toBe(false);
+    expect(custom.geminiTranscriptionModel).toBe('gemini-4-flash');
+    expect(custom.typstBin).toBe('/usr/local/bin/typst');
   });
 });

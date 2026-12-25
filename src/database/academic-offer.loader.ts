@@ -49,7 +49,6 @@ export interface PersonOfferInput {
   readonly id: string;
   readonly universityEmail: string;
   readonly fullName: string;
-  readonly ci: string | null;
   readonly accessRole: AccessRole;
   readonly createdAt: string;
 }
@@ -92,7 +91,6 @@ interface ExistingPersonRow {
   id: string;
   correo_universitario: string;
   nombre_completo: string;
-  ci: string | null;
   perfil_acceso: AccessRole;
 }
 
@@ -139,14 +137,14 @@ async function reconcilePeople(
   people: readonly PersonOfferInput[],
 ): Promise<void> {
   const findConflict = db.prepare<[string, string], ExistingPersonRow>(`
-    SELECT id, correo_universitario, nombre_completo, ci, perfil_acceso
+    SELECT id, correo_universitario, nombre_completo, perfil_acceso
     FROM persona
     WHERE id = ? OR lower(correo_universitario) = lower(?)
   `);
   const insert = db.prepare(`
     INSERT INTO persona (
-      id, correo_universitario, nombre_completo, ci, perfil_acceso, google_sub, creado_en
-    ) VALUES (?, ?, ?, ?, ?, NULL, ?)
+      id, correo_universitario, nombre_completo, perfil_acceso, google_sub, creado_en
+    ) VALUES (?, ?, ?, ?, NULL, ?)
   `);
 
   for (let index = 0; index < people.length; index++) {
@@ -157,7 +155,7 @@ async function reconcilePeople(
     const matches = await findConflict.all(id, email);
 
     if (matches.length === 0) {
-      await insert.run(id, email, p.fullName, p.ci, p.accessRole, p.createdAt);
+      await insert.run(id, email, p.fullName, p.accessRole, p.createdAt);
       continue;
     }
 
@@ -174,7 +172,6 @@ async function reconcilePeople(
       existing.id === id &&
       existing.correo_universitario.toLowerCase() === email &&
       existing.nombre_completo === p.fullName &&
-      existing.ci === p.ci &&
       existing.perfil_acceso === p.accessRole;
 
     if (!isIdentical) {

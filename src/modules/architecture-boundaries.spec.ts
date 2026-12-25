@@ -175,6 +175,7 @@ function findDomainViolations(domainRoot: string, file: string, dependencies: re
     resolve(SRC_ROOT, 'common/constants/app.constants.js'),
     resolve(SRC_ROOT, 'common/validation/exercise-identity.js'),
     resolve(SRC_ROOT, 'common/validation/math-delimiters.js'),
+    resolve(SRC_ROOT, 'common/validation/read-result.js'),
     resolve(SRC_ROOT, 'common/validation/score-precision.js'),
   ]);
   return dependencies.flatMap(({ specifier, importedNames }) => {

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_CONFIG_KEY, type AppConfig } from '../../config/app.config.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { ReportStorageService } from './application/report-storage.service.js';
 import { ReportsService } from './application/reports.service.js';
@@ -17,10 +18,9 @@ import { ReportsController } from './presentation/reports.controller.js';
     { provide: REPORTS_REPOSITORY_PORT, useClass: ReportsPostgresRepository },
     {
       provide: REPORT_PDF_GENERATOR_PORT,
-      useFactory: () =>
-        new TypstCliCompilerAdapter(
-          process.env['TYPST_BIN']?.trim() || 'typst',
-        ),
+      inject: [APP_CONFIG_KEY],
+      useFactory: (config: AppConfig) =>
+        new TypstCliCompilerAdapter(config.typstBin),
     },
   ],
   exports: [REPORT_PDF_GENERATOR_PORT, ReportStorageService],

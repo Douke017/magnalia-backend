@@ -214,11 +214,58 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
         .query({ sesion: bearerToken })
         .expect(401);
 
+      // Verify schema cleanup: zero obsolete ephemeral tables and zero persona.ci column.
+      const obsoleteTables = await sql
+        .prepare<[string], { table_name: string }>(
+          `SELECT table_name
+           FROM information_schema.tables
+           WHERE table_schema = ?
+             AND table_name IN ('oauth_estado', 'evento_examen', 'confirmacion_referencia')`,
+        )
+        .all(schema);
+      expect(obsoleteTables).toEqual([]);
+
+      const obsoleteCiColumn = await sql
+        .prepare<[string], { column_name: string }>(
+          `SELECT column_name
+           FROM information_schema.columns
+           WHERE table_schema = ?
+             AND table_name = 'persona'
+             AND column_name = 'ci'`,
+        )
+        .all(schema);
+      expect(obsoleteCiColumn).toEqual([]);
+
       // Verify deleting a competency element that already has exams is blocked (HTTP 409 and DB RESTRICT 23503).
       await agent.delete(`${sectionRoute}/elementos/${item}`).expect(409);
       await expect(
         sql.prepare('DELETE FROM elemento_competencia WHERE id = ?').run(item),
       ).rejects.toMatchObject({ code: '23503' });
+
+      // Open a live SSE stream over PostgreSQL LISTEN/NOTIFY before submitting the booklet.
+      const serverAddress = app.getHttpServer().listen().address();
+      const port =
+        typeof serverAddress === 'object' && serverAddress !== null
+          ? serverAddress.port
+          : 0;
+      const sseAbort = new AbortController();
+      const sseRes = await fetch(`http://127.0.0.1:${port}${examRoute}/eventos`, {
+        headers: {
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        signal: sseAbort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      const sseReader = sseRes.body!.getReader();
+      const sseDecoder = new TextDecoder();
+      let sseBuffer = '';
+      while (!sseBuffer.includes(': connected')) {
+        const chunk = await sseReader.read();
+        if (chunk.done) break;
+        sseBuffer += sseDecoder.decode(chunk.value, { stream: true });
+      }
+      expect(sseBuffer).toContain(': connected');
 
       const booklet = await agent
         .post(examRoute + '/cuadernillos')
@@ -228,6 +275,17 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
         .attach('paginas', testPage, { filename: 'hoja.png', contentType: 'image/png' })
         .expect(202);
       const path = String(booklet.headers['location']);
+
+      while (!sseBuffer.includes('"cambio":"recepcion"')) {
+        const chunk = await sseReader.read();
+        if (chunk.done) break;
+        sseBuffer += sseDecoder.decode(chunk.value, { stream: true });
+      }
+      sseAbort.abort();
+      await sseReader.cancel().catch(() => undefined);
+      expect(sseBuffer).toContain(`"examenId":"${exam}"`);
+      expect(sseBuffer).toContain('"tipo":"cuadernillo"');
+      expect(sseBuffer).toContain('"cambio":"recepcion"');
 
       const worker = app.get(BookletsWorkerService);
       expect(await worker.processNextJob()).toMatchObject({ processed: true });
@@ -271,13 +329,6 @@ describe.runIf(Boolean(postgresUrl))('PostgreSQL 16 end-to-end academic workflow
 
       // Verify ownership isolation directly on the PDF endpoint (foreign teacher receives 404).
       await foreignAgent.get(path + '/informe').expect(404);
-
-      const history = await sql
-        .prepare<[string], { total: number }>(
-          'SELECT count(*) AS total FROM evento_examen WHERE examen_id = ?',
-        )
-        .get(exam);
-      expect(history?.total).toBeGreaterThan(0);
 
       // Verify normalized relational grading rows exist in PostgreSQL (3FN).
       const bookletId = path.split('/').at(-1)!;

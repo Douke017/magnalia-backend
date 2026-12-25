@@ -42,7 +42,7 @@ import {
   loadBookletTranscription,
   replaceBookletObservations,
 } from './booklet-records.helpers.js';
-import { TERMINAL_REFERENCE_FAILURE_MESSAGE } from './resume-booklets.js';
+import { TERMINAL_REFERENCE_FAILURE_MESSAGE } from '../../../database/booklet-reference-resume.js';
 
 interface BookletRow {
   id: string;
@@ -1206,7 +1206,6 @@ export class BookletsPostgresRepository
     readonly leaseToken: string;
     readonly bookletId: string;
     readonly examId: string;
-    readonly transcripcion: readonly TranscribedStep[];
     readonly continuePipeline?: boolean;
     readonly nowIso: string;
   }): Promise<boolean> {
@@ -1278,7 +1277,6 @@ export class BookletsPostgresRepository
     readonly codigo: ProcessingIssueCode;
     readonly mensaje: string;
     readonly reintentable: boolean;
-    readonly transcripcion?: readonly TranscribedStep[];
     readonly observaciones?: readonly Phase1Observation[];
     readonly nowIso: string;
   }): Promise<boolean> {

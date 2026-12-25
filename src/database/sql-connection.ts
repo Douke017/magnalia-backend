@@ -4,10 +4,17 @@ import pg, { type PoolClient } from 'pg';
 type StatementResult = { changes: number };
 
 export const POSTGRES_WRITE_LOCK = 1083074101;
+export const EXAM_EVENTS_PG_CHANNEL = 'magnalia_exam_events';
 
 const PG_OID_INT8 = 20;
 const PG_OID_TIMESTAMPTZ = 1184;
 const PG_OID_JSONB = 3802;
+
+export interface PostgresConnectionOptions {
+  readonly pgSslMode?: string;
+  readonly pgPoolMax?: number;
+  readonly nodeEnv?: 'development' | 'test' | 'production';
+}
 
 function postgresParameters(sql: string, args: unknown[]): [string, unknown[]] {
   const values: unknown[] = [];
@@ -22,49 +29,82 @@ function postgresParameters(sql: string, args: unknown[]): [string, unknown[]] {
   return [text, values];
 }
 
-function resolvePostgresPoolConfig(url: string): {
+export function resolvePostgresPoolConfig(
+  url: string,
+  options?: PostgresConnectionOptions,
+): {
   readonly connectionString: string;
   readonly ssl: pg.PoolConfig['ssl'];
 } {
-  const envMode = process.env['PGSSLMODE']?.trim().toLowerCase();
-  if (envMode === 'disable') {
+  const nodeEnv =
+    options?.nodeEnv ??
+    (process.env['NODE_ENV']?.trim() === 'production'
+      ? 'production'
+      : 'development');
+  const envMode = (options?.pgSslMode ?? process.env['PGSSLMODE'])
+    ?.trim()
+    .toLowerCase();
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    if (envMode === 'disable') {
+      return { connectionString: url, ssl: false };
+    }
+    return {
+      connectionString: url,
+      ssl: { rejectUnauthorized: true },
+    };
+  }
+
+  const queryMode = parsed.searchParams.get('sslmode')?.trim().toLowerCase();
+  const effectiveMode = envMode || queryMode;
+  const host = parsed.hostname.toLowerCase();
+  const isLocal =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === 'postgres';
+
+  if (effectiveMode === 'disable') {
+    parsed.searchParams.delete('sslmode');
+    return { connectionString: parsed.toString(), ssl: false };
+  }
+
+  if (isLocal && !effectiveMode) {
     return { connectionString: url, ssl: false };
   }
-  try {
-    const parsed = new URL(url);
-    const queryMode = parsed.searchParams.get('sslmode')?.trim().toLowerCase();
-    if (queryMode === 'disable') {
-      return { connectionString: url, ssl: false };
+
+  if (effectiveMode === 'no-verify') {
+    if (nodeEnv === 'production') {
+      throw new Error(
+        'Configuracion invalida: sslmode=no-verify no esta permitido cuando NODE_ENV=production.',
+      );
     }
-    if (queryMode === 'verify-full' || queryMode === 'verify-ca') {
-      return { connectionString: url, ssl: undefined };
-    }
-    const host = parsed.hostname.toLowerCase();
-    const isLocal =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host === 'postgres';
-    if (isLocal && !queryMode && !envMode) {
-      return { connectionString: url, ssl: false };
-    }
-    if (queryMode === 'require' || queryMode === 'prefer') {
-      parsed.searchParams.delete('sslmode');
-    }
+    parsed.searchParams.delete('sslmode');
     return {
       connectionString: parsed.toString(),
       ssl: { rejectUnauthorized: false },
     };
-  } catch {
-    return { connectionString: url, ssl: undefined };
   }
+
+  parsed.searchParams.delete('sslmode');
+  return {
+    connectionString: parsed.toString(),
+    ssl: { rejectUnauthorized: true },
+  };
 }
 
-export function openPostgresPool(url: string): pg.Pool {
-  const { connectionString, ssl } = resolvePostgresPoolConfig(url);
-  const rawMax = Number(process.env['PG_POOL_MAX']);
-  const max = Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 50 ? rawMax : 5;
+export function openPostgresPool(
+  url: string,
+  options?: PostgresConnectionOptions,
+): pg.Pool {
+  const { connectionString, ssl } = resolvePostgresPoolConfig(url, options);
+  const rawMax = options?.pgPoolMax ?? Number(process.env['PG_POOL_MAX']);
+  const max =
+    Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 50 ? rawMax : 5;
   return new pg.Pool({
     connectionString,
     ssl,
@@ -78,7 +118,9 @@ export function openPostgresPool(url: string): pg.Pool {
           return (value: string) => {
             const number = Number(value);
             if (!Number.isSafeInteger(number)) {
-              throw new RangeError('PostgreSQL integer exceeds the supported range.');
+              throw new RangeError(
+                'PostgreSQL integer exceeds the supported range.',
+              );
             }
             return number;
           };
@@ -92,6 +134,19 @@ export function openPostgresPool(url: string): pg.Pool {
         return pg.types.getTypeParser(oid, format);
       },
     },
+  });
+}
+
+export function openPostgresListenerClient(
+  url: string,
+  options?: PostgresConnectionOptions,
+): pg.Client {
+  const { connectionString, ssl } = resolvePostgresPoolConfig(url, options);
+  return new pg.Client({
+    connectionString,
+    ssl,
+    connectionTimeoutMillis: 5_000,
+    keepAlive: true,
   });
 }
 

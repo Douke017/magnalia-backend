@@ -5,12 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   Body,
+  type CallHandler,
   Controller,
   Delete,
+  type ExecutionContext,
   Get,
   HttpCode,
   HttpException,
   HttpStatus,
+  Injectable,
+  type NestInterceptor,
   OnApplicationShutdown,
   Param,
   Post,
@@ -21,6 +25,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiConflictResponse,
   ApiConsumes,
@@ -32,12 +37,15 @@ import {
   ApiOperation,
   ApiParam,
   ApiPayloadTooLargeResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
 import { diskStorage } from 'multer';
+import type { Observable } from 'rxjs';
 import {
   HTTP_ERROR_MESSAGES,
   SESSION_SECURITY_SCHEME_NAME,
@@ -62,6 +70,7 @@ import {
 import {
   RosterFileTooLargeError,
   AcademicConflictError,
+  AcademicDependencyUnavailableError,
   InvalidRosterError,
   AcademicResourceNotFoundError,
   InvalidAcademicRequestError,
@@ -124,6 +133,32 @@ function createRosterDiskStorage() {
   });
 }
 
+@Injectable()
+class RosterTempCleanupInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const http = context.switchToHttp();
+    const request = http.getRequest<Request & { file?: Express.Multer.File }>();
+    const response = http.getResponse<Response>();
+
+    response.once('close', () => {
+      const uploadedPath = request.file?.path;
+      if (!uploadedPath) {
+        return;
+      }
+      void rm(uploadedPath, { force: true }).catch(() => {
+        SafeLogger.warn({
+          operation: 'POST /api/paralelos/:id/nomina/importaciones',
+          event: 'temporary_cleanup_failed',
+          statusCode: response.statusCode,
+          reason: 'temp_file_cleanup_failed',
+        });
+      });
+    });
+
+    return next.handle();
+  }
+}
+
 function buildApiErrorException(
   statusCode: HttpStatus,
   code: ApiErrorCode,
@@ -180,6 +215,13 @@ function translateAcademicSetupError(error: unknown): never {
       error.filas,
     );
   }
+  if (error instanceof AcademicDependencyUnavailableError) {
+    throw buildApiErrorException(
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'DEPENDENCIA_NO_DISPONIBLE',
+      error.message,
+    );
+  }
   throw error;
 }
 
@@ -189,6 +231,11 @@ const itemIdPipe = createUuidParamPipe(
 
 @ApiTags('Base académica')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
+@ApiServiceUnavailableResponse({
+  description: 'Dependencia temporalmente indisponible.',
+  type: CodedApiErrorDto,
+})
 @UseGuards(TeacherAuthGuard)
 @Controller('paralelos')
 export class AcademicSetupController implements OnApplicationShutdown {
@@ -420,8 +467,11 @@ export class AcademicSetupController implements OnApplicationShutdown {
       limits: {
         fileSize: ROSTER_MAX_FILE_BYTES,
         files: 1,
+        fields: 0,
+        fieldSize: 1024,
       },
     }),
+    RosterTempCleanupInterceptor,
   )
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: RosterUpload })

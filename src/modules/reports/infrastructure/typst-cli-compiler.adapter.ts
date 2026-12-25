@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { exerciseIdentity, exerciseKeyInReference } from '../../../common/validation/exercise-identity.js';
-import { cleanReadResult } from '../../booklets/application/read-result.js';
+import { cleanReadResult } from '../../../common/validation/read-result.js';
 import {
   ReportCompilationError,
   type GenerateReportPdfInput,

@@ -28,6 +28,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -281,6 +282,7 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
 
 @ApiTags('Examen')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME_NAME)
+@ApiBearerAuth('sesion_docente_bearer')
 @UseGuards(TeacherAuthGuard)
 @Controller('paralelos/:id/examenes')
 export class ExamsController implements OnApplicationShutdown {

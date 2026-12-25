@@ -143,7 +143,6 @@ export class BookletsWorkerService {
           leaseToken: claimed.leaseToken,
           bookletId: claimed.bookletId,
           examId: claimed.examId,
-          transcripcion: stageResult.transcription,
           nowIso: finishIso,
         });
         return {
@@ -166,7 +165,6 @@ export class BookletsWorkerService {
               'El cuadernillo requiere revision docente.',
             ),
             reintentable: stageResult.retryable === true,
-            transcripcion: stageResult.transcription,
             observaciones: stageResult.observations,
             nowIso: finishIso,
           });

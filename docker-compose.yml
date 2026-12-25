@@ -73,7 +73,7 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
       S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     restart: unless-stopped
 
   worker:

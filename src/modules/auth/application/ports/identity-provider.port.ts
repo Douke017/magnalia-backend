@@ -6,6 +6,7 @@ export interface AuthorizationRequestParams {
   readonly state: string;
   readonly nonce: string;
   readonly allowedDomain: string;
+  readonly codeChallenge?: string;
 }
 
 export class InvalidIdentityError extends Error {
@@ -33,5 +34,6 @@ export interface IIdentityProvider {
   exchangeCodeAndVerifyIdentity(
     code: string,
     expectedNonce: string,
+    codeVerifier?: string,
   ): Promise<VerifiedIdentity>;
 }

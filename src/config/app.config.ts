@@ -9,6 +9,9 @@ export interface AppConfig {
   nodeEnv: 'development' | 'test' | 'production';
   port: number;
   databaseUrl: string;
+  pgSslMode?: string;
+  pgPoolMax: number;
+  trustProxy: boolean | number;
   allowedEmailDomain: string;
   googleClientId: string;
   googleClientSecret: string;
@@ -30,6 +33,8 @@ export interface AppConfig {
   s3PutTimeoutMs: number;
   geminiApiKey?: string;
   referenceSolverModel: string;
+  geminiTranscriptionModel: string;
+  typstBin: string;
   referenceMaxAttempts: number;
   workerLeaseSeconds: number;
   workerPollIntervalMs: number;
@@ -37,6 +42,15 @@ export interface AppConfig {
 }
 
 const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
+const VALID_PG_SSL_MODES = new Set([
+  'disable',
+  'allow',
+  'prefer',
+  'require',
+  'verify-ca',
+  'verify-full',
+  'no-verify',
+]);
 
 function readTrimmedString(
   env: Record<string, unknown>,
@@ -149,6 +163,49 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     throw new Error(
       `Configuracion invalida: faltan variables obligatorias para Google OpenID Connect: ${missingVars.join(', ')}.`,
     );
+  }
+
+  if (nodeEnv === 'production' && sessionSecret!.length < 32) {
+    throw new Error(
+      'Configuracion invalida: SESSION_SECRET debe tener al menos 32 caracteres cuando NODE_ENV=production.',
+    );
+  }
+
+  const pgSslModeRaw = readTrimmedString(env, 'PGSSLMODE')?.toLowerCase();
+  if (pgSslModeRaw !== undefined && !VALID_PG_SSL_MODES.has(pgSslModeRaw)) {
+    throw new Error(
+      'Configuracion invalida: PGSSLMODE tiene un modo TLS no reconocido.',
+    );
+  }
+  if (nodeEnv === 'production' && pgSslModeRaw === 'no-verify') {
+    throw new Error(
+      'Configuracion invalida: PGSSLMODE=no-verify no esta permitido cuando NODE_ENV=production.',
+    );
+  }
+
+  const pgPoolMax = parsePositiveInteger(
+    readTrimmedString(env, 'PG_POOL_MAX'),
+    'PG_POOL_MAX',
+    DEFAULT_CONFIG_VALUES.PG_POOL_MAX,
+    50,
+  );
+
+  const rawTrustProxy = readTrimmedString(env, 'TRUST_PROXY');
+  let trustProxy: boolean | number = DEFAULT_CONFIG_VALUES.TRUST_PROXY;
+  if (rawTrustProxy !== undefined) {
+    const normalizedTrust = rawTrustProxy.toLowerCase();
+    if (normalizedTrust === 'true') {
+      trustProxy = true;
+    } else if (normalizedTrust === 'false') {
+      trustProxy = false;
+    } else if (/^\d+$/.test(rawTrustProxy)) {
+      const hops = Number.parseInt(rawTrustProxy, 10);
+      trustProxy = hops === 0 ? false : hops;
+    } else {
+      throw new Error(
+        'Configuracion invalida: TRUST_PROXY debe ser "true", "false" o un entero no negativo.',
+      );
+    }
   }
 
   let parsedRedirectUri: URL;
@@ -319,6 +376,11 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
   const referenceSolverModel =
     readTrimmedString(env, 'REFERENCE_SOLVER_MODEL') ??
     DEFAULT_CONFIG_VALUES.REFERENCE_SOLVER_MODEL;
+  const geminiTranscriptionModel =
+    readTrimmedString(env, 'GEMINI_TRANSCRIPTION_MODEL') ??
+    referenceSolverModel;
+  const typstBin =
+    readTrimmedString(env, 'TYPST_BIN') ?? DEFAULT_CONFIG_VALUES.TYPST_BIN;
 
   const referenceMaxAttempts = parsePositiveInteger(
     readTrimmedString(env, 'REFERENCE_MAX_ATTEMPTS'),
@@ -358,6 +420,9 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     nodeEnv,
     port,
     databaseUrl,
+    pgSslMode: pgSslModeRaw,
+    pgPoolMax,
+    trustProxy,
     allowedEmailDomain: allowedEmailDomain!.toLowerCase(),
     googleClientId: googleClientId!,
     googleClientSecret: googleClientSecret!,
@@ -379,6 +444,8 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     s3PutTimeoutMs,
     geminiApiKey,
     referenceSolverModel,
+    geminiTranscriptionModel,
+    typstBin,
     referenceMaxAttempts,
     workerLeaseSeconds,
     workerPollIntervalMs,

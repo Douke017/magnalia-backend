@@ -6,7 +6,6 @@ import type {
   BookletSummary,
   Phase1Observation,
   PageDownloadMetadata,
-  TranscribedStep,
 } from '../types/booklets.types.js';
 
 export const BOOKLETS_REPOSITORY_PORT = Symbol(
@@ -170,7 +169,6 @@ export interface BookletsRepositoryPort {
     readonly leaseToken: string;
     readonly bookletId: string;
     readonly examId: string;
-    readonly transcripcion: readonly TranscribedStep[];
     readonly continuePipeline?: boolean;
     readonly nowIso: string;
   }): Promise<boolean>;
@@ -181,7 +179,6 @@ export interface BookletsRepositoryPort {
     readonly codigo: ProcessingIssueCode;
     readonly mensaje: string;
     readonly reintentable: boolean;
-    readonly transcripcion?: readonly TranscribedStep[];
     readonly observaciones?: readonly Phase1Observation[];
     readonly nowIso: string;
   }): Promise<boolean>;
