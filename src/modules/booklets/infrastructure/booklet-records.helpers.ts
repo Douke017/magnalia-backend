@@ -1,140 +1,422 @@
+import { randomUUID } from 'node:crypto';
+import type { BookletStatus } from '../../../common/constants/app.constants.js';
 import {
   scoreFromUnits,
   scoreUnits,
 } from '../../../common/validation/score-precision.js';
-import { exerciseIdentity } from '../../../common/validation/exercise-identity.js';
 import type { SqlConnection } from '../../../database/sql-connection.js';
-import type { PageStep } from '../application/ports/booklet-pipeline.port.js';
+import type { ArtifactCache } from '../../../storage/artifact-cache.js';
+import { parseExerciseSolutionMarkdown } from '../../../storage/markdown-solution.js';
+import { parsePageTranscriptionYaml } from '../../../storage/yaml-document.js';
+import type {
+  ReferenceEntry,
+  ReferenceExercise,
+} from '../../exams/application/types/exams.types.js';
+import { identifyReferenceExercise } from '../../exams/domain/reference-exercises.js';
 import type {
   Phase1Observation,
   ResultAssessment,
   ResultAssessmentItem,
   TranscribedStep,
 } from '../application/types/booklets.types.js';
+import {
+  fromStoredClosingMark,
+  type HarnessReferenceDescriptor,
+  mergeObservationsIntoHarnessSteps,
+  orderStepsForHarness,
+  orderTranscribedStepsForHarness,
+  type RawHarnessPage,
+  stepStateToObservationCategory,
+} from '../domain/harness-step-ordering.js';
 
-interface ObservationRow {
-  ejercicio: string;
-  pagina: number;
-  paso: number;
-  categoria: Phase1Observation['categoria'];
-  detalle: string;
+export type BookletProcessState =
+  | 'EN_COLA'
+  | 'TRANSCRIBIENDO'
+  | 'ESPERA_REFERENCIA'
+  | 'VERIFICANDO'
+  | 'POR_CONFIRMAR'
+  | 'CONFIRMADO'
+  | 'FALLIDO';
+
+export type BookletReportState =
+  | 'SIN_GENERAR'
+  | 'PENDIENTE'
+  | 'LISTO'
+  | 'FALLIDO';
+
+export function projectBookletStatus(
+  processState: BookletProcessState,
+  reportState: BookletReportState,
+): BookletStatus {
+  if (processState === 'FALLIDO') {
+    return 'FALLIDO';
+  }
+  if (reportState === 'LISTO' || processState === 'CONFIRMADO') {
+    return 'LISTO';
+  }
+  if (reportState === 'PENDIENTE') {
+    return 'GENERANDO_PDF';
+  }
+  switch (processState) {
+    case 'EN_COLA':
+      return 'EN_COLA';
+    case 'TRANSCRIBIENDO':
+      return 'TRANSCRIBIENDO';
+    case 'ESPERA_REFERENCIA':
+      return 'ESPERA_REFERENCIA';
+    case 'VERIFICANDO':
+      return 'COMPARANDO';
+    case 'POR_CONFIRMAR':
+      return 'REQUIERE_REVISION';
+  }
 }
 
-interface AssessmentItemRow {
+interface StoredDevelopmentStepRow {
+  etiqueta_ejercicio: string;
+  pagina_numero: number;
+  orden: number;
+  latex_leido: string | null;
+  latex_corregido_docente: string | null;
+  marca_cierre: string | null;
+  estado_paso: string;
+  detalle_verificacion: string | null;
+}
+
+interface PageTranscriptionObjectRow {
+  numero: number;
+  clave_almacenamiento: string;
+  sha256: string;
+}
+
+interface ExerciseSolutionRow {
+  id: string;
+  orden: number;
+  clave_ejercicio: string;
+  etiqueta_ejercicio: string;
+  resultado_esperado_latex: string | null;
+  puntaje_maximo: number | null;
+  solucion_clave: string | null;
+  solucion_sha256: string | null;
+}
+
+interface AssessmentJoinRow {
   ejercicio_id: string;
   ejercicio: string;
-  estado: ResultAssessmentItem['estado'];
-  motivo: string;
-  resultado_esperado: string | null;
-  resultado_leido: string | null;
+  estado_evaluacion: ResultAssessmentItem['estado'];
+  fundamento: string;
+  resultado_esperado_latex: string | null;
+  resultado_leido_latex: string | null;
   puntaje_maximo: number | null;
-  puntos: number | null;
+  puntaje_propuesto: number | null;
+  puntaje_final: number | null;
   evidencia_pagina: number | null;
   evidencia_paso: number | null;
   evidencia_ejercicio: string | null;
 }
 
-export async function loadBookletTranscription(
+export async function loadBookletStepsAndObservations(
   db: SqlConnection,
+  artifactCache: ArtifactCache,
   bookletId: string,
-): Promise<TranscribedStep[]> {
-  const pages = await db
-    .prepare<[string], { numero: number; pasos_json: string }>(
-      `SELECT numero, pasos_json
-       FROM cuadernillo_transcripcion_pagina
+): Promise<{
+  readonly transcription: TranscribedStep[];
+  readonly observations: Phase1Observation[];
+}> {
+  const stepRows = await db
+    .prepare<[string], StoredDevelopmentStepRow>(
+      `SELECT
+         etiqueta_ejercicio,
+         pagina_numero,
+         orden,
+         latex_leido,
+         latex_corregido_docente,
+         marca_cierre,
+         estado_paso,
+         detalle_verificacion
+       FROM paso_desarrollo
        WHERE cuadernillo_id = ?
-       ORDER BY numero ASC`,
+       ORDER BY pagina_numero ASC, orden ASC`,
     )
     .all(bookletId);
 
-  const lastByExercise = new Map<string, number>();
-  return pages.flatMap(({ numero, pasos_json }) =>
-    (JSON.parse(pasos_json) as PageStep[]).map((input) => {
-      const { key } = exerciseIdentity(input.ejercicio);
-      const step = (lastByExercise.get(key) ?? 0) + 1;
-      lastByExercise.set(key, step);
-      return { ...input, pagina: numero, paso: step };
+  if (stepRows.length > 0) {
+    const pagesByNumber = new Map<number, RawHarnessPage['steps'][number][]>();
+    for (const row of stepRows) {
+      const effectiveLatex = row.latex_corregido_docente ?? row.latex_leido;
+      const reading: TranscribedStep['lectura'] =
+        row.estado_paso === 'DUDA_LECTURA' || effectiveLatex === null
+          ? 'DUDOSA'
+          : 'LEGIBLE';
+      const closingMark = fromStoredClosingMark(row.marca_cierre);
+      const list = pagesByNumber.get(row.pagina_numero) ?? [];
+      list.push({
+        ejercicio: row.etiqueta_ejercicio,
+        latex: reading === 'DUDOSA' ? null : effectiveLatex,
+        lectura: reading,
+        ...(closingMark !== undefined ? { marcaCierre: closingMark } : {}),
+      });
+      pagesByNumber.set(row.pagina_numero, list);
+    }
+
+    const ordered = orderStepsForHarness(
+      [...pagesByNumber.entries()].map(([pageNumber, steps]) => ({
+        pageNumber,
+        steps,
+      })),
+    );
+
+    const observations: Phase1Observation[] = [];
+    for (let index = 0; index < stepRows.length; index += 1) {
+      const rawRow = stepRows[index]!;
+      const orderedStep = ordered[index]!;
+      const category = stepStateToObservationCategory(rawRow.estado_paso);
+      if (category && rawRow.detalle_verificacion) {
+        observations.push({
+          ejercicio: orderedStep.ejercicio,
+          pagina: orderedStep.pagina,
+          paso: orderedStep.paso,
+          categoria: category,
+          detalle: rawRow.detalle_verificacion,
+        });
+      }
+    }
+
+    const transcription: TranscribedStep[] = ordered.map(
+      ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
+        ejercicio,
+        pagina,
+        paso,
+        latex,
+        lectura,
+        ...(marcaCierre !== undefined ? { marcaCierre } : {}),
+      }),
+    );
+
+    return { transcription, observations };
+  }
+
+  const pageObjects = await db
+    .prepare<[string], PageTranscriptionObjectRow>(
+      `SELECT
+         cp.numero,
+         op.clave_almacenamiento,
+         op.sha256
+       FROM cuadernillo_pagina cp
+       INNER JOIN objeto_privado op
+         ON op.id = cp.transcripcion_objeto_id AND op.estado = 'CONFIRMADO'
+       WHERE cp.cuadernillo_id = ?
+       ORDER BY cp.numero ASC`,
+    )
+    .all(bookletId);
+
+  const rawPages: RawHarnessPage[] = [];
+  for (const page of pageObjects) {
+    const yamlContent = await artifactCache.getTextBySha256(
+      page.clave_almacenamiento,
+      page.sha256,
+    );
+    const parsed = parsePageTranscriptionYaml(yamlContent);
+    rawPages.push({
+      pageNumber: page.numero,
+      steps: parsed.steps.map((step) => ({
+        ejercicio: step.ejercicio,
+        latex: step.latex,
+        lectura: step.lectura,
+        ...(step.marcaCierre !== undefined
+          ? {
+              marcaCierre:
+                step.marcaCierre === 'FINAL'
+                  ? 'LIMITE_VISIBLE'
+                  : step.marcaCierre,
+            }
+          : {}),
+      })),
+    });
+  }
+
+  const ordered = orderStepsForHarness(rawPages);
+  const transcription: TranscribedStep[] = ordered.map(
+    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
+      ejercicio,
+      pagina,
+      paso,
+      latex,
+      lectura,
+      ...(marcaCierre !== undefined ? { marcaCierre } : {}),
     }),
   );
+
+  return { transcription, observations: [] };
 }
 
-export async function loadBookletObservations(
+export async function loadExamReferenceEntries(
   db: SqlConnection,
-  bookletId: string,
-): Promise<Phase1Observation[]> {
+  artifactCache: ArtifactCache,
+  examId: string,
+): Promise<{
+  readonly entries: ReferenceEntry[];
+  readonly exercises: ReferenceExercise[];
+}> {
   const rows = await db
-    .prepare<[string], ObservationRow>(
-      `SELECT ejercicio, pagina, paso, categoria, detalle
-       FROM cuadernillo_observacion
-       WHERE cuadernillo_id = ?
-       ORDER BY id ASC`,
+    .prepare<[string], ExerciseSolutionRow>(
+      `SELECT
+         ej.id,
+         ej.orden,
+         ej.clave_ejercicio,
+         ej.etiqueta_ejercicio,
+         ej.resultado_esperado_latex,
+         ej.puntaje_maximo,
+         op.clave_almacenamiento AS solucion_clave,
+         op.sha256 AS solucion_sha256
+       FROM ejercicio ej
+       LEFT JOIN objeto_privado op
+         ON op.id = ej.solucion_objeto_id AND op.estado = 'CONFIRMADO'
+       WHERE ej.examen_id = ?
+       ORDER BY ej.orden ASC`,
     )
-    .all(bookletId);
-  return rows.map((row) => ({
-    ejercicio: row.ejercicio,
-    pagina: row.pagina,
-    paso: row.paso,
-    categoria: row.categoria,
-    detalle: row.detalle,
-  }));
+    .all(examId);
+
+  const entries: ReferenceEntry[] = [];
+  const exercises: ReferenceExercise[] = [];
+
+  for (const row of rows) {
+    let steps: ReferenceEntry['pasos'] = [];
+    if (row.solucion_clave && row.solucion_sha256) {
+      const markdown = await artifactCache.getTextBySha256(
+        row.solucion_clave,
+        row.solucion_sha256,
+      );
+      steps = [...parseExerciseSolutionMarkdown(markdown)];
+    }
+    const { key, parentKey } = identifyReferenceExercise(
+      row.etiqueta_ejercicio,
+    );
+    const criterion =
+      row.resultado_esperado_latex !== null
+        ? {
+            resultadoEsperado: row.resultado_esperado_latex,
+            puntajeMaximo: row.puntaje_maximo,
+          }
+        : null;
+
+    entries.push({
+      ejercicioId: row.id,
+      ejercicio: row.etiqueta_ejercicio,
+      claveEjercicio: row.clave_ejercicio || key,
+      clavePadre: parentKey,
+      pasos: steps,
+      criterioResultado: criterion,
+    });
+
+    exercises.push({
+      ejercicio: row.etiqueta_ejercicio,
+      pasos: steps,
+      ...(criterion ? { criterioResultado: criterion } : {}),
+    });
+  }
+
+  return { entries, exercises };
 }
 
-export async function replaceBookletObservations(
+export async function replaceBookletDevelopmentSteps(
   db: SqlConnection,
   bookletId: string,
+  transcription: readonly TranscribedStep[],
   observations: readonly Phase1Observation[],
+  referenceExercises: readonly HarnessReferenceDescriptor[] = [],
 ): Promise<void> {
   await db
-    .prepare('DELETE FROM cuadernillo_observacion WHERE cuadernillo_id = ?')
+    .prepare('DELETE FROM paso_desarrollo WHERE cuadernillo_id = ?')
     .run(bookletId);
-  const insert = db.prepare(
-    `INSERT INTO cuadernillo_observacion (
-       cuadernillo_id, ejercicio, pagina, paso, categoria, detalle
-     ) VALUES (?, ?, ?, ?, ?, ?)`,
+
+  const effectiveSteps: TranscribedStep[] =
+    transcription.length > 0
+      ? [...transcription]
+      : observations.map((obs) => ({
+          ejercicio: obs.ejercicio,
+          pagina: obs.pagina,
+          paso: obs.paso,
+          latex: null,
+          lectura: 'DUDOSA',
+        }));
+
+  if (effectiveSteps.length === 0) {
+    return;
+  }
+
+  const ordered = orderTranscribedStepsForHarness(
+    effectiveSteps,
+    referenceExercises,
   );
-  for (const obs of observations) {
+  const rows = mergeObservationsIntoHarnessSteps(ordered, observations);
+
+  const insert = db.prepare(
+    `INSERT INTO paso_desarrollo (
+       id,
+       cuadernillo_id,
+       ejercicio_id,
+       etiqueta_ejercicio,
+       pagina_numero,
+       orden,
+       latex_leido,
+       marca_cierre,
+       estado_paso,
+       tipo_error_codigo,
+       detalle_verificacion
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+
+  for (const row of rows) {
     await insert.run(
+      randomUUID(),
       bookletId,
-      obs.ejercicio,
-      obs.pagina,
-      obs.paso,
-      obs.categoria,
-      obs.detalle,
+      row.exerciseId,
+      row.exerciseLabel,
+      row.pageNumber,
+      row.pageOrder,
+      row.readLatex,
+      row.storedClosingMark,
+      row.stepState,
+      row.errorTypeCode,
+      row.verificationDetail,
     );
   }
 }
 
-export async function replaceBookletAssessmentItems(
+export async function replaceBookletExerciseAssessments(
   db: SqlConnection,
   bookletId: string,
   assessment: ResultAssessment,
 ): Promise<void> {
   await db
-    .prepare('DELETE FROM cuadernillo_valoracion_item WHERE cuadernillo_id = ?')
+    .prepare('DELETE FROM valoracion_ejercicio WHERE cuadernillo_id = ?')
     .run(bookletId);
+
   const insert = db.prepare(
-    `INSERT INTO cuadernillo_valoracion_item (
-       cuadernillo_id, ejercicio_id, orden, ejercicio, estado, motivo,
-       resultado_esperado, resultado_leido, puntaje_maximo, puntos,
-       evidencia_pagina, evidencia_paso, evidencia_ejercicio
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO valoracion_ejercicio (
+       cuadernillo_id,
+       ejercicio_id,
+       estado_evaluacion,
+       resultado_leido_latex,
+       evidencia_pagina,
+       evidencia_paso,
+       evidencia_ejercicio,
+       puntaje_propuesto,
+       fundamento
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  for (let index = 0; index < assessment.items.length; index++) {
-    const item = assessment.items[index]!;
+
+  for (const item of assessment.items) {
     await insert.run(
       bookletId,
       item.ejercicioId,
-      index + 1,
-      item.ejercicio,
       item.estado,
-      item.motivo,
-      item.resultadoEsperado,
       item.resultadoLeido,
-      item.puntajeMaximo,
-      item.puntos,
       item.evidencia?.pagina ?? null,
       item.evidencia?.paso ?? null,
       item.evidencia?.ejercicio ?? null,
+      item.puntos,
+      item.motivo.trim() || 'Pendiente de revisión docente.',
     );
   }
 }
@@ -151,23 +433,26 @@ export async function loadBookletAssessment(
   if (!input.referenceVersionId) {
     return null;
   }
+
   const rows = await db
-    .prepare<[string], AssessmentItemRow>(
+    .prepare<[string], AssessmentJoinRow>(
       `SELECT
-         ejercicio_id,
-         ejercicio,
-         estado,
-         motivo,
-         resultado_esperado,
-         resultado_leido,
-         puntaje_maximo,
-         puntos,
-         evidencia_pagina,
-         evidencia_paso,
-         evidencia_ejercicio
-       FROM cuadernillo_valoracion_item
-       WHERE cuadernillo_id = ?
-       ORDER BY orden ASC`,
+         v.ejercicio_id,
+         j.etiqueta_ejercicio AS ejercicio,
+         v.estado_evaluacion,
+         v.fundamento,
+         j.resultado_esperado_latex,
+         v.resultado_leido_latex,
+         j.puntaje_maximo,
+         v.puntaje_propuesto,
+         v.puntaje_final,
+         v.evidencia_pagina,
+         v.evidencia_paso,
+         v.evidencia_ejercicio
+       FROM valoracion_ejercicio v
+       INNER JOIN ejercicio j ON j.id = v.ejercicio_id
+       WHERE v.cuadernillo_id = ?
+       ORDER BY j.orden ASC`,
     )
     .all(input.bookletId);
 
@@ -178,18 +463,20 @@ export async function loadBookletAssessment(
   const items: ResultAssessmentItem[] = rows.map((row) => ({
     ejercicioId: row.ejercicio_id,
     ejercicio: row.ejercicio,
-    estado: row.estado,
-    motivo: row.motivo,
-    resultadoEsperado: row.resultado_esperado,
-    resultadoLeido: row.resultado_leido,
+    estado: row.estado_evaluacion,
+    motivo: row.fundamento,
+    resultadoEsperado: row.resultado_esperado_latex,
+    resultadoLeido: row.resultado_leido_latex,
     puntajeMaximo: row.puntaje_maximo,
-    puntos: row.puntos,
+    puntos: row.puntaje_final ?? row.puntaje_propuesto,
     evidencia:
       row.evidencia_pagina !== null && row.evidencia_paso !== null
         ? {
             pagina: row.evidencia_pagina,
             paso: row.evidencia_paso,
-            ...(row.evidencia_ejercicio ? { ejercicio: row.evidencia_ejercicio } : {}),
+            ...(row.evidencia_ejercicio
+              ? { ejercicio: row.evidencia_ejercicio }
+              : {}),
           }
         : null,
   }));

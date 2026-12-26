@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ACCESS_ROLES,
   type AccessRole,
@@ -8,6 +9,62 @@ import {
 } from '../common/validation/academic-normalization.js';
 import { assertValidUuid } from '../common/validation/uuid.js';
 import type { SqlConnection } from './sql-connection.js';
+
+export const DEFAULT_SUBJECT_RUBRIC_CRITERIA = [
+  {
+    groupCode: 'GENERAL',
+    order: 1,
+    name: 'Métodos admitidos',
+    description:
+      'El procedimiento emplea un método autorizado por el docente para la asignatura; si la evidencia descarta todos los métodos admitidos, corresponde 0.00 en el ejercicio.',
+  },
+  {
+    groupCode: 'GENERAL',
+    order: 2,
+    name: 'Equivalencia y continuidad del desarrollo',
+    description:
+      'Cada transformación algebraica o matricial conserva equivalencia respecto del paso anterior y distingue errores iniciales de errores de arrastre.',
+  },
+  {
+    groupCode: 'GENERAL',
+    order: 3,
+    name: 'Resultado final y puntaje parcial',
+    description:
+      'Se comprueba el resultado esperado con dos decimales exactos sin redondeos; cuando falta evidencia suficiente, la valoración queda pendiente para revisión docente.',
+  },
+] as const;
+
+export async function ensureDefaultRubricCriteriaTx(
+  db: SqlConnection,
+  teacherSubjectId: string,
+): Promise<void> {
+  const existing = (await db
+    .prepare<[string], { total: number }>(
+      'SELECT COUNT(*) AS total FROM criterio_rubrica WHERE docente_materia_id = ?',
+    )
+    .get(teacherSubjectId)) ?? { total: 0 };
+  if (existing.total > 0) {
+    return;
+  }
+
+  const insertCriterion = db.prepare(`
+    INSERT INTO criterio_rubrica (
+      id, docente_materia_id, grupo_codigo, orden, nombre, descripcion, activo
+    ) VALUES (?, ?, ?, ?, ?, ?, TRUE)
+    ON CONFLICT (docente_materia_id, grupo_codigo, orden) DO NOTHING
+  `);
+
+  for (const item of DEFAULT_SUBJECT_RUBRIC_CRITERIA) {
+    await insertCriterion.run(
+      randomUUID(),
+      teacherSubjectId,
+      item.groupCode,
+      item.order,
+      item.name,
+      item.description,
+    );
+  }
+}
 
 export type AcademicOfferConflictEntity =
   | 'persona'
@@ -305,17 +362,35 @@ async function reconcileSections(
     WHERE id = ?
     LIMIT 1
   `);
+  const insertTeacherSubject = db.prepare(`
+    INSERT INTO docente_materia (id, docente_id, materia_id, creado_en, actualizado_en)
+    VALUES (?, ?, ?, NOW(), NOW())
+    ON CONFLICT (docente_id, materia_id) DO NOTHING
+  `);
+  const findTeacherSubject = db.prepare<[string, string], { id: string }>(`
+    SELECT id
+    FROM docente_materia
+    WHERE docente_id = ? AND materia_id = ?
+    FOR UPDATE
+  `);
   const findConflict = db.prepare<
     [string, string, string, string, string],
     ExistingSectionRow
   >(`
-    SELECT id, materia_id, semestre_id, docente_id, designacion
-    FROM paralelo
-    WHERE id = ? OR (materia_id = ? AND semestre_id = ? AND (designacion = ? OR designacion_norm = ?))
+    SELECT
+      p.id,
+      dm.materia_id,
+      p.semestre_id,
+      dm.docente_id,
+      p.designacion
+    FROM paralelo p
+    INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+    WHERE p.id = ?
+      OR (dm.materia_id = ? AND p.semestre_id = ? AND (p.designacion = ? OR p.designacion_norm = ?))
   `);
   const insert = db.prepare(`
-    INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO paralelo (id, docente_materia_id, semestre_id, designacion, designacion_norm, creado_en)
+    VALUES (?, ?, ?, ?, ?, NOW())
   `);
 
   for (let index = 0; index < sections.length; index++) {
@@ -342,6 +417,13 @@ async function reconcileSections(
       );
     }
 
+    await insertTeacherSubject.run(randomUUID(), teacherId, subjectId);
+    const teacherSubject = await findTeacherSubject.get(teacherId, subjectId);
+    if (!teacherSubject) {
+      throw new Error('Failed to provision docente_materia row.');
+    }
+    await ensureDefaultRubricCriteriaTx(db, teacherSubject.id);
+
     const designationNorm = normalizeComparisonKey(par.designation);
     const matches = await findConflict.all(
       id,
@@ -354,9 +436,8 @@ async function reconcileSections(
     if (matches.length === 0) {
       await insert.run(
         id,
-        subjectId,
+        teacherSubject.id,
         termId,
-        teacherId,
         par.designation,
         designationNorm,
       );

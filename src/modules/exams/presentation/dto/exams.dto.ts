@@ -16,7 +16,16 @@ import {
 } from '../../../../common/constants/app.constants.js';
 import { ProcessingIssueDto } from '../../../../common/dto/processing-issue.dto.js';
 import { UUID_REGEX } from '../../../../common/validation/uuid.js';
-import type { ResultCriterion } from '../../application/types/exams.types.js';
+import { SubjectSummaryDto as SectionSubjectDto } from '../../../sections/presentation/dto/section-summary.dto.js';
+import {
+  EXAM_CYCLE_STATUSES,
+  ImpactExamItemDto,
+  ImpactTermSummaryDto,
+} from '../../../sections/presentation/dto/subject-rubric.dto.js';
+import type {
+  ExamCycleStatus,
+  ResultCriterion,
+} from '../../application/types/exams.types.js';
 import { resultCriterionSchema } from './reference-criterion.schema.js';
 
 const STRICT_DECIMAL_REGEX = /^[+-]?\d+(\.\d+)?$/;
@@ -67,7 +76,7 @@ export class StatementUpload {
     minimum: 0,
     exclusiveMinimum: true,
     maximum: 1000,
-    description: 'Escala del examen con hasta dos decimales.',
+    description: 'Escala del examen con exactamente hasta dos decimales.',
   })
   puntajeMaximo?: number;
 }
@@ -177,6 +186,12 @@ export class Phase1ExamDto {
   })
   estadoReferencia: ReferenceStatus;
 
+  @ApiPropertyOptional({
+    enum: EXAM_CYCLE_STATUSES,
+    enumName: 'EstadoCicloExamen',
+  })
+  estadoCiclo?: ExamCycleStatus;
+
   @ApiProperty({
     type: 'string',
     format: 'date-time',
@@ -203,4 +218,25 @@ export class Phase1ExamDetailDto extends Phase1ExamDto {
     maxItems: 1,
   })
   incidencia: ProcessingIssueDto[];
+}
+
+@ApiSchema({ name: 'VistaPreviaImpactoPonderacionFase1' })
+export class WeightImpactPreviewDto {
+  @ApiProperty({ enum: ['PONDERACION_EXAMEN'] })
+  tipoCambio: 'PONDERACION_EXAMEN';
+
+  @ApiProperty({ type: 'string', format: 'uuid' })
+  docenteMateriaId: string;
+
+  @ApiProperty({ type: SectionSubjectDto })
+  materia: SectionSubjectDto;
+
+  @ApiProperty({ type: ImpactTermSummaryDto, nullable: true })
+  semestreVigente: ImpactTermSummaryDto | null;
+
+  @ApiProperty({ type: [ImpactExamItemDto] })
+  afectados: ImpactExamItemDto[];
+
+  @ApiProperty({ type: [ImpactExamItemDto] })
+  excluidosCerrados: ImpactExamItemDto[];
 }

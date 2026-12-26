@@ -115,6 +115,15 @@ export class BookletRetryUnavailableError extends Error {
   }
 }
 
+export class BookletExamCycleClosedError extends Error {
+  constructor(
+    message: string = 'El examen no admite nuevas entregas porque su ciclo no está abierto.',
+  ) {
+    super(message);
+    this.name = 'BookletExamCycleClosedError';
+  }
+}
+
 export class BookletFileTooLargeError extends Error {
   constructor(
     message: string = 'El lote de paginas supera los limites permitidos (hasta 10 fotos, 8 MiB por foto y 48 MiB en total).',

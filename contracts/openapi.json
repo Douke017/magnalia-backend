@@ -982,6 +982,274 @@
         ]
       }
     },
+    "/api/paralelos/{id}/rubrica": {
+      "get": {
+        "operationId": "obtenerRubricaAsignaturaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RubricaAsignaturaFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Consultar la rúbrica compartida por docente y asignatura",
+        "tags": [
+          "Rúbrica de asignatura"
+        ]
+      },
+      "put": {
+        "operationId": "guardarRubricaAsignaturaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID reutilizado en reintentos del mismo guardado de rúbrica.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarRubricaAsignatura"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultadoGuardarRubricaFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictoRubricaAsignatura"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Confirmar y guardar en Cloudflare R2 (.yaml) la rúbrica compartida de la asignatura",
+        "tags": [
+          "Rúbrica de asignatura"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/rubrica/impacto": {
+      "get": {
+        "operationId": "previsualizarImpactoRubricaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaImpactoRubricaFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Previsualizar exámenes abiertos o reabiertos del semestre vigente afectados por un cambio de rúbrica",
+        "tags": [
+          "Rúbrica de asignatura"
+        ]
+      }
+    },
     "/api/paralelos/{id}/examenes/{examenId}/referencia/confirmaciones": {
       "post": {
         "operationId": "confirmarReferenciaFase1",
@@ -1402,6 +1670,95 @@
           }
         ],
         "summary": "Consultar el examen y su referencia",
+        "tags": [
+          "Examen"
+        ]
+      }
+    },
+    "/api/paralelos/{id}/examenes/{examenId}/impacto-ponderacion": {
+      "get": {
+        "operationId": "previsualizarImpactoPonderacionFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaImpactoPonderacionFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Previsualizar el impacto aislado sobre el examen elegido ante un cambio de ponderación o solución",
         "tags": [
           "Examen"
         ]
@@ -2770,6 +3127,297 @@
           "existentes"
         ]
       },
+      "CriterioRubricaFase1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grupoCodigo": {
+            "type": "string",
+            "example": "GENERAL"
+          },
+          "orden": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "descripcion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "grupoCodigo",
+          "orden",
+          "nombre",
+          "descripcion",
+          "activo"
+        ]
+      },
+      "RubricaAsignaturaFase1": {
+        "type": "object",
+        "properties": {
+          "docenteMateriaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materia": {
+            "$ref": "#/components/schemas/MateriaResumenDto"
+          },
+          "confirmada": {
+            "type": "boolean"
+          },
+          "confirmadaEn": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "rubricaHash": {
+            "type": "string",
+            "nullable": true
+          },
+          "criterios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CriterioRubricaFase1"
+            }
+          }
+        },
+        "required": [
+          "docenteMateriaId",
+          "materia",
+          "confirmada",
+          "confirmadaEn",
+          "rubricaHash",
+          "criterios"
+        ]
+      },
+      "SemestreResumenImpacto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "periodo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "periodo"
+        ]
+      },
+      "EstadoCicloExamen": {
+        "type": "string",
+        "enum": [
+          "ABIERTO",
+          "REABIERTO",
+          "CERRADO"
+        ]
+      },
+      "ExamenImpactadoFase1": {
+        "type": "object",
+        "properties": {
+          "examenId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "paraleloId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "designacion": {
+            "type": "string"
+          },
+          "estadoCiclo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoCicloExamen"
+              }
+            ]
+          },
+          "puntajeTotal": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "examenId",
+          "titulo",
+          "paraleloId",
+          "designacion",
+          "estadoCiclo",
+          "puntajeTotal"
+        ]
+      },
+      "VistaPreviaImpactoRubricaFase1": {
+        "type": "object",
+        "properties": {
+          "tipoCambio": {
+            "type": "string",
+            "enum": [
+              "RUBRICA_ASIGNATURA"
+            ]
+          },
+          "docenteMateriaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materia": {
+            "$ref": "#/components/schemas/MateriaResumenDto"
+          },
+          "semestreVigente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SemestreResumenImpacto"
+              }
+            ]
+          },
+          "afectados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExamenImpactadoFase1"
+            }
+          },
+          "excluidosCerrados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExamenImpactadoFase1"
+            }
+          }
+        },
+        "required": [
+          "tipoCambio",
+          "docenteMateriaId",
+          "materia",
+          "semestreVigente",
+          "afectados",
+          "excluidosCerrados"
+        ]
+      },
+      "EntradaCriterioRubrica": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grupoCodigo": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 32,
+            "example": "GENERAL"
+          },
+          "orden": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "descripcion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "grupoCodigo",
+          "orden",
+          "nombre",
+          "descripcion",
+          "activo"
+        ]
+      },
+      "GuardarRubricaAsignatura": {
+        "type": "object",
+        "properties": {
+          "rubricaHashBase": {
+            "type": "string",
+            "nullable": true,
+            "description": "Huella SHA-256 vigente de la rubrica o null si aun no fue confirmada."
+          },
+          "criterios": {
+            "minItems": 1,
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntradaCriterioRubrica"
+            }
+          }
+        },
+        "required": [
+          "rubricaHashBase",
+          "criterios"
+        ]
+      },
+      "ResultadoGuardarRubricaFase1": {
+        "type": "object",
+        "properties": {
+          "rubrica": {
+            "$ref": "#/components/schemas/RubricaAsignaturaFase1"
+          },
+          "impacto": {
+            "$ref": "#/components/schemas/VistaPreviaImpactoRubricaFase1"
+          }
+        },
+        "required": [
+          "rubrica",
+          "impacto"
+        ]
+      },
+      "ConflictoRubricaAsignatura": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "integer",
+            "enum": [
+              409
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "RUBRICA_VERSION_OBSOLETA",
+              "CLAVE_REUTILIZADA"
+            ]
+          },
+          "rubricaHashActual": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "codigo"
+        ]
+      },
       "PasoReferencia": {
         "type": "object",
         "properties": {
@@ -2969,6 +3617,13 @@
               }
             ]
           },
+          "estadoCiclo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoCicloExamen"
+              }
+            ]
+          },
           "actualizadoEn": {
             "type": "string",
             "format": "date-time"
@@ -3094,6 +3749,13 @@
               }
             ]
           },
+          "estadoCiclo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EstadoCicloExamen"
+              }
+            ]
+          },
           "actualizadoEn": {
             "type": "string",
             "format": "date-time"
@@ -3129,13 +3791,60 @@
             "minimum": 0,
             "exclusiveMinimum": true,
             "maximum": 1000,
-            "description": "Escala del examen con hasta dos decimales."
+            "description": "Escala del examen con exactamente hasta dos decimales."
           }
         },
         "required": [
           "elementoId",
           "titulo",
           "archivo"
+        ]
+      },
+      "VistaPreviaImpactoPonderacionFase1": {
+        "type": "object",
+        "properties": {
+          "tipoCambio": {
+            "type": "string",
+            "enum": [
+              "PONDERACION_EXAMEN"
+            ]
+          },
+          "docenteMateriaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materia": {
+            "$ref": "#/components/schemas/MateriaResumenDto"
+          },
+          "semestreVigente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SemestreResumenImpacto"
+              }
+            ]
+          },
+          "afectados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExamenImpactadoFase1"
+            }
+          },
+          "excluidosCerrados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExamenImpactadoFase1"
+            }
+          }
+        },
+        "required": [
+          "tipoCambio",
+          "docenteMateriaId",
+          "materia",
+          "semestreVigente",
+          "afectados",
+          "excluidosCerrados"
         ]
       },
       "EventoReferenciaExamen": {

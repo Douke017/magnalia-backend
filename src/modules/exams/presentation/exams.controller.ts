@@ -84,6 +84,7 @@ import {
   StatementUploadBodyDto,
   Phase1ExamDetailDto,
   Phase1ExamDto,
+  WeightImpactPreviewDto,
 } from './dto/exams.dto.js';
 
 import {
@@ -248,6 +249,7 @@ function mapSummaryDto(item: ExamSummary): Phase1ExamDto {
     titulo: item.titulo,
     puntajeMaximo: item.puntajeMaximo,
     estadoReferencia: item.estadoReferencia,
+    ...(item.estadoCiclo ? { estadoCiclo: item.estadoCiclo } : {}),
     actualizadoEn: item.actualizadoEn,
   };
 }
@@ -259,6 +261,7 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
     titulo: detail.titulo,
     puntajeMaximo: detail.puntajeMaximo,
     estadoReferencia: detail.estadoReferencia,
+    ...(detail.estadoCiclo ? { estadoCiclo: detail.estadoCiclo } : {}),
     actualizadoEn: detail.actualizadoEn,
     referenciaVersion: detail.referenciaVersion,
     referencia: detail.referencia.map((exercise) => ({
@@ -554,6 +557,40 @@ export class ExamsController implements OnApplicationShutdown {
           examId,
         ),
       );
+    } catch (error) {
+      translateExamsError(error);
+    }
+  }
+
+  @Get(':examenId/impacto-ponderacion')
+  @ApiOperation({
+    operationId: 'previsualizarImpactoPonderacionFase1',
+    summary:
+      'Previsualizar el impacto aislado sobre el examen elegido ante un cambio de ponderación o solución',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiParam({ name: 'examenId', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({ type: WeightImpactPreviewDto })
+  @ApiBadRequestResponse({ type: CodedApiErrorDto })
+  @ApiUnauthorizedResponse({ type: CodedApiErrorDto })
+  @ApiNotFoundResponse({ type: CodedApiErrorDto })
+  @ApiServiceUnavailableResponse({ type: CodedApiErrorDto })
+  async previewWeightImpact(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+  ): Promise<WeightImpactPreviewDto> {
+    try {
+      const preview = await this.examsService.previewWeightImpact(
+        teacher.id,
+        sectionId,
+        examId,
+      );
+      return {
+        ...preview,
+        afectados: [...preview.afectados],
+        excluidosCerrados: [...preview.excluidosCerrados],
+      };
     } catch (error) {
       translateExamsError(error);
     }

@@ -1,12 +1,13 @@
 import type { ProcessingIssueCode } from '../../../../common/constants/app.constants.js';
 import type { StatementMimeType } from '../../../../common/validation/file-magic.js';
 import type {
-  ReferenceExercise,
   ReferenceStep,
   ResultCriterion,
   StatementDownloadMetadata,
   ExamDetail,
   ExamSummary,
+  ProcessingIssue,
+  WeightImpactPreview,
 } from '../types/exams.types.js';
 
 export const EXAMS_REPOSITORY_PORT = Symbol('EXAMS_REPOSITORY_PORT');
@@ -18,11 +19,42 @@ export interface ExamIdempotencyHit {
 
 export interface RegisterPendingObjectInput {
   readonly id: string;
+  readonly purpose?: 'ENUNCIADO_PDF' | 'SOLUCION_EJERCICIO';
   readonly storageKey: string;
-  readonly mimeType: StatementMimeType;
+  readonly mimeType: StatementMimeType | 'text/markdown';
   readonly sizeBytes: number;
   readonly sha256: string;
   readonly createdAt: string;
+}
+
+export interface StoredExerciseSolutionRecord {
+  readonly ejercicioId: string;
+  readonly orden: number;
+  readonly claveEjercicio: string;
+  readonly etiquetaEjercicio: string;
+  readonly grupoRubricaCodigo: string;
+  readonly solucionObjetoId: string | null;
+  readonly solucionStorageKey: string | null;
+  readonly solucionSha256: string | null;
+  readonly resultadoEsperado: string | null;
+  readonly puntajeMaximo: number | null;
+}
+
+export interface StoredExamDetailRecord extends ExamSummary {
+  readonly referenciaVersion: string | null;
+  readonly ejercicios: readonly StoredExerciseSolutionRecord[];
+  readonly incidencia: readonly ProcessingIssue[];
+}
+
+export interface PreparedSolvedExerciseRecord {
+  readonly ejercicioId: string;
+  readonly orden: number;
+  readonly claveEjercicio: string;
+  readonly etiquetaEjercicio: string;
+  readonly enunciadoLatex: string;
+  readonly solucionObjectId: string;
+  readonly resultadoEsperado: string | null;
+  readonly puntajeMaximo: number | null;
 }
 
 export interface ConfirmExamWithJobInput {
@@ -55,6 +87,7 @@ export type RequestRetryResult =
 export interface ClaimedReferenceJob {
   readonly jobId: string;
   readonly examId: string;
+  readonly itemId: string;
   readonly statementObjectId: string;
   readonly storageKey: string;
   readonly mimeType: StatementMimeType;
@@ -85,6 +118,35 @@ export interface ConfirmReferenceInput {
   readonly nowIso: string;
 }
 
+export type PrepareConfirmReferenceResult =
+  | {
+      readonly kind: 'ready';
+      readonly exerciseKey: string;
+      readonly exerciseLabel: string;
+    }
+  | { readonly kind: 'replay' }
+  | { readonly kind: 'stale'; readonly versionId: string }
+  | {
+      readonly kind:
+        | 'missing'
+        | 'unavailable'
+        | 'key_reused'
+        | 'grouping_exercise';
+    };
+
+export type CommitConfirmReferenceResult =
+  | { readonly kind: 'confirmed' }
+  | { readonly kind: 'replay' }
+  | { readonly kind: 'stale'; readonly versionId: string }
+  | { readonly kind: 'object_expired' }
+  | {
+      readonly kind:
+        | 'missing'
+        | 'unavailable'
+        | 'key_reused'
+        | 'grouping_exercise';
+    };
+
 export type ConfirmReferenceResult =
   | { readonly kind: 'confirmed'; readonly exam: ExamDetail }
   | { readonly kind: 'stale'; readonly versionId: string }
@@ -102,7 +164,34 @@ export interface ExamsRepositoryPort {
     onEvent: (event: ExamEvent) => void,
     onDisconnect?: () => void,
   ): Promise<() => void>;
-  confirmReference(input: ConfirmReferenceInput): Promise<ConfirmReferenceResult>;
+  prepareReferenceConfirmation(input: {
+    readonly teacherId: string;
+    readonly sectionId: string;
+    readonly examId: string;
+    readonly exerciseId: string;
+    readonly baseVersionId: string;
+    readonly key: string;
+    readonly fingerprint: string;
+    readonly hasCriterion: boolean;
+  }): Promise<PrepareConfirmReferenceResult>;
+  commitReferenceConfirmation(input: {
+    readonly teacherId: string;
+    readonly sectionId: string;
+    readonly examId: string;
+    readonly exerciseId: string;
+    readonly baseVersionId: string;
+    readonly newVersionId: string;
+    readonly solutionObjectId: string;
+    readonly key: string;
+    readonly fingerprint: string;
+    readonly criterion?: ResultCriterion | null;
+    readonly nowIso: string;
+  }): Promise<CommitConfirmReferenceResult>;
+  previewWeightImpact(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+  ): Promise<WeightImpactPreview | null>;
   isSectionOwner(teacherId: string, sectionId: string): Promise<boolean>;
   itemBelongsToSection(
     teacherId: string,
@@ -113,11 +202,11 @@ export interface ExamsRepositoryPort {
     teacherId: string,
     sectionId: string,
   ): Promise<ExamSummary[] | null>;
-  getExamDetail(
+  getExamDetailRecord(
     teacherId: string,
     sectionId: string,
     examId: string,
-  ): Promise<ExamDetail | null>;
+  ): Promise<StoredExamDetailRecord | null>;
   getStatementMetadata(
     teacherId: string,
     sectionId: string,
@@ -128,6 +217,9 @@ export interface ExamsRepositoryPort {
     idempotencyKey: string,
   ): Promise<ExamIdempotencyHit | null>;
   registerPendingObject(input: RegisterPendingObjectInput): Promise<void>;
+  registerPendingObjectsBatch(
+    inputs: readonly RegisterPendingObjectInput[],
+  ): Promise<void>;
   scheduleUnconfirmedObjectCleanup(
     objectId: string,
     nowIso: string,
@@ -159,10 +251,10 @@ export interface ExamsRepositoryPort {
     readonly jobId: string;
     readonly leaseToken: string;
     readonly examId: string;
+    readonly itemId: string;
     readonly referenceId: string;
-    readonly statementObjectId: string;
     readonly modelo: string;
-    readonly ejercicios: readonly ReferenceExercise[];
+    readonly ejercicios: readonly PreparedSolvedExerciseRecord[];
     readonly nowIso: string;
   }): Promise<boolean>;
   markReferenceJobIncomplete(input: {

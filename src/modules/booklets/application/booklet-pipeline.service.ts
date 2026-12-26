@@ -1,20 +1,30 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ArtifactCache } from '../../../storage/artifact-cache.js';
 import {
   OBJECT_STORAGE_PORT,
   type ObjectStoragePort,
 } from '../../../storage/object-storage.port.js';
+import { serializePageTranscriptionYaml } from '../../../storage/yaml-document.js';
 import {
   REPORT_PDF_GENERATOR_PORT,
   type ReportPdfGeneratorPort,
 } from '../../reports/application/ports/report-pdf-generator.port.js';
+import { orderTranscribedStepsForHarness } from '../domain/harness-step-ordering.js';
+import type { TranscribedStep } from './types/booklets.types.js';
+import { compareBookletResults } from './compare-booklet-results.js';
+import {
+  uncertainReadingObservations,
+  validatePage,
+} from './pipeline-validation.js';
 import {
   BOOKLET_COMPARATOR,
-  BOOKLET_REPORT_STORAGE,
   BOOKLET_PIPELINE_REPOSITORY,
+  BOOKLET_REPORT_STORAGE,
   BOOKLET_TRANSCRIBER,
-  type BookletReportStorage,
   type BookletComparator,
   type BookletPipelineRepository,
+  type BookletReportStorage,
   type BookletTranscriber,
 } from './ports/booklet-pipeline.port.js';
 import {
@@ -22,14 +32,25 @@ import {
   type BookletsRepositoryPort,
   type ClaimedBookletJob,
 } from './ports/booklets-repository.port.js';
-import {
-  uncertainReadingObservations,
-  validatePage,
-} from './pipeline-validation.js';
-import { numberExerciseSteps } from '../domain/booklet-step-identity.js';
-import { compareBookletResults } from './compare-booklet-results.js';
 
 type StageResult = 'CONSOLIDADO' | 'DESCARTADO' | 'REQUIERE_REVISION';
+
+const TRANSCRIPTION_RESERVATION_TTL_MS = 120_000;
+
+function toPlainTranscribedSteps(
+  steps: ReturnType<typeof orderTranscribedStepsForHarness>,
+): TranscribedStep[] {
+  return steps.map(
+    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
+      ejercicio,
+      pagina,
+      paso,
+      latex,
+      lectura,
+      ...(marcaCierre !== undefined ? { marcaCierre } : {}),
+    }),
+  );
+}
 
 @Injectable()
 export class BookletPipelineService {
@@ -47,6 +68,7 @@ export class BookletPipelineService {
     private readonly pdf: ReportPdfGeneratorPort | null,
     @Inject(BOOKLET_REPORT_STORAGE)
     private readonly reportStorage: BookletReportStorage | null,
+    @Optional() private readonly artifactCache?: ArtifactCache,
   ) {}
 
   get enabled(): boolean {
@@ -63,13 +85,18 @@ export class BookletPipelineService {
       case 'COMPARANDO': {
         const { referenceId, completePages, referenceEntries, report } =
           await this.repository.getInput(lease.bookletId);
+        const orderedTranscription = toPlainTranscribedSteps(
+          orderTranscribedStepsForHarness(
+            report.transcription,
+            referenceEntries,
+          ),
+        );
         const {
-          transcription,
           exam: { maximumScore },
         } = report;
         const result = await compareBookletResults(this.comparator, {
           referenceEntries,
-          transcription,
+          transcription: orderedTranscription,
           completePages,
           referenceId,
           version: report.version,
@@ -80,9 +107,7 @@ export class BookletPipelineService {
             lease,
             referenceId,
             result,
-            result.observations.some(
-              (o) => o.categoria === 'DUDA_DE_LECTURA',
-            ),
+            result.observations.some((o) => o.categoria === 'DUDA_DE_LECTURA'),
             new Date().toISOString(),
           ))
           ? 'CONSOLIDADO'
@@ -114,14 +139,12 @@ export class BookletPipelineService {
     lostLease: () => boolean,
   ): Promise<StageResult> {
     const pending = new Set(
-      (await this.repository.pendingPages(lease.bookletId)),
+      await this.repository.pendingPages(lease.bookletId),
     );
     for (const page of lease.pages) {
       if (!pending.has(page.number)) continue;
       if (lostLease()) return 'DESCARTADO';
-      const bytes = await this.objects.getObjectBytes(
-        page.storageKey,
-      );
+      const bytes = await this.objects.getObjectBytes(page.storageKey);
       if (lostLease()) return 'DESCARTADO';
       const reading = validatePage(
         await this.transcriber.transcribe({
@@ -129,6 +152,38 @@ export class BookletPipelineService {
           mimeType: page.mimeType,
         }),
       );
+      if (lostLease()) return 'DESCARTADO';
+
+      let transcriptionObjectId: string | undefined;
+      if (this.artifactCache && this.repository.reservePageTranscriptionObject) {
+        const yamlContent = serializePageTranscriptionYaml({
+          model: reading.model,
+          pageNumber: page.number,
+          steps: reading.steps,
+        });
+        const encoded = Buffer.from(yamlContent, 'utf8');
+        const sha256 = createHash('sha256').update(encoded).digest('hex');
+        const objectId = randomUUID();
+        const storageKey = `cuadernillos/${lease.bookletId}/transcripciones/pagina-${page.number}-${objectId}.yaml`;
+        const reserveNowMs = Date.now();
+        await this.repository.reservePageTranscriptionObject({
+          objectId,
+          storageKey,
+          sizeBytes: encoded.byteLength,
+          sha256,
+          nowIso: new Date(reserveNowMs).toISOString(),
+          expiresAtIso: new Date(
+            reserveNowMs + TRANSCRIPTION_RESERVATION_TTL_MS,
+          ).toISOString(),
+        });
+        await this.artifactCache.putTextArtifact({
+          key: storageKey,
+          text: yamlContent,
+          contentType: 'application/yaml',
+        });
+        transcriptionObjectId = objectId;
+      }
+
       if (
         lostLease() ||
         !(await this.repository.saveCheckpoint(
@@ -136,6 +191,7 @@ export class BookletPipelineService {
           page.number,
           reading,
           new Date().toISOString(),
+          transcriptionObjectId,
         ))
       ) {
         return 'DESCARTADO';
@@ -143,7 +199,11 @@ export class BookletPipelineService {
     }
 
     if (lostLease()) return 'DESCARTADO';
-    const transcription = numberExerciseSteps(await this.repository.getTranscription(lease.bookletId));
+    const transcription = toPlainTranscribedSteps(
+      orderTranscribedStepsForHarness(
+        await this.repository.getTranscription(lease.bookletId),
+      ),
+    );
     const nowIso = new Date().toISOString();
     if (!transcription.some((step) => step.lectura === 'LEGIBLE')) {
       return (await this.jobs.markBookletJobForReview({
@@ -154,6 +214,7 @@ export class BookletPipelineService {
           'El cuadernillo no contiene pasos que se puedan leer con certeza.',
         reintentable: false,
         observaciones: uncertainReadingObservations(transcription),
+        transcripcion: transcription,
       }))
         ? 'REQUIERE_REVISION'
         : 'DESCARTADO';

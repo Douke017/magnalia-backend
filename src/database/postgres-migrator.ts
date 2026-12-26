@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { POSTGRES_SCHEMA } from './postgres-schema.js';
 import { POSTGRES_WRITE_LOCK } from './sql-connection.js';
 
-export const POSTGRES_SCHEMA_VERSION = 'postgres-004';
+export const POSTGRES_SCHEMA_VERSION = 'postgres-005';
 
 export async function migratePostgres(pool: Pool): Promise<boolean> {
   const client = await pool.connect();

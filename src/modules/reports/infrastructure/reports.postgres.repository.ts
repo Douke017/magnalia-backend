@@ -1,21 +1,26 @@
 import { Injectable } from '@nestjs/common';
-import type { SqlConnection } from '../../../database/sql-connection.js';
 import {
   DatabaseService,
   isDatabaseTemporarilyUnavailable,
 } from '../../../database/database.service.js';
+import type { SqlConnection } from '../../../database/sql-connection.js';
+import {
+  type BookletProcessState,
+  type BookletReportState,
+  projectBookletStatus,
+} from '../../booklets/infrastructure/booklet-records.helpers.js';
 import {
   ReportDatabaseUnavailableError,
-  type ReportStatus,
   type ReportLocator,
-  type ReportsRepositoryPort,
   type ReportReservation,
+  type ReportsRepositoryPort,
+  type ReportStatus,
 } from '../application/ports/reports-repository.port.js';
 
 interface ReportRow {
-  estado: string;
+  estadoProceso: BookletProcessState;
+  estadoInforme: BookletReportState;
   version: number;
-  informeDisponible: boolean;
   storageKey: string | null;
   sizeBytes: number | null;
 }
@@ -49,17 +54,20 @@ export class ReportsPostgresRepository implements ReportsRepositoryPort {
       row = await this.database.sql
         .prepare<[ReportLocator], ReportRow>(
           `
-        SELECT c.estado, c.version, c.informe_disponible AS "informeDisponible",
-               o.clave_almacenamiento AS "storageKey", o.tamano_bytes AS "sizeBytes"
+        SELECT c.estado_proceso AS "estadoProceso",
+               c.estado_informe AS "estadoInforme",
+               c.version,
+               o.clave_almacenamiento AS "storageKey",
+               o.tamano_bytes AS "sizeBytes"
         FROM cuadernillo c
         JOIN examen e ON e.id = c.examen_id
         JOIN paralelo p ON p.id = e.paralelo_id
+        JOIN docente_materia dm ON dm.id = p.docente_materia_id
         JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
-        LEFT JOIN informe_cuadernillo inf ON inf.cuadernillo_id = c.id
-        LEFT JOIN objeto_privado o ON o.id = inf.objeto_id
+        LEFT JOIN objeto_privado o ON o.id = c.informe_objeto_id
           AND o.estado = 'CONFIRMADO' AND o.mime_type = 'application/pdf'
         WHERE c.id = @bookletId AND e.id = @examId
-          AND p.id = @sectionId AND p.docente_id = @teacherId
+          AND p.id = @sectionId AND dm.docente_id = @teacherId
       `,
         )
         .get(ids);
@@ -71,9 +79,10 @@ export class ReportsPostgresRepository implements ReportsRepositoryPort {
     }
 
     if (!row) return undefined;
-    if (row.estado !== 'LISTO') return { status: 'pending' };
+    const status = projectBookletStatus(row.estadoProceso, row.estadoInforme);
+    if (status !== 'LISTO') return { status: 'pending' };
     if (
-      !row.informeDisponible ||
+      row.estadoInforme !== 'LISTO' ||
       row.storageKey === null ||
       row.sizeBytes === null ||
       !Number.isSafeInteger(row.version) ||
@@ -98,7 +107,7 @@ interface ConfirmReportParams {
 
 /**
  * Run in the immediate transaction that verifies the lease and finalizes
- * the booklet and its job. A later failure rolls back this link.
+ * the booklet and its job. A later failure rolls back this confirmation.
  */
 export async function confirmBookletReport(
   db: SqlConnection,
@@ -116,24 +125,19 @@ export async function confirmBookletReport(
     UPDATE objeto_privado
     SET estado = 'CONFIRMADO', confirmado_en = @nowIso, reserva_expira_en = NULL
     WHERE id = @objectId AND estado = 'PENDIENTE' AND reconciliacion_en IS NULL
+      AND proposito = 'INFORME_PDF'
       AND mime_type = 'application/pdf' AND reserva_expira_en > @nowIso
       AND clave_almacenamiento = 'informes/' || @bookletId || '/' || @objectId || '.pdf'
       AND EXISTS (
-        SELECT 1 FROM cuadernillo WHERE id = @bookletId AND estado = 'GENERANDO_PDF'
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM informe_cuadernillo WHERE cuadernillo_id = @bookletId
+        SELECT 1
+        FROM cuadernillo
+        WHERE id = @bookletId
+          AND estado_proceso = 'POR_CONFIRMAR'
+          AND estado_informe = 'PENDIENTE'
+          AND informe_objeto_id IS NULL
       )
   `,
     )
     .run(params);
-  if (confirmed.changes === 0) return false;
-
-  await db.prepare(
-    `
-    INSERT INTO informe_cuadernillo (cuadernillo_id, objeto_id, creado_en)
-    VALUES (@bookletId, @objectId, @nowIso)
-  `,
-  ).run(params);
-  return true;
+  return confirmed.changes === 1;
 }

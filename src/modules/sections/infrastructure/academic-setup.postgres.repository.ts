@@ -5,6 +5,7 @@ import {
   type AccessRole,
 } from '../../../common/constants/app.constants.js';
 import { normalizeComparisonKey } from '../../../common/validation/academic-normalization.js';
+import { ensureDefaultRubricCriteriaTx } from '../../../database/academic-offer.loader.js';
 import {
   DatabaseService,
   isDatabaseTemporarilyUnavailable,
@@ -155,7 +156,7 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
 
         const subject = (await db
           .prepare(
-            'SELECT id, codigo, nombre FROM materia WHERE codigo_norm = ? LIMIT 1',
+            'SELECT id, codigo, nombre FROM materia WHERE codigo_norm = ? FOR UPDATE',
           )
           .get(input.subjectCodeNorm)) as SubjectExistingRow | undefined;
 
@@ -166,29 +167,83 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
           throw new AcademicConflictError();
         }
 
+        const nowIso = new Date().toISOString();
         await db
           .prepare(
-            `INSERT INTO paralelo (id, materia_id, semestre_id, docente_id, designacion, designacion_norm)
+            `INSERT INTO docente_materia (id, docente_id, materia_id, creado_en, actualizado_en)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (docente_id, materia_id) DO NOTHING`,
+          )
+          .run(randomUUID(), input.teacherId, subject.id, nowIso, nowIso);
+
+        const teacherSubject = (await db
+          .prepare(
+            `SELECT id
+             FROM docente_materia
+             WHERE docente_id = ? AND materia_id = ?
+             FOR UPDATE`,
+          )
+          .get(input.teacherId, subject.id)) as { id: string } | undefined;
+
+        if (!teacherSubject) {
+          throw new AcademicConflictError();
+        }
+
+        await ensureDefaultRubricCriteriaTx(db, teacherSubject.id);
+
+        const existingAcrossTeachers = (await db
+          .prepare(
+            `SELECT p.id, dm.docente_id, p.designacion
+             FROM paralelo p
+             INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+             WHERE dm.materia_id = ? AND p.semestre_id = ? AND p.designacion_norm = ?
+             LIMIT 1`,
+          )
+          .get(subject.id, term.id, input.designationNorm)) as
+          | SectionExistingRow
+          | undefined;
+
+        if (existingAcrossTeachers) {
+          if (existingAcrossTeachers.docente_id !== input.teacherId) {
+            throw new AcademicConflictError();
+          }
+          return {
+            id: existingAcrossTeachers.id,
+            designacion: existingAcrossTeachers.designacion,
+            materia: {
+              codigo: subject.codigo,
+              nombre: subject.nombre,
+            },
+            semestre: {
+              periodo: term.periodo,
+            },
+          };
+        }
+
+        await db
+          .prepare(
+            `INSERT INTO paralelo (id, docente_materia_id, semestre_id, designacion, designacion_norm, creado_en)
              VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT (materia_id, semestre_id, designacion_norm) DO NOTHING`,
+             ON CONFLICT (docente_materia_id, semestre_id, designacion_norm) DO NOTHING`,
           )
           .run(
             randomUUID(),
-            subject.id,
+            teacherSubject.id,
             term.id,
-            input.teacherId,
             input.cleanDesignation,
             input.designationNorm,
+            nowIso,
           );
 
         const section = (await db
           .prepare(
-            `SELECT id, docente_id, designacion
-             FROM paralelo
-             WHERE materia_id = ? AND semestre_id = ? AND designacion_norm = ?
+            `SELECT p.id, dm.docente_id, p.designacion
+             FROM paralelo p
+             INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+             WHERE p.docente_materia_id = ? AND p.semestre_id = ? AND p.designacion_norm = ?
              LIMIT 1`,
           )
-          .get(subject.id, term.id, input.designationNorm)) as
+          .get(teacherSubject.id, term.id, input.designationNorm)) as
           | SectionExistingRow
           | undefined;
 
@@ -218,7 +273,13 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
     return await runWithAcademicDbTranslation(async () => {
       const db = this.databaseService.sql;
       const found = await db
-        .prepare('SELECT 1 FROM paralelo WHERE id = ? AND docente_id = ? LIMIT 1')
+        .prepare(
+          `SELECT 1
+           FROM paralelo p
+           INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           WHERE p.id = ? AND dm.docente_id = ?
+           LIMIT 1`,
+        )
         .get(sectionId, teacherId);
       return found !== undefined;
     });
@@ -330,7 +391,8 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
             `SELECT e.id
              FROM elemento_competencia e
              INNER JOIN paralelo p ON p.id = e.paralelo_id
-             WHERE e.id = ? AND e.paralelo_id = ? AND p.docente_id = ?
+             INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+             WHERE e.id = ? AND e.paralelo_id = ? AND dm.docente_id = ?
              LIMIT 1`,
           )
           .get(itemId, sectionId, teacherId);

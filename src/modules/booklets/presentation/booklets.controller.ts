@@ -71,6 +71,7 @@ import { CurrentTeacher } from '../../auth/presentation/decorators/current-teach
 import { TeacherAuthGuard } from '../../auth/presentation/guards/teacher-auth.guard.js';
 import { BookletsService } from '../application/booklets.service.js';
 import {
+  BookletExamCycleClosedError,
   BookletFileTooLargeError,
   BookletIdempotencyKeyReusedError,
   type BookletDetail,
@@ -273,6 +274,13 @@ function translateBookletsError(error: unknown): never {
     throw buildApiErrorException(
       HttpStatus.CONFLICT,
       'REINTENTO_NO_DISPONIBLE',
+      error.message,
+    );
+  }
+  if (error instanceof BookletExamCycleClosedError) {
+    throw buildApiErrorException(
+      HttpStatus.CONFLICT,
+      'SOLICITUD_INVALIDA',
       error.message,
     );
   }

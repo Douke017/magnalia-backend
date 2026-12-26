@@ -13,6 +13,7 @@ import {
   ObjectNotFoundError,
   type ObjectStoragePort,
   ObjectStorageUnavailableError,
+  type PutObjectBytesInput,
   type PutObjectInput,
   type StoredObjectStream,
 } from './object-storage.port.js';
@@ -63,6 +64,8 @@ export class S3ObjectStorageAdapter
         endpoint: options.endpoint,
         region: options.region,
         forcePathStyle: options.forcePathStyle,
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
         credentials: {
           accessKeyId: options.accessKeyId,
           secretAccessKey: options.secretAccessKey,
@@ -113,6 +116,35 @@ export class S3ObjectStorageAdapter
       if (!fileStream.destroyed) {
         fileStream.destroy();
       }
+    }
+  }
+
+  async putObjectBytes(input: PutObjectBytesInput): Promise<void> {
+    const effectiveTimeoutMs =
+      input.timeoutMs !== undefined
+        ? Math.min(this.putTimeoutMs, input.timeoutMs)
+        : this.putTimeoutMs;
+    if (!Number.isFinite(effectiveTimeoutMs) || effectiveTimeoutMs <= 0) {
+      throw new ObjectStorageUnavailableError(
+        'Se agoto el plazo de transferencia hacia Cloudflare R2/S3.',
+      );
+    }
+
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: input.key,
+          Body: input.bytes,
+          ContentType: input.contentType,
+          ContentLength: input.bytes.byteLength,
+        }),
+        { abortSignal: AbortSignal.timeout(effectiveTimeoutMs) },
+      );
+    } catch {
+      throw new ObjectStorageUnavailableError(
+        'No fue posible almacenar el artefacto privado en Cloudflare R2/S3.',
+      );
     }
   }
 

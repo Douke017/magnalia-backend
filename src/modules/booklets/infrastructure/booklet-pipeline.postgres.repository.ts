@@ -1,12 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { SqlConnection } from '../../../database/sql-connection.js';
 import { DatabaseService } from '../../../database/database.service.js';
-import { readReferenceEntries } from '../../exams/application/reference-identity.js';
-import type { ReferenceExercise } from '../../exams/application/types/exams.types.js';
+import type { SqlConnection } from '../../../database/sql-connection.js';
+import { ArtifactCache } from '../../../storage/artifact-cache.js';
+import type { ReferenceEntry } from '../../exams/application/types/exams.types.js';
+import {
+  UNCERTAIN_READING_MESSAGE,
+  uncertainReadingIssue,
+} from '../application/pipeline-validation.js';
 import type {
   BookletPipelineRepository,
-  ScoredComparisonResult,
   PageTranscription,
+  PageTranscriptionArtifactReservation,
+  ScoredComparisonResult,
 } from '../application/ports/booklet-pipeline.port.js';
 import type { ClaimedBookletJob } from '../application/ports/booklets-repository.port.js';
 import {
@@ -14,15 +19,11 @@ import {
   type TranscribedStep,
 } from '../application/types/booklets.types.js';
 import {
-  uncertainReadingIssue,
-  UNCERTAIN_READING_MESSAGE,
-} from '../application/pipeline-validation.js';
-import {
   loadBookletAssessment,
-  loadBookletObservations,
-  loadBookletTranscription,
-  replaceBookletAssessmentItems,
-  replaceBookletObservations,
+  loadBookletStepsAndObservations,
+  loadExamReferenceEntries,
+  replaceBookletDevelopmentSteps,
+  replaceBookletExerciseAssessments,
 } from './booklet-records.helpers.js';
 
 export const CONFIRM_BOOKLET_REPORT_OBJECT = Symbol(
@@ -35,7 +36,7 @@ export type ConfirmBookletReportObject = (
 ) => Promise<boolean>;
 
 const activeLease = `
-  id = @jobId AND cuadernillo_id = @bookletId AND tipo = @tipo
+  id = @jobId AND referencia_entidad_id = @bookletId AND tipo = @tipo
   AND estado = 'PROCESANDO' AND lease_token = @leaseToken
   AND lease_expira_en > @nowIso AND etapa_cuadernillo = @stage
 `;
@@ -52,40 +53,80 @@ function leaseParameters(lease: ClaimedBookletJob, nowIso: string) {
 }
 
 interface InputRow {
+  examen_id: string;
   version: number;
   referencia_id: string;
-  ejercicios_json: string;
   materia_codigo: string;
   materia_nombre: string;
   semestre_periodo: string;
   designacion: string;
   titulo: string;
-  puntaje_maximo: number | null;
+  puntaje_total: number | null;
   estudiante: string;
   correo: string;
-  puntaje_estimado: number | null;
+  puntaje_propuesto: number | null;
+  puntaje_confirmado: number | null;
   hojas_completas: boolean;
 }
 
 @Injectable()
 export class BookletPipelinePostgresRepository implements BookletPipelineRepository {
+  private readonly preparedInputs = new Map<
+    string,
+    {
+      readonly transcription: readonly TranscribedStep[];
+      readonly referenceEntries: readonly ReferenceEntry[];
+    }
+  >();
+
   constructor(
     private readonly database: DatabaseService,
+    private readonly artifactCache: ArtifactCache,
     @Inject(CONFIRM_BOOKLET_REPORT_OBJECT)
     private readonly confirmObject: ConfirmBookletReportObject | null,
   ) {}
 
   async pendingPages(bookletId: string): Promise<number[]> {
-    return (await this.database.sql
-      .prepare<[string], { numero: number }>(
-        `
-      SELECT cp.numero FROM cuadernillo_pagina cp
-      LEFT JOIN cuadernillo_transcripcion_pagina tp
-        ON tp.cuadernillo_id = cp.cuadernillo_id AND tp.numero = cp.numero
-      WHERE cp.cuadernillo_id = ? AND tp.numero IS NULL ORDER BY cp.numero
-    `,
+    return (
+      await this.database.sql
+        .prepare<[string], { numero: number }>(
+          `SELECT numero
+           FROM cuadernillo_pagina
+           WHERE cuadernillo_id = ? AND transcripcion_objeto_id IS NULL
+           ORDER BY numero ASC`,
+        )
+        .all(bookletId)
+    ).map((row) => row.numero);
+  }
+
+  async reservePageTranscriptionObject(
+    reservation: PageTranscriptionArtifactReservation,
+  ): Promise<void> {
+    await this.database.sql
+      .prepare(
+        `INSERT INTO objeto_privado (
+           id,
+           proposito,
+           clave_almacenamiento,
+           mime_type,
+           tamano_bytes,
+           sha256,
+           estado,
+           creado_en,
+           reserva_expira_en
+         ) VALUES (
+           @objectId,
+           'TRANSCRIPCION_PAGINA',
+           @storageKey,
+           'application/yaml',
+           @sizeBytes,
+           @sha256,
+           'PENDIENTE',
+           @nowIso,
+           @expiresAtIso
+         )`,
       )
-      .all(bookletId)).map((row) => row.numero);
+      .run(reservation);
   }
 
   async saveCheckpoint(
@@ -93,74 +134,135 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     page: number,
     result: PageTranscription,
     nowIso: string,
+    objectId?: string,
   ): Promise<boolean> {
-    return (
-      (await this.database.sql
+    if (!objectId) {
+      return false;
+    }
+    const db = this.database.sql;
+    return await db.transaction(async () => {
+      const leaseOk = await db
+        .prepare(`SELECT 1 FROM trabajo_cola WHERE ${activeLease}`)
+        .get(leaseParameters(lease, nowIso));
+      if (!leaseOk) {
+        await db
+          .prepare(
+            `UPDATE objeto_privado
+             SET reconciliacion_en = ?
+             WHERE id = ? AND estado = 'PENDIENTE'`,
+          )
+          .run(nowIso, objectId);
+        return false;
+      }
+
+      const confirmed = await db
         .prepare(
-          `
-      INSERT INTO cuadernillo_transcripcion_pagina (cuadernillo_id, numero, modelo, pasos_json, creado_en)
-      SELECT @bookletId, @pagina, @modelo, @pasos::jsonb, @nowIso FROM trabajo_cola
-      WHERE ${activeLease}
-      ON CONFLICT (cuadernillo_id, numero) DO NOTHING
-    `,
+          `UPDATE objeto_privado
+           SET estado = 'CONFIRMADO',
+               confirmado_en = ?,
+               reserva_expira_en = NULL
+           WHERE id = ?
+             AND proposito = 'TRANSCRIPCION_PAGINA'
+             AND estado = 'PENDIENTE'
+             AND reconciliacion_en IS NULL`,
         )
-        .run({
-          ...leaseParameters(lease, nowIso),
-          pagina: page,
-          modelo: result.model,
-          pasos: JSON.stringify(result.steps),
-        })).changes === 1
-    );
+        .run(nowIso, objectId);
+      if (confirmed.changes !== 1) {
+        return false;
+      }
+
+      const updatedPage = await db
+        .prepare(
+          `UPDATE cuadernillo_pagina
+           SET transcripcion_modelo = ?,
+               transcripcion_objeto_id = ?,
+               transcrita_en = ?
+           WHERE cuadernillo_id = ?
+             AND numero = ?
+             AND transcripcion_objeto_id IS NULL`,
+        )
+        .run(result.model, objectId, nowIso, lease.bookletId, page);
+      if (updatedPage.changes !== 1) {
+        return false;
+      }
+
+      return true;
+    });
   }
 
   async getTranscription(bookletId: string): Promise<TranscribedStep[]> {
-    return loadBookletTranscription(this.database.sql, bookletId);
+    const loaded = await loadBookletStepsAndObservations(
+      this.database.sql,
+      this.artifactCache,
+      bookletId,
+    );
+    return [...loaded.transcription];
   }
 
   async getInput(bookletId: string) {
     const db = this.database.sql;
     const row = await db
       .prepare<[string], InputRow>(
-        `
-      SELECT c.version, r.id AS referencia_id, r.ejercicios_json,
-        c.hojas_completas,
-        m.codigo AS materia_codigo, m.nombre AS materia_nombre, s.periodo AS semestre_periodo,
-        p.designacion, e.titulo, e.puntaje_maximo, per.nombre_completo AS estudiante,
-        per.correo_universitario AS correo, c.puntaje_estimado
-      FROM cuadernillo c
-      JOIN examen e ON e.id = c.examen_id
-      JOIN referencia_examen r ON r.examen_id = e.id AND (
-        r.id = c.referencia_comparada_id OR (c.referencia_comparada_id IS NULL AND r.vigente = TRUE))
-      JOIN paralelo p ON p.id = e.paralelo_id
-      JOIN materia m ON m.id = p.materia_id
-      JOIN semestre s ON s.id = p.semestre_id
-      JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
-      JOIN persona per ON per.id = i.persona_id
-      WHERE c.id = ? AND (c.referencia_comparada_id IS NOT NULL OR e.estado_referencia = 'LISTA')
-    `,
+        `SELECT
+           c.examen_id,
+           c.version,
+           COALESCE(c.referencia_version_comparada, e.referencia_version) AS referencia_id,
+           c.hojas_completas,
+           m.codigo AS materia_codigo,
+           m.nombre AS materia_nombre,
+           s.periodo AS semestre_periodo,
+           p.designacion,
+           e.titulo,
+           e.puntaje_total,
+           per.nombre_completo AS estudiante,
+           per.correo_universitario AS correo,
+           c.puntaje_propuesto,
+           c.puntaje_confirmado
+         FROM cuadernillo c
+         JOIN examen e ON e.id = c.examen_id
+         JOIN paralelo p ON p.id = e.paralelo_id
+         JOIN docente_materia dm ON dm.id = p.docente_materia_id
+         JOIN materia m ON m.id = dm.materia_id
+         JOIN semestre s ON s.id = p.semestre_id
+         JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
+         JOIN persona per ON per.id = i.persona_id
+         WHERE c.id = ?
+           AND (
+             c.referencia_version_comparada IS NOT NULL
+             OR (e.estado_referencia = 'CONFIRMADA' AND e.referencia_version IS NOT NULL)
+           )`,
       )
       .get(bookletId);
-    if (!row) {
+    if (!row || !row.referencia_id) {
       throw new Error(
         'Faltan los datos del cuadernillo o su referencia vigente.',
       );
     }
 
-    const [transcription, observations, assessment] = await Promise.all([
-      loadBookletTranscription(db, bookletId),
-      loadBookletObservations(db, bookletId),
+    const [
+      { transcription, observations },
+      { entries, exercises },
+      assessment,
+    ] = await Promise.all([
+      loadBookletStepsAndObservations(db, this.artifactCache, bookletId),
+      loadExamReferenceEntries(db, this.artifactCache, row.examen_id),
       loadBookletAssessment(db, {
         bookletId,
         referenceVersionId: row.referencia_id,
         bookletVersion: row.version,
-        examMaximum: row.puntaje_maximo,
+        examMaximum: row.puntaje_total,
       }),
     ]);
+
+    this.preparedInputs.set(bookletId, {
+      transcription,
+      referenceEntries: entries,
+    });
 
     return {
       referenceId: row.referencia_id,
       completePages: row.hojas_completas,
-      referenceEntries: readReferenceEntries(row.referencia_id, row.ejercicios_json),
+      referenceEntries: entries,
       report: {
         bookletId,
         version: row.version,
@@ -172,14 +274,16 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
         },
         exam: {
           title: row.titulo,
-          maximumScore: assessment ? assessment.puntajeMaximo : row.puntaje_maximo,
+          maximumScore: assessment
+            ? assessment.puntajeMaximo
+            : row.puntaje_total,
         },
         student: { name: row.estudiante, email: row.correo },
-        reference: JSON.parse(row.ejercicios_json) as ReferenceExercise[],
+        reference: exercises,
         referenceVersion: row.referencia_id,
         transcription,
         observations,
-        estimatedScore: row.puntaje_estimado,
+        estimatedScore: row.puntaje_confirmado ?? row.puntaje_propuesto,
         assessment,
         issues: uncertainReadingIssue(transcription, observations),
       },
@@ -193,39 +297,64 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     uncertainReading: boolean,
     nowIso: string,
   ): Promise<boolean> {
+    const prepared = this.preparedInputs.get(lease.bookletId);
+    this.preparedInputs.delete(lease.bookletId);
+    const transcription = prepared?.transcription ?? [];
+    const referenceEntries = prepared?.referenceEntries ?? [];
     const db = this.database.sql;
     return await db.transaction(async () => {
       const job = await db
         .prepare(
-          `
-        UPDATE trabajo_cola SET estado = 'EN_COLA', etapa_cuadernillo = 'GENERANDO_PDF',
-          intentos = 0, lease_token = NULL, lease_expira_en = NULL, ultimo_error_codigo = NULL,
-          disponible_en = @nowIso, actualizado_en = @nowIso
-        WHERE ${activeLease}
-      `,
+          `UPDATE trabajo_cola
+           SET estado = 'EN_COLA',
+               etapa_cuadernillo = 'GENERANDO_PDF',
+               intentos = 0,
+               lease_token = NULL,
+               lease_expira_en = NULL,
+               ultimo_error_codigo = NULL,
+               disponible_en = @nowIso,
+               actualizado_en = @nowIso
+           WHERE ${activeLease}`,
         )
         .run(leaseParameters(lease, nowIso));
       if (job.changes !== 1) return false;
 
-      await db.prepare(
-        `
-        UPDATE cuadernillo SET estado = 'GENERANDO_PDF', referencia_comparada_id = ?,
-          modelo_comparacion = ?, puntaje_estimado = ?,
-          incidencia_codigo = ?, incidencia_mensaje = ?, incidencia_reintentable = FALSE, actualizado_en = ?
-        WHERE id = ?
-      `,
-      ).run(
-        referenceId,
-        result.model,
-        result.estimatedScore,
-        uncertainReading ? 'LECTURA_DUDOSA' : null,
-        uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
-        nowIso,
-        lease.bookletId,
-      );
+      await db
+        .prepare(
+          `UPDATE cuadernillo
+           SET estado_proceso = 'POR_CONFIRMAR',
+               estado_informe = 'PENDIENTE',
+               referencia_version_comparada = ?,
+               modelo_comparacion = ?,
+               puntaje_propuesto = ?,
+               incidencia_codigo = ?,
+               incidencia_mensaje = ?,
+               incidencia_reintentable = FALSE,
+               actualizado_en = ?
+           WHERE id = ?`,
+        )
+        .run(
+          referenceId,
+          result.model,
+          result.estimatedScore,
+          uncertainReading ? 'LECTURA_DUDOSA' : null,
+          uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
+          nowIso,
+          lease.bookletId,
+        );
 
-      await replaceBookletObservations(db, lease.bookletId, result.observations);
-      await replaceBookletAssessmentItems(db, lease.bookletId, result.assessment);
+      await replaceBookletDevelopmentSteps(
+        db,
+        lease.bookletId,
+        transcription,
+        result.observations,
+        referenceEntries,
+      );
+      await replaceBookletExerciseAssessments(
+        db,
+        lease.bookletId,
+        result.assessment,
+      );
       return true;
     });
   }
@@ -253,23 +382,36 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
         return false;
       }
 
-      await db.prepare(
-        `
-        UPDATE trabajo_cola SET estado = 'COMPLETADO', lease_token = NULL, lease_expira_en = NULL,
-          ultimo_error_codigo = NULL, actualizado_en = @nowIso WHERE ${activeLease}
-      `,
-      ).run(parameters);
-      await db.prepare(
-        `
-        UPDATE cuadernillo SET estado = 'LISTO', informe_disponible = TRUE, incidencia_reintentable = FALSE,
-          incidencia_codigo = ?, incidencia_mensaje = ?, actualizado_en = ? WHERE id = ?
-      `,
-      ).run(
-        uncertainReading ? 'LECTURA_DUDOSA' : null,
-        uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
-        nowIso,
-        lease.bookletId,
-      );
+      await db
+        .prepare(
+          `UPDATE trabajo_cola
+           SET estado = 'COMPLETADO',
+               lease_token = NULL,
+               lease_expira_en = NULL,
+               ultimo_error_codigo = NULL,
+               actualizado_en = @nowIso
+           WHERE ${activeLease}`,
+        )
+        .run(parameters);
+
+      await db
+        .prepare(
+          `UPDATE cuadernillo
+           SET estado_informe = 'LISTO',
+               informe_objeto_id = ?,
+               incidencia_reintentable = FALSE,
+               incidencia_codigo = ?,
+               incidencia_mensaje = ?,
+               actualizado_en = ?
+           WHERE id = ?`,
+        )
+        .run(
+          objectId,
+          uncertainReading ? 'LECTURA_DUDOSA' : null,
+          uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
+          nowIso,
+          lease.bookletId,
+        );
       return true;
     });
   }

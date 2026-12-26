@@ -83,13 +83,26 @@ export interface BookletReportStorage {
   ): Promise<string>;
 }
 
+export interface PageTranscriptionArtifactReservation {
+  readonly objectId: string;
+  readonly storageKey: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly nowIso: string;
+  readonly expiresAtIso: string;
+}
+
 export interface BookletPipelineRepository {
   pendingPages(bookletId: string): Promise<number[]>;
+  reservePageTranscriptionObject?(
+    reservation: PageTranscriptionArtifactReservation,
+  ): Promise<void>;
   saveCheckpoint(
     lease: ClaimedBookletJob,
     page: number,
     result: PageTranscription,
     nowIso: string,
+    objectId?: string,
   ): Promise<boolean>;
   getTranscription(bookletId: string): Promise<TranscribedStep[]>;
   getInput(bookletId: string): Promise<{

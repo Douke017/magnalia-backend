@@ -22,6 +22,7 @@ import {
   type RegisterPageObjectInput,
 } from './ports/booklets-repository.port.js';
 import {
+  BookletExamCycleClosedError,
   BookletFileTooLargeError,
   BookletIdempotencyKeyReusedError,
   type BookletDetail,
@@ -421,6 +422,9 @@ export class BookletsService {
     }
     if (confirmed.result === 'CLAVE_REUTILIZADA') {
       throw new BookletIdempotencyKeyReusedError();
+    }
+    if (confirmed.result === 'CICLO_CERRADO') {
+      throw new BookletExamCycleClosedError();
     }
     throw new BookletNotFoundError();
   }

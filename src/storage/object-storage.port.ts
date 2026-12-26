@@ -10,6 +10,13 @@ export interface PutObjectInput {
   readonly timeoutMs?: number;
 }
 
+export interface PutObjectBytesInput {
+  readonly key: string;
+  readonly bytes: Buffer;
+  readonly contentType: string;
+  readonly timeoutMs?: number;
+}
+
 export interface StoredObjectStream {
   readonly stream: Readable;
   readonly contentLength?: number;
@@ -31,6 +38,7 @@ export class ObjectNotFoundError extends Error {
 
 export interface ObjectStoragePort {
   putObjectFromFile(input: PutObjectInput): Promise<void>;
+  putObjectBytes(input: PutObjectBytesInput): Promise<void>;
   getObjectStream(key: string): Promise<StoredObjectStream>;
   getObjectBytes(key: string): Promise<Buffer>;
   deleteObject(key: string): Promise<void>;

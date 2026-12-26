@@ -8,10 +8,10 @@ export const TERMINAL_REFERENCE_FAILURE_MESSAGE =
 export async function resumeBookletsForReference(
   db: SqlConnection,
   examId: string,
-  status: 'LISTA' | 'REQUIERE_REVISION' | 'FALLIDA',
+  status: 'CONFIRMADA' | 'POR_CONFIRMAR' | 'FALLIDA',
   nowIso: string,
 ): Promise<void> {
-  const ready = status === 'LISTA';
+  const ready = status === 'CONFIRMADA';
   const nextJobStatus = ready ? 'EN_COLA' : 'REQUIERE_REVISION';
   const code = ready ? null : 'REFERENCIA_INCOMPLETA';
   const message = ready
@@ -34,8 +34,8 @@ export async function resumeBookletsForReference(
           ultimo_error_codigo = ?
       WHERE tipo = ?
         AND estado = 'COMPLETADO'
-        AND cuadernillo_id IN (
-          SELECT id FROM cuadernillo WHERE examen_id = ? AND estado = 'ESPERA_REFERENCIA'
+        AND referencia_entidad_id IN (
+          SELECT id FROM cuadernillo WHERE examen_id = ? AND estado_proceso = 'ESPERA_REFERENCIA'
         )
     `,
     )
@@ -53,16 +53,16 @@ export async function resumeBookletsForReference(
     .prepare(
       `
       UPDATE cuadernillo
-      SET estado = ?,
+      SET estado_proceso = ?,
           incidencia_codigo = ?,
           incidencia_mensaje = ?,
           incidencia_reintentable = FALSE,
           actualizado_en = ?
-      WHERE examen_id = ? AND estado = 'ESPERA_REFERENCIA'
+      WHERE examen_id = ? AND estado_proceso = 'ESPERA_REFERENCIA'
     `,
     )
     .run(
-      ready ? 'COMPARANDO' : 'REQUIERE_REVISION',
+      ready ? 'VERIFICANDO' : 'POR_CONFIRMAR',
       code,
       message,
       nowIso,

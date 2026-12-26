@@ -6,6 +6,7 @@ import type {
   BookletSummary,
   Phase1Observation,
   PageDownloadMetadata,
+  TranscribedStep,
 } from '../types/booklets.types.js';
 
 export const BOOKLETS_REPOSITORY_PORT = Symbol(
@@ -58,7 +59,8 @@ export type ConfirmBookletWithJobResult =
     }
   | { readonly result: 'CLAVE_REUTILIZADA' }
   | { readonly result: 'NO_ENCONTRADO' }
-  | { readonly result: 'OBJETO_EXPIRADO' };
+  | { readonly result: 'OBJETO_EXPIRADO' }
+  | { readonly result: 'CICLO_CERRADO' };
 
 export type LinkDeduplicatedBookletResult =
   | { readonly result: 'SIN_COINCIDENCIA' }
@@ -180,6 +182,7 @@ export interface BookletsRepositoryPort {
     readonly mensaje: string;
     readonly reintentable: boolean;
     readonly observaciones?: readonly Phase1Observation[];
+    readonly transcripcion?: readonly TranscribedStep[];
     readonly nowIso: string;
   }): Promise<boolean>;
   markBookletJobFailed(input: {

@@ -10,7 +10,9 @@ export type { ReferenceExercise, ReferenceStep } from '../../domain/reference-ex
 export type { ResultCriterion } from '../../domain/result-criterion.js';
 
 export const EXAM_IDEMPOTENCY_OPERATION = 'EXAMEN';
-export const EXAM_REFERENCE_JOB_TYPE = 'REFERENCIA_EXAMEN';
+export const EXAM_REFERENCE_JOB_TYPE = 'RESOLVER_REFERENCIA';
+
+export type ExamCycleStatus = 'ABIERTO' | 'REABIERTO' | 'CERRADO';
 
 export interface ReferenceEntry extends ReferenceExercise {
   readonly ejercicioId: string;
@@ -31,6 +33,7 @@ export interface ExamSummary {
   readonly titulo: string;
   readonly puntajeMaximo: number | null;
   readonly estadoReferencia: ReferenceStatus;
+  readonly estadoCiclo?: ExamCycleStatus;
   readonly actualizadoEn: string;
 }
 
@@ -38,6 +41,30 @@ export interface ExamDetail extends ExamSummary {
   readonly referenciaVersion: string | null;
   readonly referencia: readonly ReferenceEntry[];
   readonly incidencia: readonly ProcessingIssue[];
+}
+
+export interface WeightImpactExamItem {
+  readonly examenId: string;
+  readonly titulo: string;
+  readonly paraleloId: string;
+  readonly designacion: string;
+  readonly estadoCiclo: ExamCycleStatus;
+  readonly puntajeTotal: number | null;
+}
+
+export interface WeightImpactPreview {
+  readonly tipoCambio: 'PONDERACION_EXAMEN';
+  readonly docenteMateriaId: string;
+  readonly materia: {
+    readonly codigo: string;
+    readonly nombre: string;
+  };
+  readonly semestreVigente: {
+    readonly id: string;
+    readonly periodo: string;
+  } | null;
+  readonly afectados: readonly WeightImpactExamItem[];
+  readonly excluidosCerrados: readonly WeightImpactExamItem[];
 }
 
 export interface StatementDownloadMetadata {

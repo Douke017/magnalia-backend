@@ -1,9 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type {
-  ConfirmReferenceInput,
-  ConfirmReferenceResult,
-  ExamEvent,
-} from './ports/exams-repository.port.js';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -11,29 +6,45 @@ import {
   type StatementMimeType,
   inspectStatementFile,
 } from '../../../common/validation/file-magic.js';
-import { isValidUuid } from '../../../common/validation/uuid.js';
 import { isScoreMaximum } from '../../../common/validation/score-precision.js';
+import { isValidUuid } from '../../../common/validation/uuid.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
+import {
+  ArtifactCache,
+  prepareUtf8Artifact,
+} from '../../../storage/artifact-cache.js';
+import {
+  parseExerciseSolutionMarkdown,
+  serializeExerciseSolutionMarkdown,
+} from '../../../storage/markdown-solution.js';
 import {
   OBJECT_STORAGE_PORT,
   ObjectNotFoundError,
   type ObjectStoragePort,
   ObjectStorageUnavailableError,
 } from '../../../storage/object-storage.port.js';
+import { identifyReferenceExercise } from '../domain/reference-exercises.js';
 import {
   EXAMS_REPOSITORY_PORT,
+  type ConfirmReferenceInput,
+  type ConfirmReferenceResult,
+  type ExamEvent,
   type ExamsRepositoryPort,
+  type StoredExamDetailRecord,
 } from './ports/exams-repository.port.js';
+import { normalizeStoredResultCriterion } from './result-criterion-parser.js';
 import {
-  StatementFileTooLargeError,
-  IdempotencyKeyReusedError,
   ExamDependencyUnavailableError,
-  type ExamDetail,
-  type ExamSummary,
   ExamNotFoundError,
-  RetryUnavailableError,
+  IdempotencyKeyReusedError,
   InvalidExamRequestError,
   InvalidStatementFileTypeError,
+  RetryUnavailableError,
+  StatementFileTooLargeError,
+  type ExamDetail,
+  type ExamSummary,
+  type ReferenceEntry,
+  type WeightImpactPreview,
 } from './types/exams.types.js';
 
 export interface RegisterExamInput {
@@ -69,16 +80,16 @@ function computeRequestFingerprint(params: {
   readonly sizeBytes: number;
   readonly sha256: string;
 }): string {
-  const canonical = JSON.stringify([
+  const canonical = [
     params.sectionId,
     params.elementoId,
     params.titulo,
-    params.puntajeMaximo,
+    params.puntajeMaximo === null ? 'NULL' : String(params.puntajeMaximo),
     params.mimeType,
-    params.sizeBytes,
+    String(params.sizeBytes),
     params.sha256,
-  ]);
-  return createHash('sha256').update(canonical).digest('hex');
+  ].join('|');
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
 function normalizeTitle(raw: string): string {
@@ -99,6 +110,7 @@ export class ExamsService {
     private readonly repository: ExamsRepositoryPort,
     @Inject(OBJECT_STORAGE_PORT)
     private readonly objectStorage: ObjectStoragePort,
+    private readonly artifactCache: ArtifactCache,
     @Inject(APP_CONFIG_KEY)
     private readonly config: AppConfig,
   ) {}
@@ -139,14 +151,231 @@ export class ExamsService {
     return items;
   }
 
-  async confirmReference(input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>): Promise<ConfirmReferenceResult> {
-    const fingerprint = createHash('sha256').update(JSON.stringify([
-      input.exerciseId, input.baseVersionId, input.steps,
-      ...(input.criterion === undefined ? [] : [input.criterion]),
-    ])).digest('hex');
-    return await this.repository.confirmReference({
-      ...input, fingerprint, nowIso: new Date().toISOString(),
+  async previewWeightImpact(
+    teacherId: string,
+    sectionId: string,
+    examId: string,
+  ): Promise<WeightImpactPreview> {
+    const preview = await this.repository.previewWeightImpact(
+      teacherId,
+      sectionId,
+      examId,
+    );
+    if (!preview) {
+      throw new ExamNotFoundError();
+    }
+    return preview;
+  }
+
+  private async hydrateExamDetail(
+    record: StoredExamDetailRecord,
+  ): Promise<ExamDetail> {
+    if (
+      record.estadoReferencia !== 'LISTA' ||
+      record.referenciaVersion === null
+    ) {
+      return {
+        id: record.id,
+        elementoId: record.elementoId,
+        titulo: record.titulo,
+        puntajeMaximo: record.puntajeMaximo,
+        estadoReferencia: record.estadoReferencia,
+        ...(record.estadoCiclo ? { estadoCiclo: record.estadoCiclo } : {}),
+        actualizadoEn: record.actualizadoEn,
+        referenciaVersion: null,
+        referencia: [],
+        incidencia: record.incidencia,
+      };
+    }
+
+    const reference: ReferenceEntry[] = [];
+    try {
+      for (const item of record.ejercicios) {
+        if (!item.solucionStorageKey || !item.solucionSha256) {
+          throw new ObjectNotFoundError();
+        }
+        const markdown = await this.artifactCache.getTextBySha256(
+          item.solucionStorageKey,
+          item.solucionSha256,
+        );
+        const steps = parseExerciseSolutionMarkdown(markdown);
+        const { key, parentKey } = identifyReferenceExercise(
+          item.etiquetaEjercicio,
+        );
+        const criterion =
+          item.resultadoEsperado !== null
+            ? normalizeStoredResultCriterion({
+                resultadoEsperado: item.resultadoEsperado,
+                puntajeMaximo: item.puntajeMaximo,
+              })
+            : null;
+        reference.push({
+          ejercicioId: item.ejercicioId,
+          ejercicio: item.etiquetaEjercicio,
+          claveEjercicio: key,
+          clavePadre: parentKey,
+          pasos: steps,
+          criterioResultado: criterion,
+        });
+      }
+    } catch (error) {
+      if (
+        error instanceof ObjectStorageUnavailableError ||
+        error instanceof ObjectNotFoundError
+      ) {
+        throw new ExamDependencyUnavailableError(
+          'La solucion desarrollada en almacenamiento privado no esta disponible temporalmente.',
+        );
+      }
+      throw error;
+    }
+
+    return {
+      id: record.id,
+      elementoId: record.elementoId,
+      titulo: record.titulo,
+      puntajeMaximo: record.puntajeMaximo,
+      estadoReferencia: record.estadoReferencia,
+      ...(record.estadoCiclo ? { estadoCiclo: record.estadoCiclo } : {}),
+      actualizadoEn: record.actualizadoEn,
+      referenciaVersion: record.referenciaVersion,
+      referencia: reference,
+      incidencia: record.incidencia,
+    };
+  }
+
+  async confirmReference(
+    input: Omit<ConfirmReferenceInput, 'fingerprint' | 'nowIso'>,
+  ): Promise<ConfirmReferenceResult> {
+    const criterionPart =
+      input.criterion === undefined
+        ? 'OMIT'
+        : input.criterion === null
+          ? 'NULL'
+          : `${input.criterion.resultadoEsperado}|${input.criterion.puntajeMaximo ?? 'NULL'}`;
+    const fingerprint = createHash('sha256')
+      .update(
+        [
+          input.exerciseId,
+          input.baseVersionId,
+          criterionPart,
+          ...input.steps.map((s) => `${s.numero}:${s.latex}`),
+        ].join('\n'),
+        'utf8',
+      )
+      .digest('hex');
+
+    const preparedCheck = await this.repository.prepareReferenceConfirmation({
+      teacherId: input.teacherId,
+      sectionId: input.sectionId,
+      examId: input.examId,
+      exerciseId: input.exerciseId,
+      baseVersionId: input.baseVersionId,
+      key: input.key,
+      fingerprint,
+      hasCriterion: Boolean(input.criterion),
     });
+
+    if (preparedCheck.kind === 'replay') {
+      const detail = await this.getExamDetail(
+        input.teacherId,
+        input.sectionId,
+        input.examId,
+      );
+      return { kind: 'confirmed', exam: detail };
+    }
+    if (preparedCheck.kind !== 'ready') {
+      return preparedCheck;
+    }
+
+    const solutionObjectId = randomUUID();
+    const newVersionId = randomUUID();
+    const storageKey = `soluciones/${input.examId}/${input.exerciseId}/${solutionObjectId}.md`;
+    const markdown = serializeExerciseSolutionMarkdown({
+      exerciseLabel: preparedCheck.exerciseLabel,
+      exerciseKey: preparedCheck.exerciseKey,
+      steps: input.steps,
+    });
+    const artifact = prepareUtf8Artifact(markdown);
+    const createdNowIso = new Date().toISOString();
+
+    await this.repository.registerPendingObject({
+      id: solutionObjectId,
+      purpose: 'SOLUCION_EJERCICIO',
+      storageKey,
+      mimeType: 'text/markdown',
+      sizeBytes: artifact.sizeBytes,
+      sha256: artifact.sha256,
+      createdAt: createdNowIso,
+    });
+
+    try {
+      await this.artifactCache.putTextArtifact({
+        key: storageKey,
+        contentType: 'text/markdown',
+        text: markdown,
+      });
+    } catch (error) {
+      await this.scheduleObjectCleanupBestEffort(solutionObjectId);
+      if (error instanceof ObjectStorageUnavailableError) {
+        throw new ExamDependencyUnavailableError(
+          'No fue posible almacenar la solucion desarrollada en Cloudflare R2/S3.',
+        );
+      }
+      throw error;
+    }
+
+    const commitNowIso = new Date().toISOString();
+    let committed: Awaited<
+      ReturnType<ExamsRepositoryPort['commitReferenceConfirmation']>
+    >;
+    try {
+      committed = await this.repository.commitReferenceConfirmation({
+        teacherId: input.teacherId,
+        sectionId: input.sectionId,
+        examId: input.examId,
+        exerciseId: input.exerciseId,
+        baseVersionId: input.baseVersionId,
+        newVersionId,
+        solutionObjectId,
+        key: input.key,
+        fingerprint,
+        criterion: input.criterion,
+        nowIso: commitNowIso,
+      });
+    } catch (error) {
+      await this.scheduleObjectCleanupBestEffort(solutionObjectId);
+      throw error;
+    }
+
+    if (committed.kind === 'confirmed' || committed.kind === 'replay') {
+      if (committed.kind === 'replay') {
+        await this.cleanupUnconfirmedObjectBestEffort(
+          solutionObjectId,
+          storageKey,
+          commitNowIso,
+        );
+      }
+      const detail = await this.getExamDetail(
+        input.teacherId,
+        input.sectionId,
+        input.examId,
+      );
+      return { kind: 'confirmed', exam: detail };
+    }
+
+    await this.cleanupUnconfirmedObjectBestEffort(
+      solutionObjectId,
+      storageKey,
+      commitNowIso,
+    );
+
+    if (committed.kind === 'object_expired') {
+      throw new ExamDependencyUnavailableError(
+        'La confirmacion de la solucion expiro antes de asentarse; intente nuevamente.',
+      );
+    }
+    return committed;
   }
 
   async getExamDetail(
@@ -154,15 +383,15 @@ export class ExamsService {
     sectionId: string,
     examId: string,
   ): Promise<ExamDetail> {
-    const detail = await this.repository.getExamDetail(
+    const record = await this.repository.getExamDetailRecord(
       teacherId,
       sectionId,
       examId,
     );
-    if (!detail) {
+    if (!record) {
       throw new ExamNotFoundError();
     }
-    return detail;
+    return await this.hydrateExamDetail(record);
   }
 
   async downloadStatement(
@@ -281,6 +510,7 @@ export class ExamsService {
 
     await this.repository.registerPendingObject({
       id: objectId,
+      purpose: 'ENUNCIADO_PDF',
       storageKey,
       mimeType: inspected.mimeType,
       sizeBytes: inspected.sizeBytes,
@@ -306,23 +536,22 @@ export class ExamsService {
     }
 
     const confirmationNowIso = new Date().toISOString();
-    let confirmed: Awaited<ReturnType<ExamsRepositoryPort['confirmExamWithJob']
-    >>;
+    let confirmed: Awaited<ReturnType<ExamsRepositoryPort['confirmExamWithJob']>>;
     try {
-      confirmed = (await this.repository.confirmExamWithJob({
+      confirmed = await this.repository.confirmExamWithJob({
         teacherId: input.teacherId,
         sectionId: input.sectionId,
-        itemId: itemId,
+        itemId,
         idempotencyKey,
         requestFingerprint,
         statementObjectId: objectId,
         examId,
         jobId,
-        title: title,
+        title,
         maximumScore: input.maximumScore,
         maxAttempts: this.config.referenceMaxAttempts,
         nowIso: confirmationNowIso,
-      }));
+      });
     } catch (error) {
       await this.scheduleObjectCleanupBestEffort(objectId);
       throw error;
@@ -380,7 +609,7 @@ export class ExamsService {
         new Date().toISOString(),
       );
     } catch {
-      // A database failure here must preserve the primary 503 response.
+      // Preserve primary error response if cleanup scheduling fails.
     }
   }
 
@@ -393,7 +622,7 @@ export class ExamsService {
       await this.objectStorage.deleteObject(storageKey);
       await this.repository.markObjectDeleted(objectId, expectedReconciliationAt);
     } catch {
-      // Keep the object in PENDIENTE with reconciliacion_en set for retrying deletion.
+      // Leave object in PENDIENTE with reconciliacion_en set for background cleanup.
     }
   }
 }

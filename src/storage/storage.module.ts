@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_CONFIG_KEY, type AppConfig } from '../config/app.config.js';
+import { ArtifactCache } from './artifact-cache.js';
 import {
   OBJECT_STORAGE_PORT,
   type ObjectStoragePort,
@@ -23,7 +24,13 @@ import { S3ObjectStorageAdapter } from './s3-object-storage.adapter.js';
           putTimeoutMs: config.s3PutTimeoutMs,
         }),
     },
+    {
+      provide: ArtifactCache,
+      inject: [OBJECT_STORAGE_PORT],
+      useFactory: (storage: ObjectStoragePort): ArtifactCache =>
+        new ArtifactCache(storage),
+    },
   ],
-  exports: [OBJECT_STORAGE_PORT],
+  exports: [OBJECT_STORAGE_PORT, ArtifactCache],
 })
 export class StorageModule {}

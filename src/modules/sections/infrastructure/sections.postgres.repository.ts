@@ -45,9 +45,10 @@ export class SectionsPostgresRepository implements ISectionsRepository {
              m.nombre AS materia_nombre,
              s.periodo AS semestre_periodo
            FROM paralelo p
-           INNER JOIN materia m ON m.id = p.materia_id
+           INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           INNER JOIN materia m ON m.id = dm.materia_id
            INNER JOIN semestre s ON s.id = p.semestre_id
-           WHERE p.docente_id = ?
+           WHERE dm.docente_id = ?
            ORDER BY s.periodo DESC, m.codigo ASC, p.designacion ASC`,
         )
         .all(teacherId)) as SectionJoinRow[];
@@ -76,9 +77,10 @@ export class SectionsPostgresRepository implements ISectionsRepository {
              m.nombre AS materia_nombre,
              s.periodo AS semestre_periodo
            FROM paralelo p
-           INNER JOIN materia m ON m.id = p.materia_id
+           INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           INNER JOIN materia m ON m.id = dm.materia_id
            INNER JOIN semestre s ON s.id = p.semestre_id
-           WHERE p.docente_id = ? AND p.id = ?
+           WHERE dm.docente_id = ? AND p.id = ?
            LIMIT 1`,
         )
         .get(teacherId, sectionId)) as SectionJoinRow | undefined;

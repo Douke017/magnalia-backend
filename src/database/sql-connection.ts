@@ -8,7 +8,7 @@ export const EXAM_EVENTS_PG_CHANNEL = 'magnalia_exam_events';
 
 const PG_OID_INT8 = 20;
 const PG_OID_TIMESTAMPTZ = 1184;
-const PG_OID_JSONB = 3802;
+const PG_OID_NUMERIC = 1700;
 
 export interface PostgresConnectionOptions {
   readonly pgSslMode?: string;
@@ -128,8 +128,8 @@ export function openPostgresPool(
         if (oid === PG_OID_TIMESTAMPTZ) {
           return (value: string) => new Date(value).toISOString();
         }
-        if (oid === PG_OID_JSONB) {
-          return (value: string) => value;
+        if (oid === PG_OID_NUMERIC) {
+          return (value: string) => Number(value);
         }
         return pg.types.getTypeParser(oid, format);
       },
