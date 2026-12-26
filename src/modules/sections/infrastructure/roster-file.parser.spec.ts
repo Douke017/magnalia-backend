@@ -291,6 +291,14 @@ describe('RosterFileParser with strict CSV and bounded XLSX parsing', () => {
       expect(parsedValid).toEqual([
         { rowNumber: 2, name: 'Ana', email: 'ana@ucb.edu.bo' },
       ]);
+
+      const parsedWpsMime = await parser.parse({
+        filePath: validEmptyPath,
+        mimeType: 'application/wps-office.xlsx',
+      });
+      expect(parsedWpsMime).toEqual([
+        { rowNumber: 2, name: 'Ana', email: 'ana@ucb.edu.bo' },
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -19,15 +19,28 @@ export interface ParsedTabularRow {
 const ALLOWED_CSV_MIMES = new Set([
   'text/csv',
   'application/csv',
+  'text/comma-separated-values',
+  'text/x-csv',
+  'application/x-csv',
+  'text/x-comma-separated-values',
   'text/plain',
   'application/vnd.ms-excel',
+  'application/wps-office.csv',
   'application/octet-stream',
   '',
 ]);
 
 const ALLOWED_XLSX_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/wps-office.xlsx',
+  'application/vnd.ms-excel',
+  'application/msexcel',
+  'application/x-msexcel',
+  'application/x-excel',
   'application/zip',
+  'application/x-zip',
+  'application/x-zip-compressed',
+  'multipart/x-zip',
   'application/octet-stream',
   '',
 ]);
