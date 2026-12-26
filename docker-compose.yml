@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    container_name: magnalia-postgres
     environment:
       POSTGRES_DB: magnalia
       POSTGRES_USER: magnalia
@@ -16,8 +17,75 @@ services:
       retries: 10
     restart: unless-stopped
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: magnalia-backend:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
+      TYPST_BIN: /usr/local/bin/typst
+    command: ["node", "dist/database/migrate.cli.js"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: magnalia-backend:local
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      PORT: 3000
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
+      TYPST_BIN: /usr/local/bin/typst
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-3002}:3000"
+    restart: unless-stopped
+
+  worker:
+    image: magnalia-backend:local
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
+      TYPST_BIN: /usr/local/bin/typst
+    command: ["node", "dist/worker.main.js"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../magnalia-frontend
+      dockerfile: Dockerfile
+    image: magnalia-frontend:local
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      API_UPSTREAM: http://api:3000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-4200}:8080"
+    restart: unless-stopped
+
   minio:
     image: cgr.dev/chainguard/minio:latest
+    profiles: ["minio"]
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "127.0.0.1:9000:9000"
@@ -31,66 +99,13 @@ services:
 
   minio-init:
     image: cgr.dev/chainguard/minio-client:latest
+    profiles: ["minio"]
     depends_on:
       - minio
     environment:
       MC_HOST_local: "http://${S3_ACCESS_KEY_ID:-minioadmin}:${S3_SECRET_ACCESS_KEY:-minioadmin-local-cambiar-en-piloto}@minio:9000"
     command: ["mb", "--ignore-existing", "local/${S3_BUCKET:-magnalia-privado}"]
     restart: on-failure
-
-  migrate:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: magnalia-backend:local
-    profiles: ["app"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
-      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
-    command: ["node", "dist/database/migrate.cli.js"]
-    restart: "no"
-
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: magnalia-backend:local
-    profiles: ["app"]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      minio:
-        condition: service_started
-    env_file:
-      - .env
-    environment:
-      PORT: 3000
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
-      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
-    ports:
-      - "127.0.0.1:${PORT:-3000}:3000"
-    restart: unless-stopped
-
-  worker:
-    image: magnalia-backend:local
-    profiles: ["app"]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      minio:
-        condition: service_started
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://magnalia:magnalia-local@postgres:5432/magnalia}
-      S3_ENDPOINT: ${DOCKER_S3_ENDPOINT:-http://minio:9000}
-    command: ["node", "dist/worker.main.js"]
-    restart: unless-stopped
 
   caddy:
     image: caddy:2-alpine
