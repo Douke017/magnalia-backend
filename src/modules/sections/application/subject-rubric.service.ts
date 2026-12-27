@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { rubricImpactHash } from './rubric-impact.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { cleanDisplayText } from '../../../common/validation/academic-normalization.js';
 import { isValidUuid } from '../../../common/validation/uuid.js';
@@ -26,6 +27,7 @@ import {
 import {
   RubricIdempotencyKeyReusedError,
   StaleRubricVersionError,
+  StaleRubricImpactError,
   type RubricCriterionView,
   type RubricImpactPreviewView,
   type SavedSubjectRubricResult,
@@ -130,7 +132,19 @@ function normalizeCriteria(
 function buildRubricRequestFingerprint(
   baseHash: string | null,
   criteria: readonly RubricCriterionView[],
+  impactHash?: string,
 ): string {
+  if (impactHash) {
+    // New clients bind a retry to the preview as well as the typed rules.
+    // Generated criterion UUIDs vary between two identical HTTP requests.
+    const rules = criteria.map((item) => [
+      item.grupoCodigo, item.orden, item.nombre, item.descripcion, item.activo,
+    ]);
+    return createHash('sha256')
+      .update(JSON.stringify([baseHash, impactHash, rules]))
+      .digest('hex');
+  }
+  // Preserve the keys of earlier clients for their original retry window.
   const canonical = [
     baseHash ?? 'NULL',
     ...criteria.map(
@@ -246,6 +260,7 @@ export class SubjectRubricService {
     const requestFingerprint = buildRubricRequestFingerprint(
       baseHash,
       normalizedCriteria,
+      command.impactHash,
     );
 
     const existingHit = await this.repository.findIdempotencyHit(
@@ -256,6 +271,10 @@ export class SubjectRubricService {
     if (existingHit) {
       if (existingHit.fingerprint !== requestFingerprint) {
         throw new RubricIdempotencyKeyReusedError();
+      }
+      if (existingHit.superseded) {
+        throw new StaleRubricVersionError(existingHit.rubric.rubricaHash,
+          'Ese guardado ya se realizó y otra versión lo sustituyó. Se conserva la rúbrica vigente.');
       }
       const impact = await this.previewImpact(
         command.teacherId,
@@ -271,6 +290,23 @@ export class SubjectRubricService {
       throw new StaleRubricVersionError(context.rubricHash);
     }
 
+    // Avoid uploading a new document for a known conflict. The repository
+    // repeats the check under lock in case the scope changes during upload.
+    if (command.impactHash) {
+      const current = await this.previewImpact(command.teacherId, command.sectionId);
+      if (rubricImpactHash(current) !== command.impactHash) {
+        throw new StaleRubricImpactError();
+      }
+    }
+
+    const versionCriteria: RubricCriterionView[] =
+      context.confirmedAt !== null
+        ? normalizedCriteria.map((item) => ({
+            ...item,
+            id: randomUUID(),
+          }))
+        : normalizedCriteria;
+
     const nowIso = new Date().toISOString();
     const objectId = randomUUID();
     const storageKey = `rubricas/${context.teacherSubjectId}/${objectId}.yaml`;
@@ -278,7 +314,7 @@ export class SubjectRubricService {
       teacherSubjectId: context.teacherSubjectId,
       subjectCode: context.subjectCode,
       confirmedAt: nowIso,
-      criteria: normalizedCriteria.map((item) => ({
+      criteria: versionCriteria.map((item) => ({
         id: item.id,
         groupCode: item.grupoCodigo,
         order: item.orden,
@@ -324,10 +360,12 @@ export class SubjectRubricService {
         teacherSubjectId: context.teacherSubjectId,
         idempotencyKey,
         requestFingerprint,
+        sectionId: command.sectionId,
+        expectedImpactHash: command.impactHash,
         expectedBaseHash: baseHash,
         objectId,
         rubricHash: prepared.sha256,
-        criteria: normalizedCriteria,
+        criteria: versionCriteria,
         nowIso: new Date().toISOString(),
       });
     } catch (error) {
@@ -337,6 +375,9 @@ export class SubjectRubricService {
       throw error;
     }
 
+    if (outcome.kind === 'replay') {
+      await this.repository.scheduleUnconfirmedRubricObjectCleanup(objectId, new Date().toISOString());
+    }
     if (outcome.kind === 'saved' || outcome.kind === 'replay') {
       const impact = await this.previewImpact(
         command.teacherId,
@@ -355,6 +396,7 @@ export class SubjectRubricService {
     if (outcome.kind === 'key_reused') {
       throw new RubricIdempotencyKeyReusedError();
     }
+    if (outcome.kind === 'impact_changed') throw new StaleRubricImpactError();
     if (outcome.kind === 'stale') {
       throw new StaleRubricVersionError(outcome.currentHash);
     }

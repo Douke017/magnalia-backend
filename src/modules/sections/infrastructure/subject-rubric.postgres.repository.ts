@@ -1,3 +1,4 @@
+import { rubricImpactHash } from '../application/rubric-impact.js';
 import { Injectable } from '@nestjs/common';
 import {
   DatabaseService,
@@ -68,18 +69,20 @@ async function runWithRubricDbTranslation<T>(
 async function loadCriteriaTx(
   db: SqlConnection,
   teacherSubjectId: string,
+  rubricObjectId: string | null,
 ): Promise<RubricCriterionView[]> {
   const rows = (await db
     .prepare(
       `SELECT id, grupo_codigo, orden, nombre, descripcion, activo
        FROM criterio_rubrica
        WHERE docente_materia_id = ?
+         AND rubrica_objeto_id IS NOT DISTINCT FROM ?
        ORDER BY
          CASE WHEN grupo_codigo = 'GENERAL' THEN 0 ELSE 1 END ASC,
          grupo_codigo ASC,
          orden ASC`,
     )
-    .all(teacherSubjectId)) as CriterionRow[];
+    .all(teacherSubjectId, rubricObjectId)) as CriterionRow[];
 
   return rows.map((row) => ({
     id: row.id,
@@ -94,7 +97,7 @@ async function loadCriteriaTx(
 async function loadSubjectRubricViewTx(
   db: SqlConnection,
   teacherSubjectId: string,
-): Promise<SubjectRubricView | null> {
+): Promise<{ view: SubjectRubricView; objectId: string | null } | null> {
   const header = (await db
     .prepare(
       `SELECT
@@ -124,8 +127,12 @@ async function loadSubjectRubricViewTx(
     return null;
   }
 
-  const criteria = await loadCriteriaTx(db, teacherSubjectId);
-  return {
+  const criteria = await loadCriteriaTx(
+    db,
+    teacherSubjectId,
+    header.rubrica_objeto_id,
+  );
+  const view: SubjectRubricView = {
     docenteMateriaId: header.docente_materia_id,
     materia: {
       codigo: header.materia_codigo,
@@ -138,6 +145,7 @@ async function loadSubjectRubricViewTx(
     rubricaHash: header.rubrica_hash,
     criterios: criteria,
   };
+  return { view, objectId: header.rubrica_objeto_id };
 }
 
 @Injectable()
@@ -177,7 +185,11 @@ export class SubjectRubricPostgresRepository
         return null;
       }
 
-      const criteria = await loadCriteriaTx(db, header.docente_materia_id);
+      const criteria = await loadCriteriaTx(
+        db,
+        header.docente_materia_id,
+        header.rubrica_objeto_id,
+      );
       return {
         teacherSubjectId: header.docente_materia_id,
         subjectCode: header.materia_codigo,
@@ -301,24 +313,26 @@ export class SubjectRubricPostgresRepository
     idempotencyKey: string,
   ): Promise<{
     readonly fingerprint: string;
+    readonly superseded: boolean;
     readonly rubric: SubjectRubricView;
   } | null> {
     return await runWithRubricDbTranslation(async () => {
       const db = this.databaseService.sql;
       const hit = (await db
         .prepare(
-          `SELECT huella_solicitud
+          `SELECT huella_solicitud, recurso_id
            FROM clave_idempotencia
            WHERE docente_id = ?
              AND tipo_operacion = ?
              AND clave = ?
+             AND expira_en > NOW()
            LIMIT 1`,
         )
         .get(
           teacherId,
           buildRubricIdempotencyOperation(teacherSubjectId),
           idempotencyKey,
-        )) as { huella_solicitud: string } | undefined;
+        )) as { huella_solicitud: string; recurso_id: string | null } | undefined;
 
       if (!hit) {
         return null;
@@ -331,7 +345,8 @@ export class SubjectRubricPostgresRepository
 
       return {
         fingerprint: hit.huella_solicitud,
-        rubric,
+        superseded: hit.recurso_id !== rubric.objectId,
+        rubric: rubric.view,
       };
     });
   }
@@ -404,13 +419,16 @@ export class SubjectRubricPostgresRepository
 
         const existingKey = (await db
           .prepare(
-            `SELECT huella_solicitud
+            `SELECT huella_solicitud, recurso_id
              FROM clave_idempotencia
-             WHERE docente_id = ? AND tipo_operacion = ? AND clave = ?
+             WHERE docente_id = ?
+               AND tipo_operacion = ?
+               AND clave = ?
+               AND expira_en > NOW()
              LIMIT 1`,
           )
           .get(input.teacherId, operationType, input.idempotencyKey)) as
-          | { huella_solicitud: string }
+          | { huella_solicitud: string; recurso_id: string | null }
           | undefined;
 
         if (existingKey) {
@@ -421,13 +439,22 @@ export class SubjectRubricPostgresRepository
             db,
             input.teacherSubjectId,
           );
-          return currentView
-            ? { kind: 'replay', rubric: currentView }
-            : { kind: 'missing' };
+          if (!currentView) return { kind: 'missing' };
+          if (currentView.objectId !== existingKey.recurso_id) {
+            return { kind: 'stale', currentHash: currentView.view.rubricaHash };
+          }
+          return { kind: 'replay', rubric: currentView.view };
         }
 
         if (locked.rubrica_hash !== input.expectedBaseHash) {
           return { kind: 'stale', currentHash: locked.rubrica_hash };
+        }
+
+        if (input.expectedImpactHash) {
+          const latest = await this.previewImpactBySection(input.teacherId, input.sectionId);
+          if (!latest || rubricImpactHash(latest) !== input.expectedImpactHash) {
+            return { kind: 'impact_changed' };
+          }
         }
 
         const confirmedObj = await db
@@ -445,19 +472,23 @@ export class SubjectRubricPostgresRepository
         }
 
         await db
-          .prepare('DELETE FROM criterio_rubrica WHERE docente_materia_id = ?')
+          .prepare(
+            `DELETE FROM criterio_rubrica
+             WHERE docente_materia_id = ? AND rubrica_objeto_id IS NULL`,
+          )
           .run(input.teacherSubjectId);
 
         const insertCriterion = db.prepare(
           `INSERT INTO criterio_rubrica (
-             id, docente_materia_id, grupo_codigo, orden, nombre, descripcion, activo
-           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             id, docente_materia_id, rubrica_objeto_id, grupo_codigo, orden, nombre, descripcion, activo
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         );
 
         for (const item of input.criteria) {
           await insertCriterion.run(
             item.id,
             input.teacherSubjectId,
+            input.objectId,
             item.grupoCodigo,
             item.orden,
             item.nombre,
@@ -505,7 +536,7 @@ export class SubjectRubricPostgresRepository
         if (!savedView) {
           return { kind: 'missing' };
         }
-        return { kind: 'saved', rubric: savedView };
+        return { kind: 'saved', rubric: savedView.view };
       });
     });
   }

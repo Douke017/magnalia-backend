@@ -1,5 +1,13 @@
-// Consolidated 25-table 3NF PostgreSQL 16 schema for Magnalia (zero JSON/JSONB/BYTEA, exact NUMERIC(6,2)).
+// Consolidated 25-table 3NF PostgreSQL 16 schema for Magnalia (2026-12-26 cut: 47 indexed FKs, zero JSON/JSONB/BYTEA, exact DOMAIN puntaje).
 export const POSTGRES_SCHEMA = `
+CREATE DOMAIN puntaje AS numeric
+  CONSTRAINT puntaje_sin_redondeo CHECK (
+    VALUE BETWEEN 0 AND 1000 AND VALUE = trunc(VALUE, 2)
+  );
+
+CREATE FUNCTION puntaje_exacto(p_valor numeric) RETURNS puntaje
+  LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT p_valor::puntaje $$;
+
 DO $$
 BEGIN
   IF current_schema() = 'public' AND EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
@@ -77,6 +85,18 @@ CREATE TABLE objeto_privado (
     (proposito IN ('RUBRICA_DOC', 'TRANSCRIPCION_PAGINA', 'BORRADOR_GENERACION') AND mime_type IN ('application/yaml', 'text/yaml')) OR
     (proposito IN ('SOLUCION_EJERCICIO', 'INSTRUCCIONES_GENERACION') AND mime_type = 'text/markdown') OR
     (proposito = 'PAQUETE_VERIFICADOR' AND mime_type IN ('application/gzip', 'application/x-tar'))
+  ),
+  CONSTRAINT formato_clave CHECK (
+    CASE mime_type
+      WHEN 'application/pdf' THEN clave_almacenamiento LIKE '%.pdf'
+      WHEN 'image/png' THEN clave_almacenamiento LIKE '%.png'
+      WHEN 'image/jpeg' THEN clave_almacenamiento ~ '[.]jpe?g$'
+      WHEN 'image/webp' THEN clave_almacenamiento LIKE '%.webp'
+      WHEN 'text/markdown' THEN clave_almacenamiento LIKE '%.md'
+      WHEN 'application/yaml' THEN clave_almacenamiento LIKE '%.yaml'
+      WHEN 'text/yaml' THEN clave_almacenamiento LIKE '%.yaml'
+      ELSE clave_almacenamiento LIKE '%.tar.gz'
+    END
   )
 );
 
@@ -123,12 +143,18 @@ CREATE TABLE inscripcion (
 CREATE TABLE criterio_rubrica (
   id UUID PRIMARY KEY NOT NULL,
   docente_materia_id UUID NOT NULL REFERENCES docente_materia(id) ON DELETE CASCADE,
+  rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT,
   grupo_codigo TEXT NOT NULL DEFAULT 'GENERAL' CHECK (length(trim(grupo_codigo)) > 0),
   orden INTEGER NOT NULL CHECK (orden >= 1),
   nombre TEXT NOT NULL CHECK (length(trim(nombre)) > 0),
   descripcion TEXT NOT NULL CHECK (length(trim(descripcion)) > 0),
   activo BOOLEAN NOT NULL DEFAULT TRUE,
-  UNIQUE (docente_materia_id, grupo_codigo, orden)
+  CONSTRAINT uq_criterio_rubrica_version UNIQUE NULLS NOT DISTINCT (
+    docente_materia_id,
+    rubrica_objeto_id,
+    grupo_codigo,
+    orden
+  )
 );
 
 CREATE TABLE material_rag (
@@ -160,11 +186,12 @@ CREATE TABLE examen (
   tipo TEXT NOT NULL DEFAULT 'REGULAR' CHECK (tipo IN ('REGULAR', 'RECUPERATORIO')),
   titulo TEXT NOT NULL CHECK (length(trim(titulo)) > 0),
   objeto_enunciado_id UUID NOT NULL UNIQUE REFERENCES objeto_privado(id) ON DELETE RESTRICT,
-  puntaje_total NUMERIC(6,2) NULL CHECK (puntaje_total IS NULL OR (puntaje_total > 0 AND puntaje_total <= 1000)),
+  puntaje_total puntaje NULL CHECK (puntaje_total IS NULL OR (puntaje_total > 0 AND puntaje_total <= 1000)),
   estado_referencia TEXT NOT NULL CHECK (estado_referencia IN ('EN_COLA', 'PROCESANDO', 'POR_CONFIRMAR', 'CONFIRMADA', 'FALLIDA')),
   referencia_version UUID NULL,
   modelo_referencia TEXT NULL,
   estado_ciclo TEXT NOT NULL DEFAULT 'ABIERTO' CHECK (estado_ciclo IN ('ABIERTO', 'REABIERTO', 'CERRADO')),
+  rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT,
   cerrado_por UUID NULL REFERENCES persona(id) ON DELETE RESTRICT,
   cerrado_en TIMESTAMPTZ NULL,
   incidencia_codigo TEXT NULL CHECK (incidencia_codigo IS NULL OR incidencia_codigo IN ('DEPENDENCIA_TEMPORAL', 'LECTURA_DUDOSA', 'REFERENCIA_INCOMPLETA', 'RESULTADO_INVALIDO', 'COMPILACION_FALLIDA')),
@@ -195,9 +222,9 @@ CREATE TABLE ejercicio (
   clave_ejercicio TEXT NOT NULL CHECK (length(trim(clave_ejercicio)) > 0),
   etiqueta_ejercicio TEXT NOT NULL CHECK (length(trim(etiqueta_ejercicio)) > 0),
   enunciado_latex TEXT NOT NULL,
-  solucion_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT,
+  solucion_objeto_id UUID NULL UNIQUE REFERENCES objeto_privado(id) ON DELETE RESTRICT,
   resultado_esperado_latex TEXT NULL,
-  puntaje_maximo NUMERIC(6,2) NULL CHECK (puntaje_maximo IS NULL OR (puntaje_maximo > 0 AND puntaje_maximo <= 1000)),
+  puntaje_maximo puntaje NULL CHECK (puntaje_maximo IS NULL OR (puntaje_maximo > 0 AND puntaje_maximo <= 1000)),
   confirmado_en TIMESTAMPTZ NULL,
   UNIQUE (examen_id, orden),
   UNIQUE (examen_id, clave_ejercicio)
@@ -254,8 +281,8 @@ CREATE TABLE cuadernillo (
   )),
   referencia_version_comparada UUID NULL,
   modelo_comparacion TEXT NULL,
-  puntaje_propuesto NUMERIC(6,2) NULL CHECK (puntaje_propuesto IS NULL OR (puntaje_propuesto >= 0 AND puntaje_propuesto <= 1000)),
-  puntaje_confirmado NUMERIC(6,2) NULL CHECK (puntaje_confirmado IS NULL OR (puntaje_confirmado >= 0 AND puntaje_confirmado <= 1000)),
+  puntaje_propuesto puntaje NULL CHECK (puntaje_propuesto IS NULL OR (puntaje_propuesto >= 0 AND puntaje_propuesto <= 1000)),
+  puntaje_confirmado puntaje NULL CHECK (puntaje_confirmado IS NULL OR (puntaje_confirmado >= 0 AND puntaje_confirmado <= 1000)),
   confirmado_por UUID NULL REFERENCES persona(id) ON DELETE RESTRICT,
   confirmado_en TIMESTAMPTZ NULL,
   informe_objeto_id UUID NULL UNIQUE REFERENCES objeto_privado(id) ON DELETE SET NULL,
@@ -339,10 +366,10 @@ CREATE TABLE valoracion_ejercicio (
   evidencia_pagina INTEGER NULL CHECK (evidencia_pagina IS NULL OR evidencia_pagina >= 1),
   evidencia_paso INTEGER NULL CHECK (evidencia_paso IS NULL OR evidencia_paso >= 1),
   evidencia_ejercicio TEXT NULL,
-  puntaje_propuesto NUMERIC(6,2) NULL CHECK (puntaje_propuesto IS NULL OR (puntaje_propuesto >= 0 AND puntaje_propuesto <= 1000)),
+  puntaje_propuesto puntaje NULL CHECK (puntaje_propuesto IS NULL OR (puntaje_propuesto >= 0 AND puntaje_propuesto <= 1000)),
   fundamento TEXT NOT NULL CHECK (length(trim(fundamento)) > 0),
   accion_docente TEXT NULL CHECK (accion_docente IN ('ACEPTADA', 'AJUSTADA', 'RESUELTA_MANUAL')),
-  puntaje_final NUMERIC(6,2) NULL CHECK (puntaje_final IS NULL OR (puntaje_final >= 0 AND puntaje_final <= 1000)),
+  puntaje_final puntaje NULL CHECK (puntaje_final IS NULL OR (puntaje_final >= 0 AND puntaje_final <= 1000)),
   motivo_docente TEXT NULL,
   decidido_en TIMESTAMPTZ NULL,
   PRIMARY KEY (cuadernillo_id, ejercicio_id),
@@ -378,7 +405,10 @@ CREATE TABLE trabajo_cola (
     'ENVIAR_INFORME_CORREO'
   )),
   referencia_entidad_id UUID NOT NULL,
-  estado TEXT NOT NULL CHECK (estado IN ('EN_COLA', 'PROCESANDO', 'COMPLETADO', 'FALLIDO', 'REQUIERE_REVISION')),
+  estado TEXT NOT NULL CHECK (
+    estado IN ('EN_COLA', 'PROCESANDO', 'COMPLETADO', 'FALLIDO', 'REQUIERE_REVISION')
+    OR (tipo = 'RECALIFICAR_EXAMEN' AND estado IN ('PREPARANDO', 'EN_REVISION'))
+  ),
   etapa_cuadernillo TEXT NULL CHECK (etapa_cuadernillo IS NULL OR etapa_cuadernillo IN ('TRANSCRIBIENDO', 'COMPARANDO', 'GENERANDO_PDF')),
   intentos INTEGER NOT NULL DEFAULT 0 CHECK (intentos >= 0),
   max_intentos INTEGER NOT NULL DEFAULT 3 CHECK (max_intentos >= 1),
@@ -398,7 +428,8 @@ CREATE TABLE clave_idempotencia (
   recurso_id UUID NULL,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   expira_en TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '30 days'),
-  PRIMARY KEY (docente_id, tipo_operacion, clave)
+  PRIMARY KEY (docente_id, tipo_operacion, clave),
+  CONSTRAINT plazo_clave CHECK (expira_en > creado_en)
 );
 
 DO $$
@@ -418,12 +449,13 @@ CREATE INDEX idx_docente_materia_materia ON docente_materia (materia_id);
 CREATE INDEX idx_docente_materia_rubrica_obj ON docente_materia (rubrica_objeto_id);
 CREATE INDEX idx_paralelo_semestre ON paralelo (semestre_id);
 CREATE INDEX idx_inscripcion_persona_id ON inscripcion (persona_id);
+CREATE INDEX idx_criterio_rubrica_obj ON criterio_rubrica (rubrica_objeto_id);
 CREATE INDEX idx_material_rag_ambito ON material_rag (docente_materia_id);
 CREATE INDEX idx_examen_paralelo_actualizado ON examen (paralelo_id, actualizado_en DESC);
+CREATE INDEX idx_examen_rubrica_obj ON examen (rubrica_objeto_id);
 CREATE INDEX idx_examen_cerrado_por ON examen (cerrado_por);
 CREATE INDEX idx_examen_elemento_elemento ON examen_elemento (elemento_id);
 CREATE INDEX idx_ejercicio_elemento ON ejercicio (elemento_id);
-CREATE INDEX idx_ejercicio_solucion_objeto_id ON ejercicio (solucion_objeto_id);
 CREATE INDEX idx_generacion_ambito ON generacion_ia (docente_materia_id, creada_en DESC);
 CREATE INDEX idx_generacion_paralelo ON generacion_ia (paralelo_id);
 CREATE INDEX idx_generacion_borrador_obj ON generacion_ia (borrador_objeto_id);
@@ -445,8 +477,12 @@ CREATE INDEX idx_objeto_privado_pendiente ON objeto_privado (estado, creado_en) 
 CREATE INDEX idx_objeto_privado_reconciliacion ON objeto_privado (estado, reconciliacion_en, creado_en) WHERE estado = 'PENDIENTE';
 CREATE INDEX idx_objeto_privado_reserva_pendiente ON objeto_privado (estado, reserva_expira_en) WHERE estado = 'PENDIENTE' AND reserva_expira_en IS NOT NULL;
 CREATE UNIQUE INDEX idx_trabajo_cola_entidad_unica ON trabajo_cola (tipo, referencia_entidad_id) WHERE tipo IN ('RESOLVER_REFERENCIA', 'PROCESAR_CUADERNILLO');
+CREATE UNIQUE INDEX uq_recalculo_activo ON trabajo_cola (referencia_entidad_id)
+  WHERE tipo = 'RECALIFICAR_EXAMEN' AND estado IN ('EN_COLA', 'PROCESANDO', 'PREPARANDO', 'EN_REVISION');
 CREATE INDEX idx_trabajo_cola_reclamable ON trabajo_cola (tipo, estado, disponible_en, lease_expira_en);
-CREATE INDEX idx_trabajo_cola_activa ON trabajo_cola (tipo, creado_en, disponible_en) WHERE estado IN ('EN_COLA', 'PROCESANDO');
+CREATE INDEX idx_trabajo_cola_activa ON trabajo_cola (tipo, creado_en, disponible_en)
+  WHERE estado IN ('EN_COLA', 'PROCESANDO') OR (tipo = 'RECALIFICAR_EXAMEN' AND estado = 'EN_REVISION');
+CREATE INDEX idx_cola_destino ON trabajo_cola (referencia_entidad_id);
 CREATE INDEX idx_clave_idempotencia_expira ON clave_idempotencia (expira_en);
 CREATE INDEX idx_clave_idempotencia_recurso ON clave_idempotencia (recurso_id) WHERE recurso_id IS NOT NULL;
 
@@ -475,10 +511,14 @@ END $$;
 
 CREATE TRIGGER trg_obj_docente_materia_rubrica BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON docente_materia
   FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
+CREATE TRIGGER trg_obj_criterio_rubrica BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON criterio_rubrica
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
 CREATE TRIGGER trg_obj_material_rag BEFORE INSERT OR UPDATE OF objeto_id ON material_rag
   FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('objeto_id', 'MATERIAL_RAG');
 CREATE TRIGGER trg_obj_examen_enunciado BEFORE INSERT OR UPDATE OF objeto_enunciado_id ON examen
   FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('objeto_enunciado_id', 'ENUNCIADO_PDF');
+CREATE TRIGGER trg_obj_examen_rubrica BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON examen
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
 CREATE TRIGGER trg_obj_ejercicio_solucion BEFORE INSERT OR UPDATE OF solucion_objeto_id ON ejercicio
   FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('solucion_objeto_id', 'SOLUCION_EJERCICIO');
 CREATE TRIGGER trg_obj_generacion_instrucciones BEFORE INSERT OR UPDATE OF instrucciones_objeto_id ON generacion_ia
@@ -496,55 +536,153 @@ CREATE TRIGGER trg_obj_pagina_transcripcion BEFORE INSERT OR UPDATE OF transcrip
 CREATE TRIGGER trg_obj_envio_informe BEFORE INSERT OR UPDATE OF informe_objeto_id ON envio_informe
   FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('informe_objeto_id', 'INFORME_PDF');
 
+CREATE FUNCTION bloquear_examen(p_id UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE
+  ciclo TEXT;
+  periodo BOOLEAN;
+BEGIN
+  SELECT x.estado_ciclo, s.vigente INTO ciclo, periodo
+  FROM examen x
+  JOIN paralelo p ON p.id = x.paralelo_id
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE x.id = p_id
+  FOR UPDATE OF x NOWAIT FOR SHARE OF d, s NOWAIT;
+
+  IF periodo IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Se requiere un examen del semestre vigente' USING ERRCODE = '23514';
+  END IF;
+  RETURN ciclo;
+END $$;
+
+CREATE FUNCTION bloquear_examen_compartido(p_id UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE
+  ciclo TEXT;
+  periodo BOOLEAN;
+BEGIN
+  SELECT x.estado_ciclo, s.vigente INTO ciclo, periodo
+  FROM examen x
+  JOIN paralelo p ON p.id = x.paralelo_id
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE x.id = p_id
+  FOR SHARE OF x, d, s NOWAIT;
+
+  IF periodo IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Se requiere un examen del semestre vigente' USING ERRCODE = '23514';
+  END IF;
+  RETURN ciclo;
+END $$;
+
 CREATE FUNCTION comprobar_ciclo_examen() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   v_semestre_vigente BOOLEAN;
+  v_rubrica_vigente UUID;
+  v_rubrica_confirmada TIMESTAMPTZ;
   v_pendientes INTEGER;
+  v_entregas INTEGER;
 BEGIN
-  IF TG_OP = 'INSERT' AND NEW.estado_ciclo = 'REABIERTO' THEN
-    RAISE EXCEPTION 'Un examen nuevo no puede crearse directamente en estado REABIERTO'
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.estado_ciclo = 'CERRADO' THEN
+      RAISE EXCEPTION 'El examen cerrado no puede eliminarse' USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.estado_ciclo <> 'ABIERTO' THEN
+      RAISE EXCEPTION 'Un examen nuevo debe crearse en estado ABIERTO'
+        USING ERRCODE = '23514';
+    END IF;
+    IF NEW.rubrica_objeto_id IS NOT NULL THEN
+      RAISE EXCEPTION 'El examen abierto usa la rúbrica común'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.estado_ciclo = 'ABIERTO' AND NEW.rubrica_objeto_id IS NOT NULL THEN
+    RAISE EXCEPTION 'El examen abierto usa la rúbrica común'
       USING ERRCODE = '23514';
   END IF;
 
-  IF TG_OP = 'UPDATE' THEN
-    IF OLD.estado_ciclo IN ('CERRADO', 'REABIERTO') AND NEW.estado_ciclo = 'ABIERTO' THEN
-      RAISE EXCEPTION 'Un examen cerrado solo puede pasar a REABIERTO para recalificación general, nunca volver a ABIERTO'
+  IF OLD.estado_ciclo IN ('CERRADO', 'REABIERTO') AND NEW.estado_ciclo = 'ABIERTO' THEN
+    RAISE EXCEPTION 'Un examen cerrado solo puede pasar a REABIERTO para recalificación general, nunca volver a ABIERTO'
+      USING ERRCODE = '23514';
+  END IF;
+  IF OLD.estado_ciclo = 'ABIERTO' AND NEW.estado_ciclo = 'REABIERTO' THEN
+    RAISE EXCEPTION 'Solo un examen previamente CERRADO puede pasar a REABIERTO'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT s.vigente, d.rubrica_objeto_id, d.rubrica_confirmada_en
+  INTO v_semestre_vigente, v_rubrica_vigente, v_rubrica_confirmada
+  FROM paralelo p
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE p.id = NEW.paralelo_id
+  FOR SHARE OF p, d, s NOWAIT;
+
+  IF OLD.estado_ciclo = 'CERRADO' AND NEW.estado_ciclo = 'REABIERTO' THEN
+    IF v_semestre_vigente IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'Solo se puede reabrir un examen perteneciente al semestre vigente'
         USING ERRCODE = '23514';
-    END IF;
-    IF OLD.estado_ciclo = 'ABIERTO' AND NEW.estado_ciclo = 'REABIERTO' THEN
-      RAISE EXCEPTION 'Solo un examen previamente CERRADO puede pasar a REABIERTO'
-        USING ERRCODE = '23514';
-    END IF;
-    IF OLD.estado_ciclo = 'CERRADO' AND NEW.estado_ciclo = 'REABIERTO' THEN
-      SELECT s.vigente INTO v_semestre_vigente
-      FROM paralelo p JOIN semestre s ON s.id = p.semestre_id
-      WHERE p.id = NEW.paralelo_id;
-      IF v_semestre_vigente IS DISTINCT FROM TRUE THEN
-        RAISE EXCEPTION 'Solo se puede reabrir un examen perteneciente al semestre vigente'
-          USING ERRCODE = '23514';
-      END IF;
     END IF;
   END IF;
 
-  IF NEW.estado_ciclo = 'CERRADO' AND (TG_OP = 'INSERT' OR OLD.estado_ciclo <> 'CERRADO') THEN
-    SELECT count(*) INTO v_pendientes
+  IF NEW.estado_ciclo = 'CERRADO' AND OLD.estado_ciclo <> 'CERRADO' THEN
+    IF NEW.estado_referencia <> 'CONFIRMADA' THEN
+      RAISE EXCEPTION 'Confirme la referencia antes de cerrar'
+        USING ERRCODE = '23514', CONSTRAINT = 'cierre_con_referencia';
+    END IF;
+    SELECT count(*), count(*) FILTER (WHERE estado_proceso <> 'CONFIRMADO')
+    INTO v_entregas, v_pendientes
     FROM cuadernillo
-    WHERE examen_id = NEW.id AND estado_proceso <> 'CONFIRMADO';
+    WHERE examen_id = NEW.id;
+
     IF v_pendientes > 0 THEN
       RAISE EXCEPTION 'No se puede cerrar el examen mientras existan cuadernillos sin confirmar'
         USING ERRCODE = '23514';
+    END IF;
+
+    IF v_entregas = 0 THEN
+      NEW.rubrica_objeto_id := NULL;
+    ELSIF v_rubrica_confirmada IS NOT NULL THEN
+      NEW.rubrica_objeto_id := COALESCE(OLD.rubrica_objeto_id, v_rubrica_vigente);
     END IF;
   END IF;
 
   RETURN NEW;
 END $$;
 
-CREATE TRIGGER validar_ciclo_examen BEFORE INSERT OR UPDATE ON examen
+CREATE TRIGGER validar_ciclo_examen BEFORE INSERT OR UPDATE OR DELETE ON examen
   FOR EACH ROW EXECUTE FUNCTION comprobar_ciclo_examen();
+
+CREATE FUNCTION preservar_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR (NEW.id, NEW.tipo, NEW.referencia_entidad_id) IS DISTINCT FROM
+      (OLD.id, OLD.tipo, OLD.referencia_entidad_id) OR NOT (
+        (OLD.estado = 'PREPARANDO' AND NEW.estado = 'EN_REVISION') OR
+        (OLD.estado = 'EN_REVISION' AND NEW.estado = 'EN_REVISION') OR
+        (NEW.estado = 'COMPLETADO' AND NOT EXISTS (
+          SELECT 1 FROM cuadernillo WHERE examen_id = OLD.referencia_entidad_id AND estado_proceso <> 'CONFIRMADO'
+        ))
+      ) THEN
+    RAISE EXCEPTION 'La revisión sigue pendiente' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER proteger_revision BEFORE UPDATE OR DELETE ON trabajo_cola
+  FOR EACH ROW WHEN (OLD.tipo = 'RECALIFICAR_EXAMEN' AND OLD.estado IN ('PREPARANDO', 'EN_REVISION'))
+  EXECUTE FUNCTION preservar_revision();
 
 CREATE FUNCTION comprobar_examen_elemento() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM examen WHERE id = OLD.examen_id) THEN
+      RETURN OLD;
+    END IF;
     IF EXISTS (SELECT 1 FROM ejercicio WHERE examen_id = OLD.examen_id AND elemento_id = OLD.elemento_id) THEN
       RAISE EXCEPTION 'No se puede retirar del examen un elemento que tiene ejercicios asociados'
         USING ERRCODE = '23503';
@@ -654,15 +792,23 @@ CREATE TRIGGER validar_ingreso_cuadernillo BEFORE INSERT OR UPDATE OF examen_id,
 
 CREATE FUNCTION comprobar_valoracion() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  maximo NUMERIC(6,2);
+  maximo puntaje;
   estado_actual TEXT;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM cuadernillo WHERE id = OLD.cuadernillo_id) THEN
+      RETURN OLD;
+    END IF;
+    PERFORM bloquear_examen_compartido(examen_id) FROM cuadernillo WHERE id = OLD.cuadernillo_id;
     SELECT estado_proceso INTO estado_actual FROM cuadernillo WHERE id = OLD.cuadernillo_id FOR UPDATE;
     IF estado_actual = 'CONFIRMADO' THEN
       RAISE EXCEPTION 'Iniciar la revisión antes de modificar una valoración confirmada' USING ERRCODE = '23514';
     END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    PERFORM bloquear_examen_compartido(examen_id) FROM cuadernillo WHERE id = NEW.cuadernillo_id;
   END IF;
 
   SELECT j.puntaje_maximo, c.estado_proceso INTO maximo, estado_actual
@@ -684,9 +830,9 @@ CREATE TRIGGER validar_valoracion BEFORE INSERT OR UPDATE OR DELETE ON valoracio
 
 CREATE FUNCTION comprobar_confirmacion() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  limite NUMERIC(6,2);
-  suma_maximos NUMERIC(6,2);
-  total NUMERIC(6,2);
+  limite puntaje;
+  suma_maximos numeric;
+  total numeric;
   pendientes INTEGER;
 BEGIN
   IF NEW.estado_proceso <> 'CONFIRMADO' THEN RETURN NEW; END IF;
@@ -764,6 +910,158 @@ END $$;
 CREATE TRIGGER validar_envio_informe BEFORE INSERT ON envio_informe
   FOR EACH ROW EXECUTE FUNCTION comprobar_envio_informe();
 
+CREATE FUNCTION destino_trabajo(t TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT CASE
+    WHEN t = 'INDEXAR_MATERIAL' THEN 'material_rag'
+    WHEN t = 'GENERAR_BORRADOR_IA' THEN 'generacion_ia'
+    WHEN t IN ('RESOLVER_REFERENCIA', 'RECALIFICAR_EXAMEN') THEN 'examen'
+    WHEN t IN ('PROCESAR_CUADERNILLO', 'GENERAR_INFORME_PDF') THEN 'cuadernillo'
+    WHEN t = 'ENVIAR_INFORME_CORREO' THEN 'envio_informe'
+  END
+$$;
+
+CREATE FUNCTION destino_operacion(t TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT CASE
+    WHEN t IN ('CREAR_EXAMEN', 'EXAMEN') THEN 'examen'
+    WHEN t = 'RECIBIR_CUADERNILLO' THEN 'cuadernillo'
+    WHEN t IN ('GENERAR_RUBRICA', 'GENERAR_EXAMEN') THEN 'generacion_ia'
+    WHEN t = 'ENVIAR_INFORME' THEN 'envio_informe'
+    WHEN t LIKE 'CONFIRMAR_RUBRICA:%' THEN 'objeto_privado'
+    WHEN t LIKE 'CONFIRMAR_REFERENCIA:%' THEN 'version_referencia'
+  END
+$$;
+
+ALTER TABLE clave_idempotencia ADD CONSTRAINT operacion_conocida CHECK (destino_operacion(tipo_operacion) IS NOT NULL);
+
+CREATE FUNCTION comprobar_trabajo() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  tabla TEXT;
+  vinculo UUID;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF (OLD.id, OLD.tipo, OLD.referencia_entidad_id) IS DISTINCT FROM (NEW.id, NEW.tipo, NEW.referencia_entidad_id) THEN
+      RAISE EXCEPTION 'El trabajo conserva su identidad, tipo y destino' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  tabla := destino_trabajo(NEW.tipo);
+  IF tabla IS NULL THEN
+    RAISE EXCEPTION 'Tipo de trabajo desconocido' USING ERRCODE = '23514';
+  END IF;
+  EXECUTE format('SELECT id FROM %I.%I WHERE id = $1 FOR KEY SHARE NOWAIT', TG_TABLE_SCHEMA, tabla)
+    INTO vinculo USING NEW.referencia_entidad_id;
+  IF vinculo IS NULL THEN
+    RAISE EXCEPTION 'El trabajo requiere un registro de %', tabla USING ERRCODE = '23503', CONSTRAINT = 'destino_trabajo';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER validar_trabajo BEFORE INSERT OR UPDATE OF id, tipo, referencia_entidad_id ON trabajo_cola
+  FOR EACH ROW EXECUTE FUNCTION comprobar_trabajo();
+
+CREATE FUNCTION comprobar_clave() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  titular UUID;
+  tabla TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND (
+      (OLD.docente_id, OLD.tipo_operacion, OLD.clave, OLD.huella_solicitud, OLD.creado_en, OLD.expira_en)
+       IS DISTINCT FROM (NEW.docente_id, NEW.tipo_operacion, NEW.clave, NEW.huella_solicitud, NEW.creado_en, NEW.expira_en)
+      OR (OLD.recurso_id IS NOT NULL AND NEW.recurso_id IS DISTINCT FROM OLD.recurso_id)) THEN
+    RAISE EXCEPTION 'La clave ya identifica otra solicitud o resultado' USING ERRCODE = '23514', CONSTRAINT = 'clave_estable';
+  END IF;
+  IF NEW.recurso_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  tabla := destino_operacion(NEW.tipo_operacion);
+  IF tabla IN ('objeto_privado', 'version_referencia') THEN
+    RETURN NEW;
+  ELSIF tabla = 'examen' THEN
+    SELECT d.docente_id INTO titular
+    FROM examen x
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE x.id = NEW.recurso_id FOR KEY SHARE OF x NOWAIT;
+  ELSIF tabla = 'cuadernillo' THEN
+    SELECT d.docente_id INTO titular
+    FROM cuadernillo c
+    JOIN examen x ON x.id = c.examen_id
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE c.id = NEW.recurso_id FOR KEY SHARE OF c NOWAIT;
+  ELSIF tabla = 'generacion_ia' THEN
+    SELECT d.docente_id INTO titular
+    FROM generacion_ia g
+    JOIN docente_materia d ON d.id = g.docente_materia_id
+    WHERE g.id = NEW.recurso_id AND (g.tipo = 'RUBRICA') = (NEW.tipo_operacion = 'GENERAR_RUBRICA')
+    FOR SHARE OF g NOWAIT;
+  ELSIF tabla = 'envio_informe' THEN
+    SELECT d.docente_id INTO titular
+    FROM envio_informe e
+    JOIN cuadernillo c ON c.id = e.cuadernillo_id
+    JOIN examen x ON x.id = c.examen_id
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE e.id = NEW.recurso_id FOR KEY SHARE OF e NOWAIT;
+  END IF;
+  IF titular IS DISTINCT FROM NEW.docente_id OR titular IS NULL THEN
+    RAISE EXCEPTION 'El destino debe corresponder a la operación y al docente' USING ERRCODE = '23503', CONSTRAINT = 'destino_clave';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER validar_clave BEFORE INSERT OR UPDATE ON clave_idempotencia
+  FOR EACH ROW EXECUTE FUNCTION comprobar_clave();
+
+CREATE FUNCTION retirar_claves_vencidas() RETURNS BIGINT LANGUAGE sql AS $$
+  WITH retiradas AS (
+    DELETE FROM clave_idempotencia WHERE expira_en <= statement_timestamp() RETURNING 1
+  )
+  SELECT count(*) FROM retiradas
+$$;
+
+CREATE FUNCTION renovar_clave_vencida() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM clave_idempotencia
+  WHERE docente_id = NEW.docente_id
+    AND tipo_operacion = NEW.tipo_operacion
+    AND clave = NEW.clave
+    AND expira_en <= statement_timestamp();
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER liberar_clave BEFORE INSERT ON clave_idempotencia
+  FOR EACH ROW EXECUTE FUNCTION renovar_clave_vencida();
+
+CREATE FUNCTION preservar_destino() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.id = OLD.id THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM trabajo_cola
+    WHERE referencia_entidad_id = OLD.id AND destino_trabajo(tipo) = TG_TABLE_NAME
+  ) OR EXISTS (
+    SELECT 1 FROM clave_idempotencia
+    WHERE recurso_id = OLD.id AND destino_operacion(tipo_operacion) = TG_TABLE_NAME
+  ) THEN
+    RAISE EXCEPTION 'El registro de % todavía tiene trabajos o claves asociados', TG_TABLE_NAME
+      USING ERRCODE = '23503', CONSTRAINT = 'destino_en_uso';
+  END IF;
+  RETURN OLD;
+END $$;
+
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON material_rag
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON generacion_ia
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON examen
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON cuadernillo
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON envio_informe
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+
 CREATE VIEW v_resumen_errores_paralelo AS
 WITH incidencia_por_cuadernillo AS (
   SELECT
@@ -779,6 +1077,10 @@ WITH incidencia_por_cuadernillo AS (
   JOIN ejercicio ej ON ej.id = pd.ejercicio_id
   JOIN examen e ON e.id = c.examen_id
   WHERE c.estado_proceso = 'CONFIRMADO'
+    AND NOT EXISTS (
+      SELECT 1 FROM cuadernillo falta
+      WHERE falta.examen_id = e.id AND falta.estado_proceso <> 'CONFIRMADO'
+    )
     AND pd.ejercicio_id IS NOT NULL
     AND pd.tipo_error_codigo IS NOT NULL
     AND pd.estado_paso IN ('ERROR_INICIAL', 'RECTIFICADO')
@@ -899,4 +1201,550 @@ CREATE TRIGGER evento_examen_estado AFTER UPDATE OF estado_referencia, referenci
   FOR EACH ROW
   WHEN (NEW.estado_referencia IS DISTINCT FROM OLD.estado_referencia OR NEW.referencia_version IS DISTINCT FROM OLD.referencia_version)
   EXECUTE FUNCTION evento_examen_estado_fn();
+`;
+
+// Evolutionary non-destructive upgrade from postgres-005 to postgres-006 (preserves all existing relational data).
+export const POSTGRES_UPGRADE_005_TO_006 = `
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typname = 'puntaje' AND n.nspname = current_schema()
+  ) THEN
+    EXECUTE 'CREATE DOMAIN puntaje AS numeric CONSTRAINT puntaje_sin_redondeo CHECK (VALUE BETWEEN 0 AND 1000 AND VALUE = trunc(VALUE, 2))';
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION puntaje_exacto(p_valor numeric) RETURNS puntaje
+  LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT p_valor::puntaje $$;
+
+ALTER TABLE examen ALTER COLUMN puntaje_total TYPE puntaje USING puntaje_total::puntaje;
+ALTER TABLE ejercicio ALTER COLUMN puntaje_maximo TYPE puntaje USING puntaje_maximo::puntaje;
+ALTER TABLE cuadernillo ALTER COLUMN puntaje_propuesto TYPE puntaje USING puntaje_propuesto::puntaje;
+ALTER TABLE cuadernillo ALTER COLUMN puntaje_confirmado TYPE puntaje USING puntaje_confirmado::puntaje;
+ALTER TABLE valoracion_ejercicio ALTER COLUMN puntaje_propuesto TYPE puntaje USING puntaje_propuesto::puntaje;
+ALTER TABLE valoracion_ejercicio ALTER COLUMN puntaje_final TYPE puntaje USING puntaje_final::puntaje;
+
+ALTER TABLE objeto_privado DROP CONSTRAINT IF EXISTS formato_clave;
+ALTER TABLE objeto_privado ADD CONSTRAINT formato_clave CHECK (
+  CASE mime_type
+    WHEN 'application/pdf' THEN clave_almacenamiento LIKE '%.pdf'
+    WHEN 'image/png' THEN clave_almacenamiento LIKE '%.png'
+    WHEN 'image/jpeg' THEN clave_almacenamiento ~ '[.]jpe?g$'
+    WHEN 'image/webp' THEN clave_almacenamiento LIKE '%.webp'
+    WHEN 'text/markdown' THEN clave_almacenamiento LIKE '%.md'
+    WHEN 'application/yaml' THEN clave_almacenamiento LIKE '%.yaml'
+    WHEN 'text/yaml' THEN clave_almacenamiento LIKE '%.yaml'
+    ELSE clave_almacenamiento LIKE '%.tar.gz'
+  END
+);
+
+ALTER TABLE criterio_rubrica ADD COLUMN IF NOT EXISTS rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT;
+UPDATE criterio_rubrica cr
+SET rubrica_objeto_id = dm.rubrica_objeto_id
+FROM docente_materia dm
+WHERE dm.id = cr.docente_materia_id
+  AND dm.rubrica_confirmada_en IS NOT NULL
+  AND dm.rubrica_objeto_id IS NOT NULL
+  AND cr.rubrica_objeto_id IS NULL;
+
+ALTER TABLE criterio_rubrica DROP CONSTRAINT IF EXISTS criterio_rubrica_docente_materia_id_grupo_codigo_orden_key;
+ALTER TABLE criterio_rubrica DROP CONSTRAINT IF EXISTS uq_criterio_rubrica_version;
+ALTER TABLE criterio_rubrica ADD CONSTRAINT uq_criterio_rubrica_version
+  UNIQUE NULLS NOT DISTINCT (docente_materia_id, rubrica_objeto_id, grupo_codigo, orden);
+CREATE INDEX IF NOT EXISTS idx_criterio_rubrica_obj ON criterio_rubrica (rubrica_objeto_id);
+
+ALTER TABLE examen ADD COLUMN IF NOT EXISTS rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT;
+CREATE INDEX IF NOT EXISTS idx_examen_rubrica_obj ON examen (rubrica_objeto_id);
+
+DROP INDEX IF EXISTS idx_ejercicio_solucion_objeto_id;
+ALTER TABLE ejercicio DROP CONSTRAINT IF EXISTS ejercicio_solucion_objeto_id_key;
+ALTER TABLE ejercicio ADD CONSTRAINT ejercicio_solucion_objeto_id_key UNIQUE (solucion_objeto_id);
+
+ALTER TABLE trabajo_cola DROP CONSTRAINT IF EXISTS trabajo_cola_estado_check;
+ALTER TABLE trabajo_cola ADD CONSTRAINT trabajo_cola_estado_check CHECK (
+  estado IN ('EN_COLA', 'PROCESANDO', 'COMPLETADO', 'FALLIDO', 'REQUIERE_REVISION')
+  OR (tipo = 'RECALIFICAR_EXAMEN' AND estado IN ('PREPARANDO', 'EN_REVISION'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_recalculo_activo ON trabajo_cola (referencia_entidad_id)
+  WHERE tipo = 'RECALIFICAR_EXAMEN' AND estado IN ('EN_COLA', 'PROCESANDO', 'PREPARANDO', 'EN_REVISION');
+DROP INDEX IF EXISTS idx_trabajo_cola_activa;
+CREATE INDEX idx_trabajo_cola_activa ON trabajo_cola (tipo, creado_en, disponible_en)
+  WHERE estado IN ('EN_COLA', 'PROCESANDO') OR (tipo = 'RECALIFICAR_EXAMEN' AND estado = 'EN_REVISION');
+CREATE INDEX IF NOT EXISTS idx_cola_destino ON trabajo_cola (referencia_entidad_id);
+
+UPDATE clave_idempotencia SET tipo_operacion = 'CREAR_EXAMEN' WHERE tipo_operacion = 'EXAMEN';
+ALTER TABLE clave_idempotencia DROP CONSTRAINT IF EXISTS plazo_clave;
+ALTER TABLE clave_idempotencia ADD CONSTRAINT plazo_clave CHECK (expira_en > creado_en);
+
+DROP TRIGGER IF EXISTS trg_obj_criterio_rubrica ON criterio_rubrica;
+CREATE TRIGGER trg_obj_criterio_rubrica BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON criterio_rubrica
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
+
+DROP TRIGGER IF EXISTS trg_obj_examen_rubrica ON examen;
+CREATE TRIGGER trg_obj_examen_rubrica BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON examen
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
+
+CREATE OR REPLACE FUNCTION bloquear_examen(p_id UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE
+  ciclo TEXT;
+  periodo BOOLEAN;
+BEGIN
+  SELECT x.estado_ciclo, s.vigente INTO ciclo, periodo
+  FROM examen x
+  JOIN paralelo p ON p.id = x.paralelo_id
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE x.id = p_id
+  FOR UPDATE OF x NOWAIT FOR SHARE OF d, s NOWAIT;
+
+  IF periodo IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Se requiere un examen del semestre vigente' USING ERRCODE = '23514';
+  END IF;
+  RETURN ciclo;
+END $$;
+
+CREATE OR REPLACE FUNCTION bloquear_examen_compartido(p_id UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE
+  ciclo TEXT;
+  periodo BOOLEAN;
+BEGIN
+  SELECT x.estado_ciclo, s.vigente INTO ciclo, periodo
+  FROM examen x
+  JOIN paralelo p ON p.id = x.paralelo_id
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE x.id = p_id
+  FOR SHARE OF x, d, s NOWAIT;
+
+  IF periodo IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Se requiere un examen del semestre vigente' USING ERRCODE = '23514';
+  END IF;
+  RETURN ciclo;
+END $$;
+
+DROP TRIGGER IF EXISTS validar_ciclo_examen ON examen;
+CREATE OR REPLACE FUNCTION comprobar_ciclo_examen() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  v_semestre_vigente BOOLEAN;
+  v_rubrica_vigente UUID;
+  v_rubrica_confirmada TIMESTAMPTZ;
+  v_pendientes INTEGER;
+  v_entregas INTEGER;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.estado_ciclo = 'CERRADO' THEN
+      RAISE EXCEPTION 'El examen cerrado no puede eliminarse' USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.estado_ciclo <> 'ABIERTO' THEN
+      RAISE EXCEPTION 'Un examen nuevo debe crearse en estado ABIERTO'
+        USING ERRCODE = '23514';
+    END IF;
+    IF NEW.rubrica_objeto_id IS NOT NULL THEN
+      RAISE EXCEPTION 'El examen abierto usa la rúbrica común'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.estado_ciclo = 'ABIERTO' AND NEW.rubrica_objeto_id IS NOT NULL THEN
+    RAISE EXCEPTION 'El examen abierto usa la rúbrica común'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF OLD.estado_ciclo IN ('CERRADO', 'REABIERTO') AND NEW.estado_ciclo = 'ABIERTO' THEN
+    RAISE EXCEPTION 'Un examen cerrado solo puede pasar a REABIERTO para recalificación general, nunca volver a ABIERTO'
+      USING ERRCODE = '23514';
+  END IF;
+  IF OLD.estado_ciclo = 'ABIERTO' AND NEW.estado_ciclo = 'REABIERTO' THEN
+    RAISE EXCEPTION 'Solo un examen previamente CERRADO puede pasar a REABIERTO'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT s.vigente, d.rubrica_objeto_id, d.rubrica_confirmada_en
+  INTO v_semestre_vigente, v_rubrica_vigente, v_rubrica_confirmada
+  FROM paralelo p
+  JOIN semestre s ON s.id = p.semestre_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  WHERE p.id = NEW.paralelo_id
+  FOR SHARE OF p, d, s NOWAIT;
+
+  IF OLD.estado_ciclo = 'CERRADO' AND NEW.estado_ciclo = 'REABIERTO' THEN
+    IF v_semestre_vigente IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'Solo se puede reabrir un examen perteneciente al semestre vigente'
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF NEW.estado_ciclo = 'CERRADO' AND OLD.estado_ciclo <> 'CERRADO' THEN
+    IF NEW.estado_referencia <> 'CONFIRMADA' THEN
+      RAISE EXCEPTION 'Confirme la referencia antes de cerrar'
+        USING ERRCODE = '23514', CONSTRAINT = 'cierre_con_referencia';
+    END IF;
+    SELECT count(*), count(*) FILTER (WHERE estado_proceso <> 'CONFIRMADO')
+    INTO v_entregas, v_pendientes
+    FROM cuadernillo
+    WHERE examen_id = NEW.id;
+
+    IF v_pendientes > 0 THEN
+      RAISE EXCEPTION 'No se puede cerrar el examen mientras existan cuadernillos sin confirmar'
+        USING ERRCODE = '23514';
+    END IF;
+
+    IF v_entregas = 0 THEN
+      NEW.rubrica_objeto_id := NULL;
+    ELSIF v_rubrica_confirmada IS NOT NULL THEN
+      NEW.rubrica_objeto_id := COALESCE(OLD.rubrica_objeto_id, v_rubrica_vigente);
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END $$;
+CREATE TRIGGER validar_ciclo_examen BEFORE INSERT OR UPDATE OR DELETE ON examen
+  FOR EACH ROW EXECUTE FUNCTION comprobar_ciclo_examen();
+
+CREATE OR REPLACE FUNCTION preservar_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR (NEW.id, NEW.tipo, NEW.referencia_entidad_id) IS DISTINCT FROM
+      (OLD.id, OLD.tipo, OLD.referencia_entidad_id) OR NOT (
+        (OLD.estado = 'PREPARANDO' AND NEW.estado = 'EN_REVISION') OR
+        (OLD.estado = 'EN_REVISION' AND NEW.estado = 'EN_REVISION') OR
+        (NEW.estado = 'COMPLETADO' AND NOT EXISTS (
+          SELECT 1 FROM cuadernillo WHERE examen_id = OLD.referencia_entidad_id AND estado_proceso <> 'CONFIRMADO'
+        ))
+      ) THEN
+    RAISE EXCEPTION 'La revisión sigue pendiente' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS proteger_revision ON trabajo_cola;
+CREATE TRIGGER proteger_revision BEFORE UPDATE OR DELETE ON trabajo_cola
+  FOR EACH ROW WHEN (OLD.tipo = 'RECALIFICAR_EXAMEN' AND OLD.estado IN ('PREPARANDO', 'EN_REVISION'))
+  EXECUTE FUNCTION preservar_revision();
+
+CREATE OR REPLACE FUNCTION comprobar_examen_elemento() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM examen WHERE id = OLD.examen_id) THEN
+      RETURN OLD;
+    END IF;
+    IF EXISTS (SELECT 1 FROM ejercicio WHERE examen_id = OLD.examen_id AND elemento_id = OLD.elemento_id) THEN
+      RAISE EXCEPTION 'No se puede retirar del examen un elemento que tiene ejercicios asociados'
+        USING ERRCODE = '23503';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM examen x
+    JOIN elemento_competencia ec ON ec.id = NEW.elemento_id
+    WHERE x.id = NEW.examen_id AND x.paralelo_id = ec.paralelo_id
+  ) THEN
+    RAISE EXCEPTION 'El elemento de competencia no pertenece al mismo paralelo del examen'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION comprobar_valoracion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  maximo puntaje;
+  estado_actual TEXT;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM cuadernillo WHERE id = OLD.cuadernillo_id) THEN
+      RETURN OLD;
+    END IF;
+    PERFORM bloquear_examen_compartido(examen_id) FROM cuadernillo WHERE id = OLD.cuadernillo_id;
+    SELECT estado_proceso INTO estado_actual FROM cuadernillo WHERE id = OLD.cuadernillo_id FOR UPDATE;
+    IF estado_actual = 'CONFIRMADO' THEN
+      RAISE EXCEPTION 'Iniciar la revisión antes de modificar una valoración confirmada' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    PERFORM bloquear_examen_compartido(examen_id) FROM cuadernillo WHERE id = NEW.cuadernillo_id;
+  END IF;
+
+  SELECT j.puntaje_maximo, c.estado_proceso INTO maximo, estado_actual
+  FROM cuadernillo c
+  JOIN ejercicio j ON j.examen_id = c.examen_id
+  WHERE c.id = NEW.cuadernillo_id AND j.id = NEW.ejercicio_id
+  FOR UPDATE OF c;
+
+  IF NOT FOUND OR estado_actual = 'CONFIRMADO'
+    OR (maximo IS NOT NULL AND (NEW.puntaje_propuesto > maximo OR NEW.puntaje_final > maximo))
+  THEN
+    RAISE EXCEPTION 'Valoración incompatible con el cuadernillo, su estado o el máximo del ejercicio' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION comprobar_confirmacion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  limite puntaje;
+  suma_maximos numeric;
+  total numeric;
+  pendientes INTEGER;
+BEGIN
+  IF NEW.estado_proceso <> 'CONFIRMADO' THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' AND OLD.estado_proceso = 'CONFIRMADO' AND
+    (OLD.puntaje_confirmado, OLD.examen_id, OLD.inscripcion_id, OLD.confirmado_por, OLD.confirmado_en)
+    IS NOT DISTINCT FROM
+    (NEW.puntaje_confirmado, NEW.examen_id, NEW.inscripcion_id, NEW.confirmado_por, NEW.confirmado_en)
+    THEN RETURN NEW; END IF;
+
+  SELECT x.puntaje_total INTO limite
+  FROM examen x
+  JOIN paralelo p ON p.id = x.paralelo_id
+  JOIN docente_materia d ON d.id = p.docente_materia_id
+  JOIN inscripcion i ON i.id = NEW.inscripcion_id AND i.paralelo_id = x.paralelo_id
+  WHERE x.id = NEW.examen_id
+    AND x.estado_referencia = 'CONFIRMADA'
+    AND x.estado_ciclo IN ('ABIERTO', 'REABIERTO')
+    AND d.docente_id = NEW.confirmado_por
+    AND d.rubrica_confirmada_en IS NOT NULL
+    AND d.rubrica_objeto_id IS NOT NULL;
+
+  SELECT
+    sum(j.puntaje_maximo),
+    sum(v.puntaje_final),
+    count(*) FILTER (
+      WHERE v.accion_docente IS NULL
+        OR v.puntaje_final IS NULL
+        OR j.puntaje_maximo IS NULL
+        OR v.puntaje_final > j.puntaje_maximo
+        OR v.puntaje_propuesto > j.puntaje_maximo
+        OR j.confirmado_en IS NULL
+        OR j.solucion_objeto_id IS NULL
+    )
+  INTO suma_maximos, total, pendientes
+  FROM ejercicio j
+  LEFT JOIN valoracion_ejercicio v ON v.cuadernillo_id = NEW.id AND v.ejercicio_id = j.id
+  WHERE j.examen_id = NEW.examen_id
+    AND NOT EXISTS (
+      SELECT 1 FROM ejercicio hijo
+      WHERE hijo.examen_id = j.examen_id
+        AND hijo.clave_ejercicio <> j.clave_ejercicio
+        AND hijo.clave_ejercicio LIKE j.clave_ejercicio || '%'
+        AND substring(hijo.clave_ejercicio FROM length(j.clave_ejercicio) + 1) ~ '^[.a-z]'
+    );
+
+  IF limite IS NULL OR suma_maximos IS DISTINCT FROM limite OR pendientes > 0 OR total IS NULL
+    OR total > limite OR NEW.puntaje_confirmado IS DISTINCT FROM total OR EXISTS (
+      SELECT 1 FROM valoracion_ejercicio v JOIN ejercicio j ON j.id = v.ejercicio_id
+      WHERE v.cuadernillo_id = NEW.id AND j.examen_id <> NEW.examen_id
+    )
+  THEN
+    RAISE EXCEPTION 'Hay ejercicios pendientes o la nota difiere de las valoraciones vigentes' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION destino_trabajo(t TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT CASE
+    WHEN t = 'INDEXAR_MATERIAL' THEN 'material_rag'
+    WHEN t = 'GENERAR_BORRADOR_IA' THEN 'generacion_ia'
+    WHEN t IN ('RESOLVER_REFERENCIA', 'RECALIFICAR_EXAMEN') THEN 'examen'
+    WHEN t IN ('PROCESAR_CUADERNILLO', 'GENERAR_INFORME_PDF') THEN 'cuadernillo'
+    WHEN t = 'ENVIAR_INFORME_CORREO' THEN 'envio_informe'
+  END
+$$;
+
+CREATE OR REPLACE FUNCTION destino_operacion(t TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT CASE
+    WHEN t IN ('CREAR_EXAMEN', 'EXAMEN') THEN 'examen'
+    WHEN t = 'RECIBIR_CUADERNILLO' THEN 'cuadernillo'
+    WHEN t IN ('GENERAR_RUBRICA', 'GENERAR_EXAMEN') THEN 'generacion_ia'
+    WHEN t = 'ENVIAR_INFORME' THEN 'envio_informe'
+    WHEN t LIKE 'CONFIRMAR_RUBRICA:%' THEN 'objeto_privado'
+    WHEN t LIKE 'CONFIRMAR_REFERENCIA:%' THEN 'version_referencia'
+  END
+$$;
+
+ALTER TABLE clave_idempotencia DROP CONSTRAINT IF EXISTS operacion_conocida;
+ALTER TABLE clave_idempotencia ADD CONSTRAINT operacion_conocida CHECK (destino_operacion(tipo_operacion) IS NOT NULL);
+
+CREATE OR REPLACE FUNCTION comprobar_trabajo() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  tabla TEXT;
+  vinculo UUID;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF (OLD.id, OLD.tipo, OLD.referencia_entidad_id) IS DISTINCT FROM (NEW.id, NEW.tipo, NEW.referencia_entidad_id) THEN
+      RAISE EXCEPTION 'El trabajo conserva su identidad, tipo y destino' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  tabla := destino_trabajo(NEW.tipo);
+  IF tabla IS NULL THEN
+    RAISE EXCEPTION 'Tipo de trabajo desconocido' USING ERRCODE = '23514';
+  END IF;
+  EXECUTE format('SELECT id FROM %I.%I WHERE id = $1 FOR KEY SHARE NOWAIT', TG_TABLE_SCHEMA, tabla)
+    INTO vinculo USING NEW.referencia_entidad_id;
+  IF vinculo IS NULL THEN
+    RAISE EXCEPTION 'El trabajo requiere un registro de %', tabla USING ERRCODE = '23503', CONSTRAINT = 'destino_trabajo';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS validar_trabajo ON trabajo_cola;
+CREATE TRIGGER validar_trabajo BEFORE INSERT OR UPDATE OF id, tipo, referencia_entidad_id ON trabajo_cola
+  FOR EACH ROW EXECUTE FUNCTION comprobar_trabajo();
+
+CREATE OR REPLACE FUNCTION comprobar_clave() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  titular UUID;
+  tabla TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND (
+      (OLD.docente_id, OLD.tipo_operacion, OLD.clave, OLD.huella_solicitud, OLD.creado_en, OLD.expira_en)
+       IS DISTINCT FROM (NEW.docente_id, NEW.tipo_operacion, NEW.clave, NEW.huella_solicitud, NEW.creado_en, NEW.expira_en)
+      OR (OLD.recurso_id IS NOT NULL AND NEW.recurso_id IS DISTINCT FROM OLD.recurso_id)) THEN
+    RAISE EXCEPTION 'La clave ya identifica otra solicitud o resultado' USING ERRCODE = '23514', CONSTRAINT = 'clave_estable';
+  END IF;
+  IF NEW.recurso_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  tabla := destino_operacion(NEW.tipo_operacion);
+  IF tabla IN ('objeto_privado', 'version_referencia') THEN
+    RETURN NEW;
+  ELSIF tabla = 'examen' THEN
+    SELECT d.docente_id INTO titular
+    FROM examen x
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE x.id = NEW.recurso_id FOR KEY SHARE OF x NOWAIT;
+  ELSIF tabla = 'cuadernillo' THEN
+    SELECT d.docente_id INTO titular
+    FROM cuadernillo c
+    JOIN examen x ON x.id = c.examen_id
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE c.id = NEW.recurso_id FOR KEY SHARE OF c NOWAIT;
+  ELSIF tabla = 'generacion_ia' THEN
+    SELECT d.docente_id INTO titular
+    FROM generacion_ia g
+    JOIN docente_materia d ON d.id = g.docente_materia_id
+    WHERE g.id = NEW.recurso_id AND (g.tipo = 'RUBRICA') = (NEW.tipo_operacion = 'GENERAR_RUBRICA')
+    FOR SHARE OF g NOWAIT;
+  ELSIF tabla = 'envio_informe' THEN
+    SELECT d.docente_id INTO titular
+    FROM envio_informe e
+    JOIN cuadernillo c ON c.id = e.cuadernillo_id
+    JOIN examen x ON x.id = c.examen_id
+    JOIN paralelo p ON p.id = x.paralelo_id
+    JOIN docente_materia d ON d.id = p.docente_materia_id
+    WHERE e.id = NEW.recurso_id FOR KEY SHARE OF e NOWAIT;
+  END IF;
+  IF titular IS DISTINCT FROM NEW.docente_id OR titular IS NULL THEN
+    RAISE EXCEPTION 'El destino debe corresponder a la operación y al docente' USING ERRCODE = '23503', CONSTRAINT = 'destino_clave';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS validar_clave ON clave_idempotencia;
+CREATE TRIGGER validar_clave BEFORE INSERT OR UPDATE ON clave_idempotencia
+  FOR EACH ROW EXECUTE FUNCTION comprobar_clave();
+
+CREATE OR REPLACE FUNCTION retirar_claves_vencidas() RETURNS BIGINT LANGUAGE sql AS $$
+  WITH retiradas AS (
+    DELETE FROM clave_idempotencia WHERE expira_en <= statement_timestamp() RETURNING 1
+  )
+  SELECT count(*) FROM retiradas
+$$;
+
+CREATE OR REPLACE FUNCTION renovar_clave_vencida() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM clave_idempotencia
+  WHERE docente_id = NEW.docente_id
+    AND tipo_operacion = NEW.tipo_operacion
+    AND clave = NEW.clave
+    AND expira_en <= statement_timestamp();
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS liberar_clave ON clave_idempotencia;
+CREATE TRIGGER liberar_clave BEFORE INSERT ON clave_idempotencia
+  FOR EACH ROW EXECUTE FUNCTION renovar_clave_vencida();
+
+CREATE OR REPLACE FUNCTION preservar_destino() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.id = OLD.id THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM trabajo_cola
+    WHERE referencia_entidad_id = OLD.id AND destino_trabajo(tipo) = TG_TABLE_NAME
+  ) OR EXISTS (
+    SELECT 1 FROM clave_idempotencia
+    WHERE recurso_id = OLD.id AND destino_operacion(tipo_operacion) = TG_TABLE_NAME
+  ) THEN
+    RAISE EXCEPTION 'El registro de % todavía tiene trabajos o claves asociados', TG_TABLE_NAME
+      USING ERRCODE = '23503', CONSTRAINT = 'destino_en_uso';
+  END IF;
+  RETURN OLD;
+END $$;
+
+DROP TRIGGER IF EXISTS conservar_destino ON material_rag;
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON material_rag
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+DROP TRIGGER IF EXISTS conservar_destino ON generacion_ia;
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON generacion_ia
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+DROP TRIGGER IF EXISTS conservar_destino ON examen;
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON examen
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+DROP TRIGGER IF EXISTS conservar_destino ON cuadernillo;
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON cuadernillo
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+DROP TRIGGER IF EXISTS conservar_destino ON envio_informe;
+CREATE TRIGGER conservar_destino BEFORE UPDATE OF id OR DELETE ON envio_informe
+  FOR EACH ROW EXECUTE FUNCTION preservar_destino();
+
+CREATE OR REPLACE VIEW v_resumen_errores_paralelo AS
+WITH incidencia_por_cuadernillo AS (
+  SELECT
+    e.paralelo_id,
+    ej.elemento_id,
+    pd.ejercicio_id,
+    ej.clave_ejercicio,
+    pd.tipo_error_codigo,
+    pd.cuadernillo_id,
+    bool_or(pd.estado_paso = 'ERROR_INICIAL') AS persiste_error
+  FROM paso_desarrollo pd
+  JOIN cuadernillo c ON c.id = pd.cuadernillo_id
+  JOIN ejercicio ej ON ej.id = pd.ejercicio_id
+  JOIN examen e ON e.id = c.examen_id
+  WHERE c.estado_proceso = 'CONFIRMADO'
+    AND NOT EXISTS (
+      SELECT 1 FROM cuadernillo falta
+      WHERE falta.examen_id = e.id AND falta.estado_proceso <> 'CONFIRMADO'
+    )
+    AND pd.ejercicio_id IS NOT NULL
+    AND pd.tipo_error_codigo IS NOT NULL
+    AND pd.estado_paso IN ('ERROR_INICIAL', 'RECTIFICADO')
+  GROUP BY
+    e.paralelo_id,
+    ej.elemento_id,
+    pd.ejercicio_id,
+    ej.clave_ejercicio,
+    pd.tipo_error_codigo,
+    pd.cuadernillo_id
+)
+SELECT
+  paralelo_id,
+  elemento_id,
+  ejercicio_id,
+  clave_ejercicio,
+  tipo_error_codigo,
+  COUNT(*) AS respuestas_con_incidencia,
+  COUNT(*) FILTER (WHERE NOT persiste_error) AS respuestas_rectificadas,
+  COUNT(*) FILTER (WHERE persiste_error) AS respuestas_persistentes
+FROM incidencia_por_cuadernillo
+GROUP BY paralelo_id, elemento_id, ejercicio_id, clave_ejercicio, tipo_error_codigo;
 `;

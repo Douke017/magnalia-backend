@@ -136,6 +136,14 @@ export class ApiExceptionFilter implements ExceptionFilter {
       if (rawObject && 'paso' in rawObject && Number.isSafeInteger(rawObject.paso)) {
         body['paso'] = rawObject.paso;
       }
+      if (
+        rawObject && statusCode === HttpStatus.CONFLICT &&
+        'rubricaHashActual' in rawObject &&
+        (rawObject.rubricaHashActual === null ||
+          (typeof rawObject.rubricaHashActual === 'string' && /^[a-f0-9]{64}$/u.test(rawObject.rubricaHashActual)))
+      ) {
+        body['rubricaHashActual'] = rawObject.rubricaHashActual;
+      }
       if (rawObject && 'referenciaVersion' in rawObject && typeof rawObject.referenciaVersion === 'string') {
         body['referenciaVersion'] = rawObject.referenciaVersion;
       }

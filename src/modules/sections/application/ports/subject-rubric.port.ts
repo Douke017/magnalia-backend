@@ -25,6 +25,8 @@ export interface CommitSubjectRubricInput {
   readonly teacherSubjectId: string;
   readonly idempotencyKey: string;
   readonly requestFingerprint: string;
+  readonly sectionId: string;
+  readonly expectedImpactHash?: string;
   readonly expectedBaseHash: string | null;
   readonly objectId: string;
   readonly rubricHash: string;
@@ -37,6 +39,7 @@ export type CommitSubjectRubricOutcome =
   | { readonly kind: 'replay'; readonly rubric: SubjectRubricView }
   | { readonly kind: 'key_reused' }
   | { readonly kind: 'stale'; readonly currentHash: string | null }
+  | { readonly kind: 'impact_changed' }
   | { readonly kind: 'missing' };
 
 export interface ISubjectRubricRepository {
@@ -54,6 +57,7 @@ export interface ISubjectRubricRepository {
     idempotencyKey: string,
   ): Promise<{
     readonly fingerprint: string;
+    readonly superseded: boolean;
     readonly rubric: SubjectRubricView;
   } | null>;
   registerPendingRubricObject(input: {

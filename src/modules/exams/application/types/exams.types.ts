@@ -9,7 +9,7 @@ import type { ResultCriterion } from '../../domain/result-criterion.js';
 export type { ReferenceExercise, ReferenceStep } from '../../domain/reference-exercises.js';
 export type { ResultCriterion } from '../../domain/result-criterion.js';
 
-export const EXAM_IDEMPOTENCY_OPERATION = 'EXAMEN';
+export const EXAM_IDEMPOTENCY_OPERATION = 'CREAR_EXAMEN';
 export const EXAM_REFERENCE_JOB_TYPE = 'RESOLVER_REFERENCIA';
 
 export type ExamCycleStatus = 'ABIERTO' | 'REABIERTO' | 'CERRADO';

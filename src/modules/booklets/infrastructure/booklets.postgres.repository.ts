@@ -442,6 +442,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
          WHERE ci.docente_id = ?
            AND ci.tipo_operacion = ?
            AND ci.clave = ?
+           AND ci.expira_en > NOW()
          LIMIT 1`,
       )
       .get(teacherId, BOOKLET_IDEMPOTENCY_OPERATION, idempotencyKey)) as
@@ -501,6 +502,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                WHERE ci.docente_id = ?
                  AND ci.tipo_operacion = ?
                  AND ci.clave = ?
+                 AND ci.expira_en > NOW()
                LIMIT 1`,
             )
             .get(
@@ -690,6 +692,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                WHERE ci.docente_id = ?
                  AND ci.tipo_operacion = ?
                  AND ci.clave = ?
+                 AND ci.expira_en > NOW()
                LIMIT 1`,
             )
             .get(

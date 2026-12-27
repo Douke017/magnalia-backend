@@ -94,6 +94,9 @@ export class ImpactExamItemDto {
 
 @ApiSchema({ name: 'VistaPreviaImpactoRubricaFase1' })
 export class RubricImpactPreviewDto {
+  @ApiProperty({ type: 'string', description: 'Huella del semestre y los exámenes mostrados al docente.' })
+  impactoHash: string;
+
   @ApiProperty({ enum: ['RUBRICA_ASIGNATURA'] })
   tipoCambio: 'RUBRICA_ASIGNATURA';
 
@@ -151,6 +154,12 @@ export class SaveRubricCriterionDto {
 
 @ApiSchema({ name: 'GuardarRubricaAsignatura' })
 export class SaveSubjectRubricDto {
+  @ApiPropertyOptional({ type: 'string', description: 'Huella de la vista previa que confirmó el docente.' })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/u)
+  impactoHashBase?: string;
+
   @ApiProperty({
     type: 'string',
     nullable: true,
@@ -190,9 +199,9 @@ export class SubjectRubricConflictDto {
   message: string;
 
   @ApiProperty({
-    enum: ['RUBRICA_VERSION_OBSOLETA', 'CLAVE_REUTILIZADA'],
+    enum: ['RUBRICA_IMPACTO_OBSOLETO', 'RUBRICA_VERSION_OBSOLETA', 'CLAVE_REUTILIZADA'],
   })
-  codigo: 'RUBRICA_VERSION_OBSOLETA' | 'CLAVE_REUTILIZADA';
+  codigo: 'RUBRICA_IMPACTO_OBSOLETO' | 'RUBRICA_VERSION_OBSOLETA' | 'CLAVE_REUTILIZADA';
 
   @ApiPropertyOptional({ type: 'string', nullable: true })
   rubricaHashActual?: string | null;

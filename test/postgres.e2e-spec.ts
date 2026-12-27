@@ -100,7 +100,7 @@ describe.runIf(Boolean(postgresUrl))(
           event: 'report_compiler_configured',
           provider: typstBin ? 'typst-cli-real' : 'controlled-report-compiler',
         });
-        const testing = await Test.createTestingModule({
+        const makeModule = () => Test.createTestingModule({
           imports: [AppModule],
         })
           .overrideProvider(APP_CONFIG_KEY)
@@ -118,13 +118,14 @@ describe.runIf(Boolean(postgresUrl))(
           .overrideProvider(REPORT_PDF_GENERATOR_PORT)
           .useValue(reportCompiler)
           .compile();
+        const testing = await makeModule();
         app = testing.createNestApplication({ logger: false });
         configureApplication(app);
         await app.init();
 
         const sql = app.get(DatabaseService).sql;
 
-        // 1. Structural assertions: 25 base tables + 1 view + 0 JSON/JSONB/BYTEA columns.
+        // 1. Structural assertions: 25 base tables + 47 indexed FKs + 6 puntaje domain columns + 1 view + 0 JSON/JSONB/BYTEA columns.
         const baseTableCount = await sql
           .prepare<[string], { total: number }>(
             `SELECT COUNT(*)::int AS total
@@ -135,6 +136,46 @@ describe.runIf(Boolean(postgresUrl))(
           )
           .get(schema);
         expect(baseTableCount?.total).toBe(25);
+
+        const fkStats = await sql
+          .prepare<[string], { fks: number; unindexed: number }>(
+            `SELECT
+               COUNT(*)::int AS fks,
+               COUNT(*) FILTER (
+                 WHERE NOT EXISTS (
+                   SELECT 1
+                   FROM pg_index i
+                   WHERE i.indrelid = c.conrelid
+                     AND i.indisvalid
+                     AND i.indpred IS NULL
+                     AND array_length(c.conkey, 1) = 1
+                     AND i.indkey[0] = c.conkey[1]
+                 )
+               )::int AS unindexed
+             FROM pg_constraint c
+             JOIN pg_namespace n ON n.oid = c.connamespace
+             WHERE c.contype = 'f' AND n.nspname = ?`,
+          )
+          .get(schema);
+        expect(fkStats).toEqual({ fks: 47, unindexed: 0 });
+
+        const puntajeDomainCount = await sql
+          .prepare<[string], { total: number }>(
+            `SELECT COUNT(*)::int AS total
+             FROM information_schema.columns
+             WHERE table_schema = ?
+               AND column_name LIKE 'puntaje_%'
+               AND domain_name = 'puntaje'`,
+          )
+          .get(schema);
+        expect(puntajeDomainCount?.total).toBe(6);
+
+        await expect(
+          sql.prepare('SELECT puntaje_exacto(2.915)').get(),
+        ).rejects.toMatchObject({ code: '23514' });
+        await expect(
+          sql.prepare('SELECT puntaje_exacto(6.004)').get(),
+        ).rejects.toMatchObject({ code: '23514' });
 
         const viewCount = await sql
           .prepare<[string], { total: number }>(
@@ -403,10 +444,16 @@ describe.runIf(Boolean(postgresUrl))(
         expect(sseBuffer).toContain('"tipo":"cuadernillo"');
         expect(sseBuffer).toContain('"cambio":"recepcion"');
 
+        // A fresh Nest context receives only shared storage and the durable queue.
+        const firstProcessor = await makeModule();
+        try {
+          await firstProcessor.init();
+          const processor = firstProcessor.get(BookletsWorkerService);
+          expect(await processor.processNextJob()).toMatchObject({ processed: true });
+        } finally {
+          await firstProcessor.close();
+        }
         const worker = app.get(BookletsWorkerService);
-        expect(await worker.processNextJob()).toMatchObject({
-          processed: true,
-        });
         expect((await agent.get(path).expect(200)).body.estado).toBe(
           'ESPERA_REFERENCIA',
         );
@@ -421,6 +468,42 @@ describe.runIf(Boolean(postgresUrl))(
         expect(await worker.processNextJob()).toMatchObject({
           processed: true,
         });
+
+        // Reconnect two sessions independently and reconcile with the persisted state.
+        const secondSession = request.agent(app.getHttpServer());
+        const secondLogin = await secondSession.get('/api/auth/google').expect(302);
+        const state2 = new URL(String(secondLogin.headers.location)).searchParams.get('state');
+        const callback2 = await secondSession.get('/api/auth/google/callback')
+          .query({ code: `test:${email}`, state: state2 }).expect(302);
+        const token2 = decodeURIComponent(String(callback2.headers.location).split('#sesion=')[1]!);
+        expect(token2).not.toBe(bearerToken);
+        const reconnect = async (token: string) => {
+          const controller = new AbortController();
+          const stop = setTimeout(() => controller.abort(), 5000);
+          try {
+            const stream = await fetch(`http://127.0.0.1:${port}${examRoute}/eventos`, {
+              headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+              signal: controller.signal,
+            });
+            expect(stream.status).toBe(200);
+            const reader = stream.body!.getReader();
+            let firstEvent = '';
+            while (!firstEvent.includes(': connected')) {
+              const chunk = await reader.read();
+              if (chunk.done) break;
+              firstEvent += new TextDecoder().decode(chunk.value);
+            }
+            expect(firstEvent).toContain(': connected');
+            const current = await request(app!.getHttpServer()).get(path)
+              .set('Authorization', `Bearer ${token}`).expect(200);
+            expect(current.body.estado).toBe('LISTO');
+          } finally {
+            clearTimeout(stop);
+            controller.abort();
+          }
+        };
+        await reconnect(token2);
+        await Promise.all([reconnect(token2), reconnect(bearerToken)]);
 
         // P1-09 Matrix: Create Paralelo 2 of MAT-101 (shared teacher_subject) and MAT-202 (distinct subject).
         const otherSection = (
@@ -481,12 +564,46 @@ describe.runIf(Boolean(postgresUrl))(
           })
           .expect(202);
 
-        // Close Parcial Cerrado P2 (0 unconfirmed booklets) and verify impact preview excludes CERRADO exams.
+        // M09: Closing Parcial Cerrado P2 requires reference CONFIRMADA first.
+        await expect(
+          sql
+            .prepare(
+              "UPDATE examen SET estado_ciclo = 'CERRADO', cerrado_por = ?, cerrado_en = ? WHERE id = ?",
+            )
+            .run(teacher, '2026-03-01T00:00:00.000Z', closedExamInParallel2),
+        ).rejects.toMatchObject({ code: '23514' });
+
+        solver.enqueue({
+          kind: 'COMPLETA',
+          ejercicios: [
+            {
+              ejercicio: '1',
+              pasos: [{ numero: 1, latex: 'v=1' }],
+              criterioResultado: {
+                resultadoEsperado: 'v=1',
+                puntajeMaximo: 10,
+              },
+            },
+          ],
+        });
+        expect(
+          await app.get(ReferenceWorkerService).processNextJob(),
+        ).toMatchObject({
+          finalStatus: 'LISTA',
+        });
+
+        // Close Parcial Cerrado P2 (0 unconfirmed booklets, reference CONFIRMADA) and verify impact preview excludes CERRADO exams.
         await sql
           .prepare(
             "UPDATE examen SET estado_ciclo = 'CERRADO', cerrado_por = ?, cerrado_en = ? WHERE id = ?",
           )
           .run(teacher, '2026-03-01T00:00:00.000Z', closedExamInParallel2);
+
+        const closedWeightPreview = await agent
+          .get(`/api/paralelos/${otherSection}/examenes/${closedExamInParallel2}/impacto-ponderacion`)
+          .expect(200);
+        expect(closedWeightPreview.body.afectados).toHaveLength(0);
+        expect(closedWeightPreview.body.excluidosCerrados).toHaveLength(1);
 
         const impactBeforeReopen = (
           await agent.get(sectionRoute + '/rubrica/impacto').expect(200)
@@ -562,11 +679,8 @@ describe.runIf(Boolean(postgresUrl))(
         expect(weightImpact.afectados[0].examenId).toBe(exam);
 
         // Save confirmed subject rubric (.yaml RUBRICA_DOC in R2) and verify Paralelo 2 shares it while MAT-202 does not.
-        const savedRubricOutcome = (
-          await agent
-            .put(sectionRoute + '/rubrica')
-            .set('Idempotency-Key', randomUUID())
-            .send({
+        const firstKey = randomUUID();
+        const initialPayload = {
               rubricaHashBase: null,
               criterios: [
                 {
@@ -585,9 +699,22 @@ describe.runIf(Boolean(postgresUrl))(
                   activo: true,
                 },
               ],
-            })
-            .expect(200)
-        ).body;
+            };
+        const publish = (key: string, payload: typeof initialPayload, impact: string) =>
+          agent.put(sectionRoute + '/rubrica')
+            .set('Idempotency-Key', key)
+            .send({ ...payload, impactoHashBase: impact });
+        const staleImpact = await publish(randomUUID(), initialPayload, impactBeforeReopen.impactoHash).expect(409);
+        expect(staleImpact.body.codigo).toBe('RUBRICA_IMPACTO_OBSOLETO');
+        expect((await agent.get(sectionRoute + '/rubrica').expect(200)).body.confirmada).toBe(false);
+        const retryA = () => publish(firstKey, initialPayload, impactAfterReopen.impactoHash);
+        const savedRubricOutcome = (await retryA().expect(200)).body;
+        expect((await retryA().expect(200)).body.rubrica).toEqual(savedRubricOutcome.rubrica);
+        const changedPreview = await publish(firstKey, initialPayload, impactBeforeReopen.impactoHash).expect(409);
+        expect(changedPreview.body.codigo).toBe('CLAVE_REUTILIZADA');
+        const different = { ...initialPayload, criterios: initialPayload.criterios.slice(0, 1) };
+        expect((await publish(firstKey, different, impactAfterReopen.impactoHash)
+          .expect(409)).body.codigo).toBe('CLAVE_REUTILIZADA');
         const savedRubric = savedRubricOutcome.rubrica;
         expect(savedRubric.confirmada).toBe(true);
         expect(savedRubric.rubricaHash).toMatch(/^[a-f0-9]{64}$/u);
@@ -602,12 +729,91 @@ describe.runIf(Boolean(postgresUrl))(
         expect(sharedInParallel2.rubricaHash).toBe(savedRubric.rubricaHash);
         expect(sharedInParallel2.criterios).toEqual(savedRubric.criterios);
 
+        // Publish rubric V2 and verify V1 criteria remain preserved in criterio_rubrica by rubrica_objeto_id (DN-05/DN-40).
+        const savedRubricV2Outcome = (
+          await secondSession
+            .put(`/api/paralelos/${otherSection}/rubrica`)
+            .set('Idempotency-Key', randomUUID())
+            .send({
+              rubricaHashBase: savedRubric.rubricaHash,
+              criterios: [
+                {
+                  id: savedRubric.criterios[0].id,
+                  grupoCodigo: 'GENERAL',
+                  orden: 1,
+                  nombre: 'Planteamiento exacto v2',
+                  descripcion: 'Formula y justifica el modelo matemático.',
+                  activo: true,
+                },
+                {
+                  id: savedRubric.criterios[1].id,
+                  grupoCodigo: 'LIMITES',
+                  orden: 1,
+                  nombre: 'Justificación de indeterminación',
+                  descripcion: 'Identifica la forma indeterminada o racionaliza.',
+                  activo: true,
+                },
+              ],
+            })
+            .expect(200)
+        ).body;
+        expect(savedRubricV2Outcome.rubrica.rubricaHash).not.toBe(
+          savedRubric.rubricaHash,
+        );
+        const countRubricObjects = async () =>
+          sql.prepare("SELECT count(*)::int AS total FROM objeto_privado WHERE proposito = 'RUBRICA_DOC'").get();
+        const countBeforeRetry = await countRubricObjects();
+        expect(countBeforeRetry).toEqual({total:2});
+        const obsoleteRetry = await retryA().expect(409);
+        expect(obsoleteRetry.body).toMatchObject({
+          codigo: 'RUBRICA_VERSION_OBSOLETA',
+          rubricaHashActual: savedRubricV2Outcome.rubrica.rubricaHash,
+        });
+        expect(await countRubricObjects()).toEqual(countBeforeRetry);
+        expect((await agent.get(sectionRoute + '/rubrica').expect(200)).body.rubricaHash)
+          .toBe(savedRubricV2Outcome.rubrica.rubricaHash);
+        const storedVersions = await sql
+          .prepare<[string], { versions: number; total_rows: number }>(
+            `SELECT
+               COUNT(DISTINCT rubrica_objeto_id)::int AS versions,
+               COUNT(*)::int AS total_rows
+             FROM criterio_rubrica
+             WHERE docente_materia_id = ?`,
+          )
+          .get(savedRubric.docenteMateriaId);
+        expect(storedVersions).toEqual({ versions: 2, total_rows: 4 });
+
         const separateSubjectRubric = (
           await agent
             .get(`/api/paralelos/${distinctSubjectSection}/rubrica`)
             .expect(200)
         ).body;
         expect(separateSubjectRubric.confirmada).toBe(false);
+
+        // Two different scales on the same parallel must not share the weight preview.
+        const createWeightedExam = async (title: string, maximum: number) => {
+          const response = await agent
+            .post(sectionRoute + '/examenes')
+            .set('Idempotency-Key', randomUUID())
+            .field('elementoId', item)
+            .field('titulo', title)
+            .field('puntajeMaximo', String(maximum))
+            .attach('archivo', testPdf, {
+              filename: 'enunciado.pdf',
+              contentType: 'application/pdf',
+            })
+            .expect(202);
+          return response.body.id as string;
+        };
+        const a1 = await createWeightedExam('A1', 21);
+        const a2 = await createWeightedExam('A2', 100);
+        expect(a1).not.toBe(a2);
+        const previewA2 = await agent
+          .get(sectionRoute + '/examenes/' + a2 + '/impacto-ponderacion')
+          .expect(200);
+        expect(previewA2.body.afectados).toEqual([
+          expect.objectContaining({ examenId: a2, titulo: 'A2', puntajeTotal: 100 }),
+        ]);
 
         // Advance active term to 2-2026 and verify previous-term exams (1-2026) are excluded from rubric impact!
         const nextTerm = randomUUID();
@@ -747,6 +953,21 @@ describe.runIf(Boolean(postgresUrl))(
           ],
         });
 
+        // T03/P12: Assessment modifications are rejected while the exam's term (1-2026) is inactive.
+        await expect(
+          sql
+            .prepare(
+              `UPDATE valoracion_ejercicio
+               SET accion_docente = 'AJUSTADA',
+                   puntaje_final = 2.45,
+                   decidido_en = '2026-03-02T10:00:00.000Z'
+               WHERE cuadernillo_id = ?`,
+            )
+            .run(bookletId),
+        ).rejects.toMatchObject({ code: '23514' });
+
+        await setCurrentTerm(sql, '1-2026');
+
         // Verify teacher AJUSTADA decision preserves puntaje_propuesto (2.91) and records exact 2-decimal puntaje_final (2.45).
         await sql
           .prepare(
@@ -792,6 +1013,60 @@ describe.runIf(Boolean(postgresUrl))(
             )
             .run(exam, otherItem),
         ).rejects.toMatchObject({ code: '23514' });
+
+        // Verify DOMAIN puntaje rejects >2 decimal values (I05), polymorphic trabajo_cola destination (O01), preservar_destino (O02), and draft exam CASCADE delete (ADV-C).
+        await expect(
+          sql
+            .prepare('UPDATE valoracion_ejercicio SET puntaje_final = 2.915 WHERE cuadernillo_id = ?')
+            .run(bookletId),
+        ).rejects.toMatchObject({ code: '23514' });
+
+        await expect(
+          sql
+            .prepare(
+              "INSERT INTO trabajo_cola (id, tipo, referencia_entidad_id, estado) VALUES (?, 'RESOLVER_REFERENCIA', ?, 'EN_COLA')",
+            )
+            .run(randomUUID(), randomUUID()),
+        ).rejects.toMatchObject({ code: '23503' });
+
+        await expect(
+          sql.prepare('DELETE FROM examen WHERE id = ?').run(exam),
+        ).rejects.toMatchObject({ code: '23503' });
+
+        const draftObjId = randomUUID();
+        const draftExamId = randomUUID();
+        await sql
+          .prepare(
+            `INSERT INTO objeto_privado (
+               id, proposito, clave_almacenamiento, mime_type, tamano_bytes, sha256, estado, confirmado_en
+             ) VALUES (?, 'ENUNCIADO_PDF', ?, 'application/pdf', 256, ?, 'CONFIRMADO', NOW())`,
+          )
+          .run(draftObjId, `enunciados/${draftObjId}.pdf`, 'a'.repeat(64));
+        await sql
+          .prepare(
+            `INSERT INTO examen (
+               id, paralelo_id, tipo, objeto_enunciado_id, titulo, puntaje_total, estado_referencia
+             ) VALUES (?, ?, 'REGULAR', ?, 'Borrador eliminable', 10.00, 'POR_CONFIRMAR')`,
+          )
+          .run(draftExamId, section, draftObjId);
+        await sql
+          .prepare(
+            'INSERT INTO examen_elemento (examen_id, elemento_id) VALUES (?, ?)',
+          )
+          .run(draftExamId, item);
+        await sql
+          .prepare(
+            `INSERT INTO ejercicio (
+               id, examen_id, elemento_id, grupo_rubrica_codigo, orden, clave_ejercicio, etiqueta_ejercicio, enunciado_latex, puntaje_maximo
+             ) VALUES (?, ?, ?, 'GENERAL', 1, '1', '1', 'x+1', 10.00)`,
+          )
+          .run(randomUUID(), draftExamId, item);
+        await sql.prepare('DELETE FROM examen WHERE id = ?').run(draftExamId);
+        expect(
+          await sql
+            .prepare<[string], { id: string }>('SELECT id FROM examen WHERE id = ?')
+            .get(draftExamId),
+        ).toBeUndefined();
 
         await agent.post('/api/auth/logout').expect(204);
         await agent.get(path).expect(401);

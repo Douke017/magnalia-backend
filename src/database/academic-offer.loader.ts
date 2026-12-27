@@ -49,9 +49,9 @@ export async function ensureDefaultRubricCriteriaTx(
 
   const insertCriterion = db.prepare(`
     INSERT INTO criterio_rubrica (
-      id, docente_materia_id, grupo_codigo, orden, nombre, descripcion, activo
-    ) VALUES (?, ?, ?, ?, ?, ?, TRUE)
-    ON CONFLICT (docente_materia_id, grupo_codigo, orden) DO NOTHING
+      id, docente_materia_id, rubrica_objeto_id, grupo_codigo, orden, nombre, descripcion, activo
+    ) VALUES (?, ?, NULL, ?, ?, ?, ?, TRUE)
+    ON CONFLICT ON CONSTRAINT uq_criterio_rubrica_version DO NOTHING
   `);
 
   for (const item of DEFAULT_SUBJECT_RUBRIC_CRITERIA) {

@@ -35,6 +35,7 @@ import { isValidUuid } from '../../../common/validation/uuid.js';
 import type { AuthenticatedTeacher } from '../../auth/application/types/auth.types.js';
 import { CurrentTeacher } from '../../auth/presentation/decorators/current-teacher.decorator.js';
 import { TeacherAuthGuard } from '../../auth/presentation/guards/teacher-auth.guard.js';
+import { rubricImpactHash } from '../application/rubric-impact.js';
 import { SubjectRubricService } from '../application/subject-rubric.service.js';
 import {
   AcademicDependencyUnavailableError,
@@ -44,6 +45,7 @@ import {
 import {
   RubricIdempotencyKeyReusedError,
   StaleRubricVersionError,
+  StaleRubricImpactError,
 } from '../application/types/subject-rubric.types.js';
 import {
   RubricImpactPreviewDto,
@@ -81,6 +83,14 @@ function translateSubjectRubricError(error: unknown): never {
     const conflict: SubjectRubricConflictDto = {
       statusCode: HttpStatus.CONFLICT,
       codigo: 'CLAVE_REUTILIZADA',
+      message: error.message,
+    };
+    throw new HttpException(conflict, HttpStatus.CONFLICT);
+  }
+  if (error instanceof StaleRubricImpactError) {
+    const conflict: SubjectRubricConflictDto = {
+      statusCode: HttpStatus.CONFLICT,
+      codigo: 'RUBRICA_IMPACTO_OBSOLETO',
       message: error.message,
     };
     throw new HttpException(conflict, HttpStatus.CONFLICT);
@@ -166,6 +176,7 @@ export class SubjectRubricController {
       );
       return {
         ...preview,
+        impactoHash: rubricImpactHash(preview),
         afectados: [...preview.afectados],
         excluidosCerrados: [...preview.excluidosCerrados],
       };
@@ -214,6 +225,7 @@ export class SubjectRubricController {
         sectionId,
         idempotencyKey: rawKey.trim(),
         baseHash: body.rubricaHashBase,
+        impactHash: body.impactoHashBase,
         criteria: body.criterios,
       });
       return {
@@ -223,6 +235,7 @@ export class SubjectRubricController {
         },
         impacto: {
           ...saved.impacto,
+          impactoHash: rubricImpactHash(saved.impacto),
           afectados: [...saved.impacto.afectados],
           excluidosCerrados: [...saved.impacto.excluidosCerrados],
         },

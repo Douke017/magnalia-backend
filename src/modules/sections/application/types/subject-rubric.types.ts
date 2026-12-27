@@ -58,6 +58,7 @@ export interface SaveSubjectRubricCommand {
   readonly teacherId: string;
   readonly sectionId: string;
   readonly idempotencyKey: string;
+  readonly impactHash?: string;
   readonly baseHash: string | null;
   readonly criteria: readonly SaveRubricCriterionInput[];
 }
@@ -65,6 +66,12 @@ export interface SaveSubjectRubricCommand {
 export interface SavedSubjectRubricResult {
   readonly rubrica: SubjectRubricView;
   readonly impacto: RubricImpactPreviewView;
+}
+
+export class StaleRubricImpactError extends Error {
+  constructor() {
+    super('Los exámenes afectados cambiaron. Revisa el alcance actualizado antes de confirmar.');
+  }
 }
 
 export class StaleRubricVersionError extends Error {

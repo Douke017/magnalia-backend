@@ -426,7 +426,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
         .prepare(
           `SELECT huella_solicitud
            FROM clave_idempotencia
-           WHERE docente_id = ? AND tipo_operacion = ? AND clave = ?
+           WHERE docente_id = ? AND tipo_operacion = ? AND clave = ? AND expira_en > NOW()
            LIMIT 1`,
         )
         .get(input.teacherId, operationType, input.key)) as
@@ -543,7 +543,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             .prepare(
               `SELECT huella_solicitud
                FROM clave_idempotencia
-               WHERE docente_id = ? AND tipo_operacion = ? AND clave = ?
+               WHERE docente_id = ? AND tipo_operacion = ? AND clave = ? AND expira_en > NOW()
                LIMIT 1`,
             )
             .get(input.teacherId, operationType, input.key)) as
@@ -908,6 +908,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
          WHERE ci.docente_id = ?
            AND ci.tipo_operacion = ?
            AND ci.clave = ?
+           AND ci.expira_en > NOW()
          LIMIT 1`,
       )
       .get(teacherId, EXAM_IDEMPOTENCY_OPERATION, idempotencyKey)) as
@@ -1097,6 +1098,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
              WHERE ci.docente_id = ?
                AND ci.tipo_operacion = ?
                AND ci.clave = ?
+               AND ci.expira_en > NOW()
              LIMIT 1`,
           )
           .get(
