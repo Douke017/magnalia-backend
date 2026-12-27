@@ -2794,7 +2794,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.6.1",
+    "version": "0.7.0",
     "contact": {}
   },
   "tags": [],
@@ -3268,6 +3268,10 @@
       "VistaPreviaImpactoRubricaFase1": {
         "type": "object",
         "properties": {
+          "impactoHash": {
+            "type": "string",
+            "description": "Huella del semestre y los exámenes mostrados al docente."
+          },
           "tipoCambio": {
             "type": "string",
             "enum": [
@@ -3304,6 +3308,7 @@
           }
         },
         "required": [
+          "impactoHash",
           "tipoCambio",
           "docenteMateriaId",
           "materia",
@@ -3354,6 +3359,10 @@
       "GuardarRubricaAsignatura": {
         "type": "object",
         "properties": {
+          "impactoHashBase": {
+            "type": "string",
+            "description": "Huella de la vista previa que confirmó el docente."
+          },
           "rubricaHashBase": {
             "type": "string",
             "nullable": true,
@@ -3403,6 +3412,7 @@
           "codigo": {
             "type": "string",
             "enum": [
+              "RUBRICA_IMPACTO_OBSOLETO",
               "RUBRICA_VERSION_OBSOLETA",
               "CLAVE_REUTILIZADA"
             ]
