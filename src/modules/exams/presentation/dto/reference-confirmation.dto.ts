@@ -32,7 +32,7 @@ export class ReferenceConfirmationConflictDto {
   @ApiProperty()
   message: string;
 
-  @ApiProperty({ enum: ['REFERENCIA_VERSION_OBSOLETA', 'REFERENCIA_NO_DISPONIBLE', 'CLAVE_REUTILIZADA'] })
+  @ApiProperty({ enum: ['REFERENCIA_VERSION_OBSOLETA', 'REFERENCIA_NO_DISPONIBLE', 'CLAVE_REUTILIZADA', 'CONFLICTO_ACADEMICO'] })
   codigo: string;
 
   @ApiPropertyOptional({ type: String, format: 'uuid' })

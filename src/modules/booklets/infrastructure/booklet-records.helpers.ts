@@ -72,6 +72,8 @@ export function projectBookletStatus(
 }
 
 interface StoredDevelopmentStepRow {
+  id: string;
+  ejercicio_id: string | null;
   etiqueta_ejercicio: string;
   pagina_numero: number;
   orden: number;
@@ -125,7 +127,7 @@ export async function loadBookletStepsAndObservations(
   const stepRows = await db
     .prepare<[string], StoredDevelopmentStepRow>(
       `SELECT
-         etiqueta_ejercicio,
+         id, ejercicio_id, etiqueta_ejercicio,
          pagina_numero,
          orden,
          latex_leido,
@@ -182,7 +184,10 @@ export async function loadBookletStepsAndObservations(
     }
 
     const transcription: TranscribedStep[] = ordered.map(
-      ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
+      ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }, index) => ({
+        pasoId: stepRows[index]!.id,
+        ejercicioId: stepRows[index]!.ejercicio_id,
+        corregido: stepRows[index]!.latex_corregido_docente !== null,
         ejercicio,
         pagina,
         paso,
@@ -464,13 +469,14 @@ export async function loadBookletAssessment(
     ejercicioId: row.ejercicio_id,
     ejercicio: row.ejercicio,
     estado: row.estado_evaluacion,
-    motivo: row.fundamento,
+    revisadoPorDocente: row.puntaje_final !== null,
+    motivo: row.puntaje_final !== null ? 'Puntaje asignado por el docente.' : row.fundamento,
     resultadoEsperado: row.resultado_esperado_latex,
-    resultadoLeido: row.resultado_leido_latex,
+    resultadoLeido: row.puntaje_final !== null ? null : row.resultado_leido_latex,
     puntajeMaximo: row.puntaje_maximo,
     puntos: row.puntaje_final ?? row.puntaje_propuesto,
     evidencia:
-      row.evidencia_pagina !== null && row.evidencia_paso !== null
+      row.puntaje_final === null && row.evidencia_pagina !== null && row.evidencia_paso !== null
         ? {
             pagina: row.evidencia_pagina,
             paso: row.evidencia_paso,
@@ -506,4 +512,12 @@ export async function loadBookletAssessment(
     items,
     subtotal,
   };
+}
+
+export function reviewScore(assessment: ResultAssessment | null, fallback: number | null): number | null {
+  if (!assessment?.items.some(item => item.revisadoPorDocente)) return fallback;
+  if (!assessment.subtotal || assessment.puntajeMaximo === null ||
+    assessment.items.some(item => item.puntos === null || item.puntajeMaximo === null) ||
+    scoreUnits(assessment.puntajeMaximo) !== scoreUnits(assessment.subtotal.puntajeMaximo)) return null;
+  return assessment.subtotal.puntos;
 }

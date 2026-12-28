@@ -41,7 +41,7 @@ function formatFriendlyIssue(issue: { codigo: string; mensaje: string }) {
 
 interface ReportExerciseCard {
   label: string;
-  status: 'CORRECTO' | 'INCORRECTO' | 'INCONCLUSO' | 'PENDIENTE' | null;
+  status: 'CORRECTO' | 'INCORRECTO' | 'INCONCLUSO' | 'PENDIENTE' | 'DOCENTE' | null;
   points: number | null;
   maximum: number | null;
   reason: RichContent | null;
@@ -126,7 +126,7 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
   for (const item of assessmentItems) {
     const card = ensureCard(item.ejercicio);
     card.label = formatExerciseLabel(item.ejercicio);
-    card.status = item.estado;
+    card.status = item.revisadoPorDocente ? 'DOCENTE' : item.estado;
     card.points = item.puntos;
     card.maximum = item.puntajeMaximo;
     card.evidence = item.evidencia;
@@ -199,7 +199,7 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
                 subtotal: input.assessment.subtotal,
                 items: input.assessment.items.map((item) => ({
                   ejercicio: formatExerciseLabel(item.ejercicio),
-                  estado: item.estado,
+                  estado: item.revisadoPorDocente ? 'DOCENTE' : item.estado,
                   puntos: item.puntos,
                   puntajeMaximo: item.puntajeMaximo,
                 })),

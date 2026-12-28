@@ -48,7 +48,6 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
   function buildSut(overrides?: {
     withPdf?: boolean;
     pendingPages?: BookletPipelineRepository['pendingPages'];
-    getTranscription?: BookletPipelineRepository['getTranscription'];
     getObjectBytes?: ObjectStoragePort['getObjectBytes'];
     transcribe?: BookletTranscriber['transcribe'];
     storeTemporaryReport?: BookletReportStorage['storeTemporaryReport'];
@@ -65,11 +64,6 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
     const saveCheckpointMock = vi.fn<
       BookletPipelineRepository['saveCheckpoint']
     >().mockResolvedValue(true);
-    const getTranscriptionMock =
-      overrides?.getTranscription ??
-      vi.fn<BookletPipelineRepository['getTranscription']>().mockResolvedValue([
-        { pagina: 1, paso: 1, ejercicio: '1', latex: 'x = 4', lectura: 'LEGIBLE' },
-      ]);
     const finalizeComparisonMock = vi.fn<
       BookletPipelineRepository['finalizeComparison']
     >().mockResolvedValue(true);
@@ -94,6 +88,7 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
         .mockResolvedValue('66666666-6666-4666-8666-666666666666');
 
     const jobs = {
+      requireCurrentTerm: vi.fn().mockResolvedValue(undefined),
       finalizeBookletTranscription: finalizeBookletTranscriptionMock,
       markBookletJobForReview: markBookletJobForReviewMock,
     } as unknown as BookletsRepositoryPort;
@@ -101,10 +96,10 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
     const repository = {
       pendingPages: pendingPagesMock,
       saveCheckpoint: saveCheckpointMock,
-      getTranscription: getTranscriptionMock,
       getInput: vi.fn().mockResolvedValue({
         referenceId: '44444444-4444-4444-8444-444444444444',
         completePages: true,
+        rubric: [],
         referenceEntries: [
           {
             ejercicioId: '55555555-5555-4555-8555-555555555555',
@@ -203,6 +198,43 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
     };
   }
 
+  it('keeps two pages in flight, checkpoints out of order and waits for all before comparison', async () => {
+    const lease = createBaseLease('TRANSCRIBIENDO');
+    const pages = [...lease.pages, { ...lease.pages[0], number: 3, storageKey: 'third' }];
+    type Read = Awaited<ReturnType<BookletTranscriber['transcribe']>>;
+    const waits: ((result: Read) => void)[] = [];
+    const sut = buildSut({
+      pendingPages: async () => [1, 2, 3],
+      transcribe: () => new Promise<Read>((resolve) => waits.push(resolve)),
+    });
+    const result: Read = { model: 'test', steps: [{ ejercicio: '1', latex: 'x=4', lectura: 'LEGIBLE' }] };
+    const job = sut.service.process({ ...lease, pages }, () => false, 2);
+    await vi.waitFor(() => expect(waits).toHaveLength(2));
+    expect(sut.getObjectBytesMock).toHaveBeenCalledTimes(2);
+    waits[1](result);
+    await vi.waitFor(() => expect(waits).toHaveLength(3));
+    waits[2](result);
+    await vi.waitFor(() => expect(sut.saveCheckpointMock).toHaveBeenCalledTimes(2));
+    expect(sut.finalizeBookletTranscriptionMock).not.toHaveBeenCalled();
+    waits[0](result);
+    await expect(job).resolves.toBe('CONSOLIDADO');
+    expect(sut.saveCheckpointMock.mock.calls.map((call) => call[1])).toEqual([2, 3, 1]);
+    expect(sut.finalizeBookletTranscriptionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the other in-flight page on failure without starting a third', async () => {
+    const lease = createBaseLease('TRANSCRIBIENDO');
+    const pages = [...lease.pages, { ...lease.pages[0], number: 3, storageKey: 'third' }];
+    const transcribe = vi.fn<BookletTranscriber['transcribe']>()
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce({ model: 'test', steps: [{ ejercicio: '1', latex: 'x=4', lectura: 'LEGIBLE' }] });
+    const sut = buildSut({ pendingPages: async () => [1, 2, 3], transcribe });
+    await expect(sut.service.process({ ...lease, pages }, () => false, 2)).rejects.toThrow('unavailable');
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(sut.saveCheckpointMock.mock.calls.map((call) => call[1])).toEqual([2]);
+    expect(sut.finalizeBookletTranscriptionMock).not.toHaveBeenCalled();
+  });
+
   it('reports enabled only when both PDF generator and report storage are provided', () => {
     expect(buildSut({ withPdf: true }).service.enabled).toBe(true);
     expect(buildSut({ withPdf: false }).service.enabled).toBe(false);
@@ -230,7 +262,7 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
     expect(finalizeBookletTranscriptionMock).toHaveBeenCalledTimes(1);
   });
 
-  it('routes 100% uncertain readings (zero LEGIBLE steps) to REQUIERE_REVISION with LECTURA_DUDOSA', async () => {
+  it('allows unreadable pages to continue to manual review after the reference and rubric are available', async () => {
     const {
       service,
       markBookletJobForReviewMock,
@@ -241,9 +273,6 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
         steps: [{ ejercicio: '1', latex: null, lectura: 'DUDOSA' }],
       }),
       pendingPages: vi.fn().mockResolvedValue([1]),
-      getTranscription: vi.fn().mockResolvedValue([
-        { pagina: 1, paso: 1, ejercicio: '1', latex: null, lectura: 'DUDOSA' },
-      ]),
     });
 
     const outcome = await service.process(
@@ -251,14 +280,9 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
       () => false,
     );
 
-    expect(outcome).toBe('REQUIERE_REVISION');
-    expect(markBookletJobForReviewMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        codigo: 'LECTURA_DUDOSA',
-        reintentable: false,
-      }),
-    );
-    expect(finalizeBookletTranscriptionMock).not.toHaveBeenCalled();
+    expect(outcome).toBe('CONSOLIDADO');
+    expect(markBookletJobForReviewMock).not.toHaveBeenCalled();
+    expect(finalizeBookletTranscriptionMock).toHaveBeenCalledWith(expect.objectContaining({continuePipeline:true}));
   });
 
   it('discards work immediately when lease is lost during transcription, comparison, or PDF generation', async () => {

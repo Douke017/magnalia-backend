@@ -22,7 +22,14 @@ export {
 export const BOOKLET_IDEMPOTENCY_OPERATION = 'RECIBIR_CUADERNILLO';
 export const PROCESS_BOOKLET_JOB_TYPE = 'PROCESAR_CUADERNILLO';
 
+export class BookletRemovalConflictError extends Error {
+  constructor() {
+    super('El cuadernillo cambió, está en proceso o tiene una revisión docente. Actualiza la lista.');
+  }
+}
+
 export interface BookletSummary {
+  readonly puedeEliminar?: boolean;
   readonly id: string;
   readonly inscripcionId: string;
   readonly version: number;
@@ -42,6 +49,7 @@ export interface ComparedReference {
 }
 
 export interface BookletDetail extends BookletSummary {
+  readonly puedeCorregir: boolean;
   readonly paginas: readonly ReceivedPage[];
   readonly transcripcion: readonly TranscribedStep[];
   readonly observaciones: readonly Phase1Observation[];
@@ -148,5 +156,16 @@ export class BookletDependencyUnavailableError extends Error {
   ) {
     super(message);
     this.name = 'BookletDependencyUnavailableError';
+  }
+}
+
+export interface ReadingCorrection {
+  readonly actualizadoEnBase: string;
+  readonly lectura?: { readonly pasoId: string; readonly latex: string };
+  readonly puntaje?: { readonly ejercicioId: string; readonly puntos: number };
+}
+export class ReadingConflictError extends Error {
+  constructor() {
+    super('El cuadernillo cambió o ya no admite correcciones. Actualiza la vista antes de editar.');
   }
 }

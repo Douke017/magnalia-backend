@@ -422,6 +422,27 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
     });
   }
 
+  removeEnrollment(teacherId: string, sectionId: string, enrollmentId: string): Promise<void> {
+    return runWithAcademicDbTranslation(async () => {
+      const db = this.databaseService.sql;
+      await db.transaction(async () => {
+        const row = await db.prepare<[string,string,string], {vigente:boolean}>(
+          `SELECT s.vigente FROM inscripcion i
+           JOIN paralelo p ON p.id = i.paralelo_id
+           JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           JOIN semestre s ON s.id = p.semestre_id
+           WHERE i.id = ? AND p.id = ? AND dm.docente_id = ?
+           FOR UPDATE OF i FOR SHARE OF s`
+        ).get(enrollmentId, sectionId, teacherId);
+        if (!row) throw new AcademicResourceNotFoundError('Inscripción no encontrada.');
+        if (!row.vigente) throw new AcademicConflictError('El semestre ya terminó.');
+        const used = await db.prepare('SELECT 1 FROM cuadernillo WHERE inscripcion_id = ? LIMIT 1').get(enrollmentId);
+        if (used) throw new AcademicConflictError('El estudiante tiene cuadernillos en este paralelo.');
+        await db.prepare('DELETE FROM inscripcion WHERE id = ?').run(enrollmentId);
+      });
+    });
+  }
+
   async listRoster(
     teacherId: string,
     sectionId: string,

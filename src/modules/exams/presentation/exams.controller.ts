@@ -1,3 +1,4 @@
+import { InactiveTermError } from '../../../common/processing-failure.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -186,6 +187,9 @@ function buildApiErrorException(
 }
 
 function translateExamsError(error: unknown): never {
+  if (error instanceof InactiveTermError) {
+    throw buildApiErrorException(HttpStatus.CONFLICT, 'CONFLICTO_ACADEMICO', error.message);
+  }
   if (error instanceof ExamNotFoundError) {
     throw buildApiErrorException(
       HttpStatus.NOT_FOUND,

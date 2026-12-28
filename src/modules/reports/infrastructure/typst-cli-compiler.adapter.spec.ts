@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -164,6 +165,39 @@ describe('Typst CLI compiler', () => {
     const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
     const output = await compiler.generate(continuationInput);
     expect(output.pdfBytes.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  const pdfToText = process.env['TEST_PDFTOTEXT_BIN'];
+  it.runIf(Boolean(typst && pdfToText))('uses the full scale for provisional points and keeps unresolved answers under review', async () => {
+    const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
+    const items = [
+      ['1', 4.2, 4.2], ['2', 4.2, 0], ['3a', 1.4, 1.4], ['3b', 1.4, null],
+      ['3c', 1.4, null], ['4', 4.2, 4.2], ['5', 4.2, 4.2],
+    ] as const;
+    const output = await compiler.generate({
+      ...input,
+      assessment: {
+        referenciaVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1',
+        cuadernilloVersion: input.version,
+        puntajeMaximo: 21,
+        subtotal: { puntos: 14, puntajeMaximo: 18.2 },
+        items: items.map(([ejercicio, puntajeMaximo, puntos]) => ({
+          ejercicioId: 'item-' + ejercicio,
+          ejercicio, puntajeMaximo, puntos,
+          estado: puntos === null ? 'PENDIENTE' : puntos === 0 ? 'INCORRECTO' : 'CORRECTO',
+          motivo: puntos === null ? 'Revisar el paso.' : 'Resultado verificado.',
+          resultadoEsperado: null, resultadoLeido: null, evidencia: null,
+        })),
+      },
+    });
+    const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
+      input: output.pdfBytes, encoding: 'utf8',
+    }).replace(/\s+/g, ' ');
+    expect(text).toContain('Puntaje provisional · 14/21 puntos');
+    expect(text).not.toMatch(/14\s*\/\s*18[.,]2/);
+    expect(text).toContain('Ejercicio 2 Incorrecto 0');
+    expect(text).toContain('Ejercicio 3b Requiere revisión 0 provisional');
+    expect(text).toContain('Ejercicio 3c Requiere revisión 0 provisional');
   });
 
   it.runIf(Boolean(typst))('puts the persisted versions and evidence positions in the PDF', async () => {

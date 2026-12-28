@@ -1,3 +1,4 @@
+import { requireProcessingTerm } from '../../../database/processing-term.js';
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
@@ -196,6 +197,10 @@ function mapSummary(row: ExamRow): ExamSummary {
 @Injectable()
 export class ExamsPostgresRepository implements ExamsRepositoryPort {
   constructor(private readonly databaseService: DatabaseService) {}
+
+  requireCurrentTerm(scope: { sectionId: string } | { examId: string }): Promise<void> {
+    return requireProcessingTerm(this.databaseService.sql, scope);
+  }
 
   async isSectionOwner(teacherId: string, sectionId: string): Promise<boolean> {
     const db = this.databaseService.sql;
@@ -561,6 +566,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
               : { kind: 'key_reused' };
           }
 
+          await requireProcessingTerm(db, { sectionId: input.sectionId }, true);
           if (
             header.estado_referencia !== 'CONFIRMADA' ||
             !header.referencia_version
@@ -1122,6 +1128,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           return { result: 'CLAVE_REUTILIZADA' };
         }
 
+        await requireProcessingTerm(db, { sectionId: input.sectionId }, true);
         const itemOk = await db
           .prepare(
             'SELECT 1 FROM elemento_competencia WHERE id = ? AND paralelo_id = ? LIMIT 1',
@@ -1317,6 +1324,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           };
         }
 
+        await requireProcessingTerm(db, { sectionId }, true);
         const canRetry =
           row.estado_referencia === 'FALLIDA' &&
           row.incidencia_reintentable &&
@@ -1578,6 +1586,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
   }): Promise<boolean> {
     const db = this.databaseService.sql;
     return await db.transaction(async (): Promise<boolean> => {
+      await requireProcessingTerm(db, { examId: input.examId }, true);
       const updatedJob = await db
         .prepare(
           `UPDATE trabajo_cola

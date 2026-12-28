@@ -288,6 +288,7 @@ export class ExamsService {
       return preparedCheck;
     }
 
+    await this.repository.requireCurrentTerm({ sectionId: input.sectionId });
     const solutionObjectId = randomUUID();
     const newVersionId = randomUUID();
     const storageKey = `soluciones/${input.examId}/${input.exerciseId}/${solutionObjectId}.md`;
@@ -501,6 +502,7 @@ export class ExamsService {
       throw new ExamNotFoundError();
     }
 
+    await this.repository.requireCurrentTerm({ sectionId: input.sectionId });
     const objectId = randomUUID();
     const examId = randomUUID();
     const jobId = randomUUID();

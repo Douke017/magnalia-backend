@@ -422,6 +422,26 @@ export class AcademicSetupController implements OnApplicationShutdown {
     }
   }
 
+  @Delete(':id/nomina/:inscripcionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({operationId: 'eliminarInscripcionFase1', summary: 'Quitar del paralelo una inscripción sin cuadernillos'})
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiBadRequestResponse({ description: 'Solicitud inválida.', type: CodedApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Sesión ausente o vencida.', type: CodedApiErrorDto })
+  @ApiNotFoundResponse({ description: 'Recurso inexistente o ajeno.', type: CodedApiErrorDto })
+  @ApiParam({name: 'inscripcionId', schema: {type: 'string', format: 'uuid'}})
+  @ApiNoContentResponse({description: 'Inscripción retirada. Se conserva la persona.'})
+  @ApiConflictResponse({description: 'Semestre inactivo o inscripción con cuadernillos.', type: CodedApiErrorDto})
+  async removeEnrollment(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('inscripcionId', UuidParamPipe) enrollmentId: string,
+  ): Promise<void> {
+    try {
+      await this.academicSetupService.removeEnrollment(teacher.id, sectionId, enrollmentId);
+    } catch(error) { translateAcademicSetupError(error); }
+  }
+
   @Get(':id/nomina')
   @ApiOperation({
     operationId: 'listarNominaFase1',

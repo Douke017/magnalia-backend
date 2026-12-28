@@ -43,6 +43,8 @@ export interface IAcademicSetupRepository {
     sectionId: string,
     itemId: string,
   ): Promise<void>;
+  removeEnrollment(teacherId: string, sectionId: string, enrollmentId: string): Promise<void>;
+
   listRoster(teacherId: string, sectionId: string): Promise<EnrollmentView[]>;
   applyImportRoster(
     teacherId: string,

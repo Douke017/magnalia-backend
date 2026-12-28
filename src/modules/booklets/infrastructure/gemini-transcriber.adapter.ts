@@ -1,3 +1,4 @@
+import { ModelProviderError } from '../../../common/processing-failure.js';
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
@@ -56,7 +57,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
     mimeType,
   }: Parameters<BookletTranscriber['transcribe']>[0]) {
     if (!this.apiKey)
-      throw new Error('Proveedor de transcripción sin credencial.');
+      throw new ModelProviderError();
     this.client ??= new GoogleGenAI({ apiKey: this.apiKey });
     let response;
     try {
@@ -90,7 +91,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
         event: 'transcriber_provider_failed',
         reason: error instanceof Error ? error.name : 'unknown_error',
       });
-      throw error;
+      throw new ModelProviderError(error);
     }
 
     try {

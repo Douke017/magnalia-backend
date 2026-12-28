@@ -36,6 +36,7 @@ export interface AppConfig {
   geminiTranscriptionModel: string;
   typstBin: string;
   referenceMaxAttempts: number;
+  transcriptionConcurrency: number;
   workerLeaseSeconds: number;
   workerPollIntervalMs: number;
   pendingObjectReconcileAgeSeconds: number;
@@ -389,6 +390,13 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     10,
   );
 
+  const transcriptionConcurrency = parsePositiveInteger(
+    readTrimmedString(env, 'TRANSCRIPTION_CONCURRENCY'),
+    'TRANSCRIPTION_CONCURRENCY',
+    DEFAULT_CONFIG_VALUES.TRANSCRIPTION_CONCURRENCY,
+    3,
+  );
+
   const workerLeaseSeconds = parsePositiveInteger(
     readTrimmedString(env, 'WORKER_LEASE_SECONDS'),
     'WORKER_LEASE_SECONDS',
@@ -448,6 +456,7 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     typstBin,
     referenceMaxAttempts,
     workerLeaseSeconds,
+    transcriptionConcurrency,
     workerPollIntervalMs,
     pendingObjectReconcileAgeSeconds,
   };

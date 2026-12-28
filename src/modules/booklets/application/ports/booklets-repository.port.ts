@@ -2,6 +2,7 @@ import type { ProcessingIssueCode } from '../../../../common/constants/app.const
 import type { BookletStage } from './booklet-pipeline.port.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import type {
+  ReadingCorrection,
   BookletDetail,
   BookletSummary,
   Phase1Observation,
@@ -60,6 +61,7 @@ export type ConfirmBookletWithJobResult =
   | { readonly result: 'CLAVE_REUTILIZADA' }
   | { readonly result: 'NO_ENCONTRADO' }
   | { readonly result: 'OBJETO_EXPIRADO' }
+  | { readonly result: 'REVISION_PROTEGIDA' }
   | { readonly result: 'CICLO_CERRADO' };
 
 export type LinkDeduplicatedBookletResult =
@@ -96,6 +98,9 @@ export interface ClaimedBookletJob {
 }
 
 export interface BookletsRepositoryPort {
+  removeBooklet(teacherId: string, sectionId: string, examId: string, bookletId: string, updatedAt: string): Promise<void>;
+  correctReading(teacherId:string,sectionId:string,examId:string,bookletId:string,change: ReadingCorrection): Promise<BookletSummary>;
+  requireCurrentTerm(scope: { sectionId: string } | { examId: string }): Promise<void>;
   isExamOwnedByTeacher(
     teacherId: string,
     sectionId: string,

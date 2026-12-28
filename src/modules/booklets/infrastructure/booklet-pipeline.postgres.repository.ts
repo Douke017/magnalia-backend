@@ -1,3 +1,4 @@
+import { requireProcessingTerm } from '../../../database/processing-term.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../../database/database.service.js';
 import type { SqlConnection } from '../../../database/sql-connection.js';
@@ -19,6 +20,7 @@ import {
   type TranscribedStep,
 } from '../application/types/booklets.types.js';
 import {
+  reviewScore,
   loadBookletAssessment,
   loadBookletStepsAndObservations,
   loadExamReferenceEntries,
@@ -53,6 +55,8 @@ function leaseParameters(lease: ClaimedBookletJob, nowIso: string) {
 }
 
 interface InputRow {
+  docente_materia_id: string;
+  rubrica_id: string | null;
   examen_id: string;
   version: number;
   referencia_id: string;
@@ -190,21 +194,14 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     });
   }
 
-  async getTranscription(bookletId: string): Promise<TranscribedStep[]> {
-    const loaded = await loadBookletStepsAndObservations(
-      this.database.sql,
-      this.artifactCache,
-      bookletId,
-    );
-    return [...loaded.transcription];
-  }
-
   async getInput(bookletId: string) {
     const db = this.database.sql;
     const row = await db
       .prepare<[string], InputRow>(
         `SELECT
            c.examen_id,
+           dm.id AS docente_materia_id,
+           COALESCE(e.rubrica_objeto_id, CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END) AS rubrica_id,
            c.version,
            COALESCE(c.referencia_version_comparada, e.referencia_version) AS referencia_id,
            c.hojas_completas,
@@ -240,10 +237,26 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     }
 
     const [
+      rubric,
       { transcription, observations },
       { entries, exercises },
       assessment,
     ] = await Promise.all([
+      row.rubrica_id
+        ? db.prepare<[string, string, string], {
+            nombre:string; descripcion:string; ejercicios: string[] | null;
+          }>(
+            `SELECT cr.nombre, cr.descripcion,
+                CASE WHEN cr.grupo_codigo <> 'GENERAL' THEN ARRAY(
+                  SELECT j.etiqueta_ejercicio FROM ejercicio j
+                  WHERE j.examen_id=? AND j.grupo_rubrica_codigo=cr.grupo_codigo
+                  ORDER BY j.orden
+                ) END AS ejercicios
+             FROM criterio_rubrica cr
+             WHERE cr.docente_materia_id=? AND cr.rubrica_objeto_id=? AND cr.activo
+             ORDER BY (cr.grupo_codigo='GENERAL') DESC, cr.grupo_codigo, cr.orden`,
+          ).all(row.examen_id, row.docente_materia_id, row.rubrica_id)
+        : [],
       loadBookletStepsAndObservations(db, this.artifactCache, bookletId),
       loadExamReferenceEntries(db, this.artifactCache, row.examen_id),
       loadBookletAssessment(db, {
@@ -260,6 +273,10 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     });
 
     return {
+      rubric: !row.rubrica_id ? undefined : rubric
+        .filter(rule => rule.ejercicios === null || rule.ejercicios.length > 0)
+        .map(({nombre, descripcion, ejercicios}) =>
+          ejercicios ? {nombre, descripcion, ejercicios} : {nombre, descripcion}),
       referenceId: row.referencia_id,
       completePages: row.hojas_completas,
       referenceEntries: entries,
@@ -283,7 +300,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
         referenceVersion: row.referencia_id,
         transcription,
         observations,
-        estimatedScore: row.puntaje_confirmado ?? row.puntaje_propuesto,
+        estimatedScore: row.puntaje_confirmado ?? reviewScore(assessment, row.puntaje_propuesto),
         assessment,
         issues: uncertainReadingIssue(transcription, observations),
       },
@@ -303,6 +320,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     const referenceEntries = prepared?.referenceEntries ?? [];
     const db = this.database.sql;
     return await db.transaction(async () => {
+      await requireProcessingTerm(db, { examId: lease.examId }, true);
       const job = await db
         .prepare(
           `UPDATE trabajo_cola

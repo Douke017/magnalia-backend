@@ -158,6 +158,7 @@ export type ExamEvent =
       readonly cambio: 'recepcion' | 'avance' | 'estado' | 'informe' };
 
 export interface ExamsRepositoryPort {
+  requireCurrentTerm(scope: { sectionId: string } | { examId: string }): Promise<void>;
   isExamOwner(teacherId: string, sectionId: string, examId: string): Promise<boolean>;
   subscribeExamEvents(
     examId: string,

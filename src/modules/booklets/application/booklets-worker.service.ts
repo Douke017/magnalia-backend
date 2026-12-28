@@ -1,8 +1,11 @@
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
+import { processingFailure } from '../../../common/processing-failure.js';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
   OBJECT_STORAGE_PORT,
   ObjectNotFoundError,
+  ObjectStorageUnavailableError,
   type ObjectStoragePort,
 } from '../../../storage/object-storage.port.js';
 import { ReportCompilationError } from '../../reports/application/ports/report-pdf-generator.port.js';
@@ -51,9 +54,7 @@ export class BookletsWorkerService {
     @Optional() private readonly pipeline?: BookletPipelineService,
   ) {}
 
-  async processNextJob(
-    now: Date = new Date(),
-  ): Promise<BookletJobOutcome> {
+  async processNextJob(now: Date = new Date()): Promise<BookletJobOutcome> {
     const usePipeline = !this.executor && this.pipeline?.enabled === true;
     if (!this.executor && !usePipeline) {
       return { processed: false };
@@ -97,10 +98,14 @@ export class BookletsWorkerService {
     heartbeatTimer.unref();
 
     try {
+      if (claimed.stage !== 'GENERANDO_PDF') {
+        await this.repository.requireCurrentTerm({ examId: claimed.examId });
+      }
       if (usePipeline) {
         const finalStatus = await this.pipeline!.process(
           claimed,
           () => leaseLost,
+          this.config.transcriptionConcurrency,
         );
         return {
           processed: true,
@@ -111,9 +116,7 @@ export class BookletsWorkerService {
       }
       const uploadedPages: ExecutorPage[] = [];
       for (const page of claimed.pages) {
-        const bytes = await this.objectStorage.getObjectBytes(
-          page.storageKey,
-        );
+        const bytes = await this.objectStorage.getObjectBytes(page.storageKey);
         uploadedPages.push({
           number: page.number,
           mimeType: page.mimeType,
@@ -154,20 +157,19 @@ export class BookletsWorkerService {
       }
 
       if (stageResult.result === 'REQUIERE_REVISION') {
-        const applied =
-          await this.repository.markBookletJobForReview({
-            jobId: claimed.jobId,
-            leaseToken: claimed.leaseToken,
-            bookletId: claimed.bookletId,
-            codigo: stageResult.code,
-            mensaje: sanitizeMessage(
-              stageResult.message,
-              'El cuadernillo requiere revision docente.',
-            ),
-            reintentable: stageResult.retryable === true,
-            observaciones: stageResult.observations,
-            nowIso: finishIso,
-          });
+        const applied = await this.repository.markBookletJobForReview({
+          jobId: claimed.jobId,
+          leaseToken: claimed.leaseToken,
+          bookletId: claimed.bookletId,
+          codigo: stageResult.code,
+          mensaje: sanitizeMessage(
+            stageResult.message,
+            'El cuadernillo requiere revision docente.',
+          ),
+          reintentable: stageResult.retryable === true,
+          observaciones: stageResult.observations,
+          nowIso: finishIso,
+        });
         return {
           processed: true,
           jobId: claimed.jobId,
@@ -206,27 +208,37 @@ export class BookletsWorkerService {
         };
       }
 
-      const code =
+      const failure =
         error instanceof ReportCompilationError
-          ? 'COMPILACION_FALLIDA'
+          ? {
+              codigo: 'COMPILACION_FALLIDA' as const,
+              mensaje: 'No se pudo compilar el informe de revisión docente.',
+            }
           : error instanceof InvalidBookletResultError
-            ? 'RESULTADO_INVALIDO'
-            : 'DEPENDENCIA_TEMPORAL';
-      const message =
-        code === 'COMPILACION_FALLIDA'
-          ? 'No se pudo compilar el informe de revisión docente.'
-          : code === 'RESULTADO_INVALIDO'
-            ? 'El resultado de la etapa no tiene un formato válido.'
-            : error instanceof ObjectNotFoundError
-              ? 'No fue posible leer una pagina original del cuadernillo desde almacenamiento.'
-              : 'Ocurrio un fallo temporal al procesar el cuadernillo.';
+            ? {
+                codigo: 'RESULTADO_INVALIDO' as const,
+                mensaje: 'El resultado de la etapa no tiene un formato válido.',
+              }
+            : error instanceof ObjectNotFoundError ||
+                error instanceof ObjectStorageUnavailableError
+              ? {
+                  codigo: 'DEPENDENCIA_TEMPORAL' as const,
+                  mensaje:
+                    'No fue posible leer o guardar los archivos del cuadernillo.',
+                }
+              : processingFailure(error);
 
+      SafeLogger.warn({
+        operation: 'worker.booklet',
+        event: 'processing_failed',
+        reason: claimed.stage,
+        code: failure.codigo,
+      });
       const applied = await this.repository.markBookletJobFailed({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         bookletId: claimed.bookletId,
-        codigo: code,
-        mensaje: message,
+        ...failure,
         attempts: claimed.attempts,
         maxAttempts: claimed.maxAttempts,
         nowIso: new Date().toISOString(),

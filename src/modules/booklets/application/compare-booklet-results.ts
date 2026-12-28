@@ -1,9 +1,10 @@
-import type {
-  BookletComparator,
-  ComparisonInput,
-  ScoredComparisonResult,
+import {
+  InvalidBookletResultError,
+  type BookletComparator,
+  type ComparisonInput,
+  type ScoredComparisonResult,
 } from './ports/booklet-pipeline.port.js';
-import { validateComparison } from './pipeline-validation.js';
+import { uncertainReadingObservations, validateComparison } from './pipeline-validation.js';
 import { assessBookletResults } from './result-assessment.js';
 
 interface CompareBookletResultsInput extends ComparisonInput {
@@ -14,14 +15,22 @@ interface CompareBookletResultsInput extends ComparisonInput {
 
 export async function compareBookletResults(
   comparator: BookletComparator,
-  { referenceEntries, transcription, completePages, referenceId, version, maximumScore }: CompareBookletResultsInput,
+  { referenceEntries, transcription, completePages, rubric, referenceId, version, maximumScore }: CompareBookletResultsInput,
 ): Promise<ScoredComparisonResult> {
-  const evaluation = await comparator.compare({ referenceEntries, transcription, completePages });
-  const { model, observations } = validateComparison(evaluation, transcription);
+  // A successful reading with no legible steps still needs a reviewable row
+  // for every exercise. A failed reading never reaches this stage.
+  const hasLegibleSteps = transcription.some(step => step.lectura === 'LEGIBLE');
+  const evaluation = hasLegibleSteps
+    ? await comparator.compare({ referenceEntries, transcription, completePages, ...(rubric?.length ? { rubric } : {}) })
+    : null;
+  if (hasLegibleSteps && !evaluation) throw new InvalidBookletResultError();
+  const { model, observations } = evaluation
+    ? validateComparison(evaluation, transcription)
+    : { model: null, observations: uncertainReadingObservations(transcription) };
   const { assessment, total } = assessBookletResults({
     reference: referenceEntries,
     transcription,
-    verdicts: evaluation.verdicts,
+    verdicts: evaluation?.verdicts ?? [],
     referenceId,
     version,
     maximum: maximumScore,

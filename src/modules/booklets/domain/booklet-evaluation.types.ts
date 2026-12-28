@@ -5,6 +5,9 @@ import type {
 } from '../../../common/constants/app.constants.js';
 
 export interface TranscribedStep {
+  readonly pasoId?: string;
+  readonly ejercicioId?: string | null;
+  readonly corregido?: boolean;
   readonly ejercicio: string;
   readonly pagina: number;
   readonly paso: number;
@@ -30,6 +33,7 @@ export interface BookletIssue {
 export const RESULT_ASSESSMENT_STATUSES = ['CORRECTO', 'INCORRECTO', 'INCONCLUSO', 'PENDIENTE'] as const;
 
 export interface ResultAssessmentItem {
+  readonly revisadoPorDocente?: boolean;
   readonly ejercicioId: string;
   readonly ejercicio: string;
   readonly estado: typeof RESULT_ASSESSMENT_STATUSES[number];

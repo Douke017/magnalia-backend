@@ -1,3 +1,8 @@
+import { BookletNotFoundError, BookletRemovalConflictError } from '../application/types/booklets.types.js';
+import { editableBooklet, rubricAvailable } from './booklet-review.sql.js';
+import { correctStoredReading } from './reading-correction.js';
+import type { ReadingCorrection } from '../application/types/booklets.types.js';
+import { requireProcessingTerm } from '../../../database/processing-term.js';
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
@@ -40,6 +45,7 @@ import {
 import {
   type BookletProcessState,
   type BookletReportState,
+  reviewScore,
   loadBookletAssessment,
   loadBookletStepsAndObservations,
   loadExamReferenceEntries,
@@ -47,7 +53,27 @@ import {
   replaceBookletDevelopmentSteps,
 } from './booklet-records.helpers.js';
 
+const waitingForRubric = `(c.estado_proceso='VERIFICANDO' AND NOT ${rubricAvailable}) AS espera_rubrica`;
+
+const unreviewedBooklet = `(c.confirmado_en IS NULL
+  AND NOT EXISTS (SELECT 1 FROM valoracion_ejercicio v WHERE v.cuadernillo_id=c.id AND v.accion_docente IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM paso_desarrollo pd WHERE pd.cuadernillo_id=c.id AND pd.latex_corregido_docente IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM envio_informe ei WHERE ei.cuadernillo_id=c.id))`;
+
+// Shared between the list and the locked write. The list is only an indication.
+const removableBooklet = `(
+  ex.estado_ciclo = 'ABIERTO' AND s.vigente
+  AND c.estado_proceso IN ('FALLIDO', 'POR_CONFIRMAR')
+  AND c.estado_informe <> 'PENDIENTE' AND ${unreviewedBooklet}
+  AND NOT EXISTS (SELECT 1 FROM trabajo_cola t WHERE
+    ((t.referencia_entidad_id = c.id AND destino_trabajo(t.tipo)='cuadernillo')
+     OR (t.referencia_entidad_id = ex.id AND t.tipo = 'RECALIFICAR_EXAMEN'))
+    AND t.estado NOT IN ('FALLIDO','COMPLETADO'))
+)`;
+
 interface BookletRow {
+  espera_rubrica?: boolean;
+  puede_eliminar?: boolean;
   id: string;
   inscripcion_id: string;
   version: number;
@@ -57,6 +83,7 @@ interface BookletRow {
 }
 
 interface BookletDetailRow extends BookletRow {
+  editable: boolean;
   examen_id: string;
   puntaje_propuesto: number | null;
   puntaje_confirmado: number | null;
@@ -89,6 +116,7 @@ type DbExamReferenceStatus =
 const ACTIVE_STATUSES: ReadonlySet<BookletStatus> = new Set([
   'EN_COLA',
   'TRANSCRIBIENDO',
+  'ESPERA_RUBRICA',
   'COMPARANDO',
   'GENERANDO_PDF',
 ]);
@@ -130,6 +158,8 @@ async function scheduleSupersededConfirmedObjectsCleanupTx(
          reconciliacion_en = ?,
          reserva_expira_en = ?
      WHERE id = ?
+       AND NOT EXISTS (SELECT 1 FROM cuadernillo_pagina cp WHERE cp.objeto_imagen_id=objeto_privado.id OR cp.transcripcion_objeto_id=objeto_privado.id)
+       AND NOT EXISTS (SELECT 1 FROM cuadernillo c WHERE c.informe_objeto_id=objeto_privado.id)
        AND NOT EXISTS (
          SELECT 1 FROM envio_informe ei WHERE ei.informe_objeto_id = objeto_privado.id
        )`,
@@ -143,8 +173,9 @@ function mapSummary(row: BookletRow): BookletSummary {
   return {
     id: row.id,
     inscripcionId: row.inscripcion_id,
+    ...(row.puede_eliminar !== undefined ? {puedeEliminar: row.puede_eliminar} : {}),
     version: row.version,
-    estado: projectBookletStatus(row.estado_proceso, row.estado_informe),
+    estado: row.espera_rubrica ? 'ESPERA_RUBRICA' : projectBookletStatus(row.estado_proceso, row.estado_informe),
     actualizadoEn: row.actualizado_en,
   };
 }
@@ -178,8 +209,9 @@ function mapDetail(
 
   return {
     ...summary,
+    puedeCorregir: row.editable === true,
     paginas: pages,
-    transcripcion: transcription,
+    transcripcion: row.editable ? transcription : transcription.map(step => ({...step,pasoId:undefined})),
     observaciones: observations,
     comparedReference:
       row.referencia_version_comparada !== null && comparedExercises !== null
@@ -189,7 +221,7 @@ function mapDetail(
             exercises: comparedExercises,
           }
         : null,
-    puntajeEstimado: row.puntaje_confirmado ?? row.puntaje_propuesto,
+    puntajeEstimado: row.puntaje_confirmado ?? reviewScore(assessment, row.puntaje_propuesto),
     hojasCompletas: row.hojas_completas,
     valoracionPorResultado: assessment,
     puntajeMaximo: row.puntaje_total,
@@ -207,6 +239,43 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
     private readonly databaseService: DatabaseService,
     private readonly artifactCache: ArtifactCache,
   ) {}
+
+  async removeBooklet(teacherId: string, sectionId: string, examId: string, bookletId: string, updatedAt: string): Promise<void> {
+    const db = this.databaseService.sql;
+    await db.transaction(async () => {
+      const current = await db.prepare<[string,string,string,string],{actualizado_en:string; puede_eliminar:boolean}>(
+        `SELECT c.actualizado_en, ${removableBooklet} AS puede_eliminar
+         FROM cuadernillo c JOIN examen ex ON ex.id=c.examen_id
+         JOIN paralelo p ON p.id=ex.paralelo_id JOIN semestre s ON s.id=p.semestre_id
+         JOIN docente_materia dm ON dm.id=p.docente_materia_id
+         WHERE c.id=? AND ex.id=? AND p.id=? AND dm.docente_id=?
+         FOR UPDATE OF c,ex FOR SHARE OF s`
+      ).get(bookletId,examId,sectionId,teacherId);
+      if (!current) throw new BookletNotFoundError();
+      if (!current.puede_eliminar || Date.parse(current.actualizado_en)!==Date.parse(updatedAt)) {
+        throw new BookletRemovalConflictError();
+      }
+      const objects = await db.prepare<[string,string,string],{id:string}>(
+        `SELECT objeto_imagen_id AS id FROM cuadernillo_pagina WHERE cuadernillo_id=?
+         UNION SELECT transcripcion_objeto_id FROM cuadernillo_pagina WHERE cuadernillo_id=? AND transcripcion_objeto_id IS NOT NULL
+         UNION SELECT informe_objeto_id FROM cuadernillo WHERE id=? AND informe_objeto_id IS NOT NULL`
+      ).all(bookletId,bookletId,bookletId);
+      await db.prepare(`DELETE FROM trabajo_cola WHERE referencia_entidad_id=?
+          AND destino_trabajo(tipo)='cuadernillo' AND estado IN ('COMPLETADO','FALLIDO')`).run(bookletId);
+      await db.prepare(`DELETE FROM clave_idempotencia WHERE recurso_id=? AND destino_operacion(tipo_operacion)='cuadernillo'`).run(bookletId);
+      await db.prepare('DELETE FROM cuadernillo WHERE id=?').run(bookletId);
+      // Reserve cleanup only after all cascades succeed. No remote calls inside this transaction.
+      await scheduleSupersededConfirmedObjectsCleanupTx(db,objects.map(row=>row.id),new Date().toISOString());
+    });
+  }
+
+  correctReading(teacherId:string,sectionId:string,examId:string,bookletId:string,change:ReadingCorrection) {
+    return correctStoredReading(this.databaseService.sql,teacherId,sectionId,examId,bookletId,change);
+  }
+
+  requireCurrentTerm(scope: { sectionId: string } | { examId: string }): Promise<void> {
+    return requireProcessingTerm(this.databaseService.sql, scope);
+  }
 
   async isExamOwnedByTeacher(
     teacherId: string,
@@ -262,12 +331,15 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
            c.id,
            c.inscripcion_id,
            c.version,
+           ${waitingForRubric},
            c.estado_proceso,
            c.estado_informe,
-           c.actualizado_en
+           c.actualizado_en,
+           ${removableBooklet} AS puede_eliminar
          FROM cuadernillo c
          INNER JOIN examen ex ON ex.id = c.examen_id
          INNER JOIN paralelo p ON p.id = ex.paralelo_id
+         JOIN semestre s ON s.id=p.semestre_id
          INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
          WHERE c.examen_id = ? AND ex.paralelo_id = ? AND dm.docente_id = ?
          ORDER BY c.actualizado_en DESC, c.version DESC, c.id ASC`,
@@ -289,8 +361,10 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
         `SELECT
            c.id,
            c.examen_id,
+           ${editableBooklet} AS editable,
            c.inscripcion_id,
            c.version,
+           ${waitingForRubric},
            c.estado_proceso,
            c.estado_informe,
            c.actualizado_en,
@@ -434,6 +508,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
            c.id,
            c.inscripcion_id,
            c.version,
+           ${waitingForRubric},
            c.estado_proceso,
            c.estado_informe,
            c.actualizado_en
@@ -494,6 +569,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  c.id,
                  c.inscripcion_id,
                  c.version,
+                 ${waitingForRubric},
                  c.estado_proceso,
                  c.estado_informe,
                  c.actualizado_en
@@ -532,8 +608,8 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
 
           const duplicate = (await db
             .prepare(
-              `SELECT id, inscripcion_id, version, estado_proceso, estado_informe, actualizado_en
-               FROM cuadernillo
+              `SELECT id, inscripcion_id, version, estado_proceso, estado_informe, actualizado_en, ${waitingForRubric}
+               FROM cuadernillo c
                WHERE examen_id = ? AND inscripcion_id = ? AND huella_paginas = ?
                LIMIT 1`,
             )
@@ -684,6 +760,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  c.id,
                  c.inscripcion_id,
                  c.version,
+                 ${waitingForRubric},
                  c.estado_proceso,
                  c.estado_informe,
                  c.actualizado_en
@@ -716,6 +793,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
             return { result: 'CLAVE_REUTILIZADA' };
           }
 
+          await requireProcessingTerm(db, { examId: input.examId }, true);
           if (examRow.estado_ciclo !== 'ABIERTO') {
             await scheduleUnconfirmedObjectsCleanupTx(
               db,
@@ -746,11 +824,12 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  inscripcion_id,
                  version,
                  huella_paginas,
+                 ${waitingForRubric},
                  estado_proceso,
                  estado_informe,
                  informe_objeto_id,
                  actualizado_en
-               FROM cuadernillo
+               FROM cuadernillo c
                WHERE examen_id = ? AND inscripcion_id = ?
                FOR UPDATE`,
             )
@@ -793,6 +872,17 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
               result: 'DEDUPLICADO',
               booklet: mapSummary(existingBooklet),
             };
+          }
+
+          // An identical retry above is harmless. Different pages must never erase a teacher's work.
+          if (existingBooklet) {
+            const unreviewed = await db.prepare(
+              `SELECT 1 FROM cuadernillo c WHERE c.id=? AND ${unreviewedBooklet}`,
+            ).get(existingBooklet.id);
+            if (!unreviewed) {
+              await scheduleUnconfirmedObjectsCleanupTx(db, objectIds, input.nowIso);
+              return {result: 'REVISION_PROTEGIDA'};
+            }
           }
 
           const placeholders = objectIds.map(() => '?').join(', ');
@@ -1051,6 +1141,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  c.id,
                  c.inscripcion_id,
                  c.version,
+                 ${waitingForRubric},
                  c.estado_proceso,
                  c.estado_informe,
                  c.actualizado_en,
@@ -1104,6 +1195,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
             };
           }
 
+          await requireProcessingTerm(db, { examId }, true);
           const canRetry =
             (currentSummary.estado === 'FALLIDO' ||
               currentSummary.estado === 'REQUIERE_REVISION') &&
@@ -1241,6 +1333,9 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
            FROM trabajo_cola
            WHERE tipo = ?
              AND intentos < max_intentos
+             AND (etapa_cuadernillo IS DISTINCT FROM 'COMPARANDO' OR EXISTS (
+               SELECT 1 FROM cuadernillo c WHERE c.id=trabajo_cola.referencia_entidad_id AND ${rubricAvailable}
+             ))
              AND (
                (estado = 'EN_COLA' AND disponible_en <= ?)
                OR (estado = 'PROCESANDO' AND lease_expira_en IS NOT NULL AND lease_expira_en <= ?)

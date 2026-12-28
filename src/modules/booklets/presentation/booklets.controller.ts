@@ -1,10 +1,13 @@
+import { ReadingCorrectionDto } from './dto/reading-correction.dto.js';
+import { ReadingConflictError, BookletRemovalConflictError } from '../application/types/booklets.types.js';
+import { InactiveTermError } from '../../../common/processing-failure.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  Body,
+  Body, Delete, Query,
   type CallHandler,
   Controller,
   type ExecutionContext,
@@ -33,7 +36,7 @@ import {
   ApiConsumes,
   ApiCookieAuth,
   ApiHeader,
-  ApiNotFoundResponse,
+  ApiNotFoundResponse, ApiQuery, ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -249,6 +252,9 @@ const bookletIdPipe = createUuidParamPipe(
 );
 
 function translateBookletsError(error: unknown): never {
+  if (error instanceof BookletRemovalConflictError || error instanceof ReadingConflictError || error instanceof InactiveTermError) {
+    throw buildApiErrorException(HttpStatus.CONFLICT, 'CONFLICTO_ACADEMICO', error.message);
+  }
   if (error instanceof BookletNotFoundError) {
     throw buildApiErrorException(
       HttpStatus.NOT_FOUND,
@@ -319,6 +325,7 @@ function buildBookletLocation(
 function mapSummaryDto(item: BookletSummary): Phase1BookletDto {
   return {
     id: item.id,
+    ...(item.puedeEliminar !== undefined ? {puedeEliminar:item.puedeEliminar} : {}),
     inscripcionId: item.inscripcionId,
     version: item.version,
     estado: item.estado,
@@ -329,6 +336,7 @@ function mapSummaryDto(item: BookletSummary): Phase1BookletDto {
 function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
   return {
     id: detail.id,
+    puedeCorregir: detail.puedeCorregir,
     inscripcionId: detail.inscripcionId,
     version: detail.version,
     estado: detail.estado,
@@ -338,6 +346,7 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
       tipo: p.tipo,
     })),
     transcripcion: detail.transcripcion.map((step) => ({
+      pasoId: step.pasoId, ejercicioId: step.ejercicioId, corregido: step.corregido,
       ejercicio: step.ejercicio,
       pagina: step.pagina,
       paso: step.paso,
@@ -706,6 +715,98 @@ export class BookletsController implements OnApplicationShutdown {
     } catch (error) {
       translateBookletsError(error);
     }
+  }
+
+  @Post(':cuadernilloId/correcciones')
+  @ApiBody({type:ReadingCorrectionDto})
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    operationId: 'corregirLecturaCuadernillo',
+    summary: 'Corregir una expresión o calificar un ejercicio y actualizar el PDF',
+    description: 'Se requiere lectura, puntaje o ambos. Para una lectura vinculada a un ejercicio evaluado se revisa su puntaje. Los pasos sin ejercicio admiten solo lectura. No se permite reasignar pasos.',
+  })
+  @ApiParam({
+    name: 'id',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'examenId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'cuadernilloId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiAcceptedResponse({
+    description: 'Respuesta exitosa.',
+    type: Phase1BookletDto,
+    headers: {
+      Location: {
+        description: 'Ruta relativa de consulta del recurso aceptado.',
+        schema: { type: 'string' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Entrada, UUID o asociación inválida.',
+    type: CodedApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Sesión ausente, vencida o revocada.',
+    type: CodedApiErrorDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Recurso inexistente o ajeno, con la misma respuesta.',
+    type: CodedApiErrorDto,
+  })
+  @ApiConflictResponse({
+    description: 'Conflicto de negocio, de versión o etapa.',
+    type: CodedApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Dependencia temporalmente indisponible.',
+    type: CodedApiErrorDto,
+  })
+  async correctReading(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+    @Param('cuadernilloId', bookletIdPipe) bookletId: string,
+    @Body() change: ReadingCorrectionDto,
+    @Res({passthrough:true}) res:Response,
+  ):Promise<Phase1BookletDto> {
+    try {
+      const booklet=await this.bookletsService.correctReading(teacher.id,sectionId,examId,bookletId,change);
+      res.setHeader('Location',buildBookletLocation(sectionId,examId,booklet.id));
+      return mapSummaryDto(booklet);
+    } catch (error) {translateBookletsError(error);}
+  }
+
+  @Delete(':cuadernilloId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({operationId: 'eliminarCuadernilloFase1', summary: 'Eliminar un cuadernillo fallido o provisional sin revisión docente'})
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiBadRequestResponse({ description: 'Solicitud inválida.', type: CodedApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Sesión ausente o vencida.', type: CodedApiErrorDto })
+  @ApiNotFoundResponse({ description: 'Recurso inexistente o ajeno.', type: CodedApiErrorDto })
+  @ApiParam({name: 'examenId', schema:{type:'string',format:'uuid'}})
+  @ApiParam({name: 'cuadernilloId', schema:{type:'string',format:'uuid'}})
+  @ApiQuery({name: 'actualizadoEnBase', required: true, schema:{type:'string',format:'date-time'}})
+  @ApiNoContentResponse({description:'Cuadernillo eliminado y archivos privados programados para limpieza.'})
+  @ApiConflictResponse({description:'Versión desactualizada o cuadernillo protegido.',type:CodedApiErrorDto})
+  async removeBooklet(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+    @Param('examenId', examIdPipe) examId: string,
+    @Param('cuadernilloId', bookletIdPipe) bookletId: string,
+    @Query('actualizadoEnBase') updatedAt: string,
+  ): Promise<void> {
+    if (typeof updatedAt !== 'string' || !Number.isFinite(Date.parse(updatedAt))) {
+      throw buildApiErrorException(HttpStatus.BAD_REQUEST, 'SOLICITUD_INVALIDA', 'Falta la fecha de la versión consultada.');
+    }
+    try {
+      await this.bookletsService.removeBooklet(teacher.id,sectionId,examId,bookletId,updatedAt);
+    } catch(error) { translateBookletsError(error); }
   }
 
   @Post(':cuadernilloId/reintentos')

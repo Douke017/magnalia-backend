@@ -123,6 +123,10 @@ export class AcademicSetupService {
     await this.repository.deleteItem(teacherId, sectionId, itemId);
   }
 
+  removeEnrollment(teacherId: string, sectionId: string, enrollmentId: string): Promise<void> {
+    return this.repository.removeEnrollment(teacherId, sectionId, enrollmentId);
+  }
+
   async listRoster(teacherId: string, sectionId: string): Promise<EnrollmentView[]> {
     return await this.repository.listRoster(teacherId, sectionId);
   }

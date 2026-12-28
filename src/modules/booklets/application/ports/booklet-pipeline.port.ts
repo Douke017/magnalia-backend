@@ -54,6 +54,11 @@ export interface ModelItemVerdict {
 }
 
 export interface ComparisonInput {
+  readonly rubric?: readonly {
+    nombre: string;
+    descripcion: string;
+    ejercicios?: readonly string[];
+  }[];
   readonly referenceEntries: readonly ReferenceEntry[];
   readonly transcription: readonly TranscribedStep[];
   readonly completePages: boolean;
@@ -66,7 +71,7 @@ export interface ComparisonResult {
 }
 
 export interface ScoredComparisonResult {
-  readonly model: string;
+  readonly model: string | null;
   readonly observations: readonly Phase1Observation[];
   readonly estimatedScore: number | null;
   readonly assessment: ResultAssessment;
@@ -104,8 +109,8 @@ export interface BookletPipelineRepository {
     nowIso: string,
     objectId?: string,
   ): Promise<boolean>;
-  getTranscription(bookletId: string): Promise<TranscribedStep[]>;
   getInput(bookletId: string): Promise<{
+    rubric?: ComparisonInput['rubric'];
     referenceId: string;
     completePages: boolean;
     referenceEntries: readonly ReferenceEntry[];

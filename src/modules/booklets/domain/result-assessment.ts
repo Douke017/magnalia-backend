@@ -197,7 +197,7 @@ export function assessBookletResults(input: {
         verdict.estado === 'CORRECTO'
           ? 'El resultado final es equivalente al esperado.'
           : verdict.estado === 'INCORRECTO'
-            ? 'El resultado final no coincide con el esperado.'
+            ? 'La respuesta no cumple los criterios del ejercicio.'
             : 'El desarrollo no alcanza el resultado solicitado.';
 
       return {

@@ -16,6 +16,16 @@ describe('validateAppEnv', () => {
     S3_SECRET_ACCESS_KEY: 'minio-secret-test',
   };
 
+  it('limits concurrent page calls per booklet', () => {
+    expect(validateAppEnv(baseValidEnv).transcriptionConcurrency).toBe(2);
+    for (const value of ['1', '3']) {
+      expect(validateAppEnv({ ...baseValidEnv, TRANSCRIPTION_CONCURRENCY: value }).transcriptionConcurrency).toBe(Number(value));
+    }
+    for (const value of ['0', '4', '1.5']) {
+      expect(() => validateAppEnv({ ...baseValidEnv, TRANSCRIPTION_CONCURRENCY: value })).toThrow(/TRANSCRIPTION_CONCURRENCY/);
+    }
+  });
+
   it('accepts valid HTTP development settings with SESSION_COOKIE_SECURE=false', () => {
     const config = validateAppEnv({
       ...baseValidEnv,

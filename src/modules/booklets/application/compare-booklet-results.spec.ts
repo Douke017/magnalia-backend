@@ -59,6 +59,19 @@ it('continues to reject an invalid comparison response', async () => {
   }, input)).rejects.toBeInstanceOf(InvalidBookletResultError);
 });
 
+it.each([false, true])('allows manual review without a comparator when every step is unreadable (empty=%s)', async empty => {
+  const compare = vi.fn<BookletComparator['compare']>();
+  const unreadable: TranscribedStep[] = empty ? [] : [
+    { ejercicio: '3a', pagina: 1, paso: 1, lectura: 'DUDOSA', latex: null },
+  ];
+  const result = await compareBookletResults({compare}, {...input, transcription:unreadable});
+  expect(compare).not.toHaveBeenCalled();
+  expect(result.model).toBeNull();
+  expect(result.observations).toHaveLength(empty ? 0 : 1);
+  expect(result.assessment.items).toMatchObject([{ejercicioId:'exercise-3a',estado:'PENDIENTE',puntos:null,puntajeMaximo:2}]);
+  expect(result.estimatedScore).toBeNull();
+});
+
 it.each([
   { leaseLost: false, status: 'CONSOLIDADO' },
   { leaseLost: true, status: 'DESCARTADO' },
@@ -70,7 +83,7 @@ it.each([
   const finalizeComparison = vi.fn<BookletPipelineRepository['finalizeComparison']>().mockResolvedValue(true);
   const repository: BookletPipelineRepository = {
     getInput: async () => ({
-      referenceId: input.referenceId, referenceEntries, completePages: true,
+      referenceId: input.referenceId, referenceEntries, completePages: true, rubric: [],
       report: {
         bookletId: lease.bookletId, version: 3,
         exam: { title: 'Prueba', maximumScore: 2 },
@@ -82,7 +95,6 @@ it.each([
     finalizeComparison,
     pendingPages: vi.fn(),
     saveCheckpoint: vi.fn(),
-    getTranscription: vi.fn(),
     finalizeReport: vi.fn(),
   };
   const compare = vi.fn<BookletComparator['compare']>().mockResolvedValue({

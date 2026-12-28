@@ -779,6 +779,98 @@
         ]
       }
     },
+    "/api/paralelos/{id}/nomina/{inscripcionId}": {
+      "delete": {
+        "operationId": "eliminarInscripcionFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "inscripcionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Inscripción retirada. Se conserva la persona."
+          },
+          "400": {
+            "description": "Solicitud inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente o vencida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Semestre inactivo o inscripción con cuadernillos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Quitar del paralelo una inscripción sin cuadernillos",
+        "tags": [
+          "Base académica"
+        ]
+      }
+    },
     "/api/paralelos/{id}/nomina": {
       "get": {
         "operationId": "listarNominaFase1",
@@ -2542,6 +2634,104 @@
         "tags": [
           "Cuadernillo"
         ]
+      },
+      "delete": {
+        "operationId": "eliminarCuadernilloFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "actualizadoEnBase",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cuadernillo eliminado y archivos privados programados para limpieza."
+          },
+          "400": {
+            "description": "Solicitud inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente o vencida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Versión desactualizada o cuadernillo protegido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Eliminar un cuadernillo fallido o provisional sin revisión docente",
+        "tags": [
+          "Cuadernillo"
+        ]
       }
     },
     "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/paginas/{numero}": {
@@ -2674,6 +2864,133 @@
         ]
       }
     },
+    "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/correcciones": {
+      "post": {
+        "description": "Se requiere lectura, puntaje o ambos. Para una lectura vinculada a un ejercicio evaluado se revisa su puntaje. Los pasos sin ejercicio admiten solo lectura. No se permite reasignar pasos.",
+        "operationId": "corregirLecturaCuadernillo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "examenId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cuadernilloId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorreccionLectura"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Respuesta exitosa.",
+            "headers": {
+              "Location": {
+                "description": "Ruta relativa de consulta del recurso aceptado.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CuadernilloFase1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada, UUID o asociación inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión ausente, vencida o revocada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso inexistente o ajeno, con la misma respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de negocio, de versión o etapa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Corregir una expresión o calificar un ejercicio y actualizar el PDF",
+        "tags": [
+          "Cuadernillo"
+        ]
+      }
+    },
     "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/reintentos": {
       "post": {
         "operationId": "reintentarCuadernilloFase1",
@@ -2794,7 +3111,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.7.0",
+    "version": "0.11.0",
     "contact": {}
   },
   "tags": [],
@@ -3576,6 +3893,9 @@
             "type": "string",
             "enum": [
               "DEPENDENCIA_TEMPORAL",
+              "SEMESTRE_NO_VIGENTE",
+              "PROVEEDOR_NO_DISPONIBLE",
+              "ERROR_INTERNO",
               "LECTURA_DUDOSA",
               "REFERENCIA_INCOMPLETA",
               "RESULTADO_INVALIDO",
@@ -3715,7 +4035,8 @@
             "enum": [
               "REFERENCIA_VERSION_OBSOLETA",
               "REFERENCIA_NO_DISPONIBLE",
-              "CLAVE_REUTILIZADA"
+              "CLAVE_REUTILIZADA",
+              "CONFLICTO_ACADEMICO"
             ]
           },
           "referenciaVersion": {
@@ -3924,6 +4245,7 @@
           "EN_COLA",
           "TRANSCRIBIENDO",
           "ESPERA_REFERENCIA",
+          "ESPERA_RUBRICA",
           "REQUIERE_REVISION",
           "COMPARANDO",
           "GENERANDO_PDF",
@@ -3934,6 +4256,10 @@
       "CuadernilloFase1": {
         "type": "object",
         "properties": {
+          "puedeEliminar": {
+            "type": "boolean",
+            "description": "Disponible al listar. Se vuelve a comprobar al eliminar."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -4018,6 +4344,19 @@
       "PasoTranscrito": {
         "type": "object",
         "properties": {
+          "pasoId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Presente solo si se admite corrección docente."
+          },
+          "ejercicioId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "corregido": {
+            "type": "boolean"
+          },
           "ejercicio": {
             "type": "string",
             "minLength": 1,
@@ -4092,6 +4431,10 @@
       "DetalleCuadernilloFase1": {
         "type": "object",
         "properties": {
+          "puedeEliminar": {
+            "type": "boolean",
+            "description": "Disponible al listar. Se vuelve a comprobar al eliminar."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -4114,6 +4457,10 @@
           "actualizadoEn": {
             "type": "string",
             "format": "date-time"
+          },
+          "puedeCorregir": {
+            "type": "boolean",
+            "description": "Permite revisar un ejercicio aun si no hay pasos transcritos."
           },
           "hojasCompletas": {
             "type": "boolean"
@@ -4187,6 +4534,9 @@
                     "puntajeMaximo": {
                       "type": "number",
                       "nullable": true
+                    },
+                    "revisadoPorDocente": {
+                      "type": "boolean"
                     },
                     "puntos": {
                       "type": "number",
@@ -4319,6 +4669,70 @@
           "puntajeMaximo",
           "incidencia",
           "informeDisponible"
+        ]
+      },
+      "ExpresionCorregida": {
+        "type": "object",
+        "properties": {
+          "pasoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "latex": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "pasoId",
+          "latex"
+        ]
+      },
+      "PuntajeCorreccion": {
+        "type": "object",
+        "properties": {
+          "ejercicioId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "puntos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "ejercicioId",
+          "puntos"
+        ]
+      },
+      "CorreccionLectura": {
+        "type": "object",
+        "properties": {
+          "actualizadoEnBase": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lectura": {
+            "description": "Solo la expresión de un paso existente. Conserva su ejercicio original.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExpresionCorregida"
+              }
+            ]
+          },
+          "puntaje": {
+            "description": "Puntaje de un ejercicio. Puede registrarse sin una lectura.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PuntajeCorreccion"
+              }
+            ]
+          }
+        },
+        "required": [
+          "actualizadoEnBase"
         ]
       }
     }

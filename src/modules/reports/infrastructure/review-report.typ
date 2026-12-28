@@ -144,14 +144,16 @@
 }
 
 #let status-meta(status) = {
-  if status == "CORRECTO" {
+  if status == "DOCENTE" {
+    (label: "Revisado", bg: surface-soft, border: border-subtle, ink: ink)
+  } else if status == "CORRECTO" {
     (label: "Correcto", bg: green-bg, border: green-border, ink: green-ink)
   } else if status == "INCORRECTO" {
     (label: "Incorrecto", bg: red-bg, border: red-border, ink: red-ink)
   } else if status == "INCONCLUSO" {
     (label: "Inconcluso", bg: amber-bg, border: amber-border, ink: amber-ink)
   } else if status == "PENDIENTE" {
-    (label: "Por revisar", bg: amber-bg, border: amber-border, ink: amber-ink)
+    (label: "Requiere revisión", bg: amber-bg, border: amber-border, ink: amber-ink)
   } else {
     (label: "Sin valorar", bg: surface-soft, border: border-subtle, ink: muted)
   }
@@ -213,21 +215,25 @@
     radius: 5pt,
     inset: (x: 12pt, y: 9pt),
   )[
-    #text(weight: "bold", fill: amber-ink)[
-      Estimación orientativa: pendiente / no emitida (requiere revisión docente)
-    ]
-    #if data.assessment != none and data.assessment.subtotal != none [
+    #let items = if data.assessment == none { () } else { data.assessment.items }
+    #let subtotal = if data.assessment == none { none } else { data.assessment.subtotal }
+    #let pending(item) = item.estado == "PENDIENTE" and item.puntos == none and item.puntajeMaximo != none
+    #let score = if subtotal != none { subtotal.puntos } else if items.len() > 0 and items.all(pending) { 0 }
+    #if score != none [
+      #text(weight: "bold", fill: amber-ink)[Puntaje provisional · #score#if exam-scale != none and score <= exam-scale [/#exam-scale] puntos]
       #v(2pt)
-      #text(size: 9pt, fill: amber-ink)[
-        Subtotal parcial de ejercicios valorados: *#data.assessment.subtotal.puntos / #data.assessment.subtotal.puntajeMaximo pts*
-      ]
-      #if exam-scale == none [
-        #linebreak()
-        #text(size: 9pt)[La escala del examen está pendiente.]
-      ] else if data.assessment.items.all(item => item.puntos != none) and data.assessment.subtotal.puntajeMaximo != exam-scale [
-        #linebreak()
-        #text(size: 9pt)[La suma de máximos por ítem difiere de la escala del examen.]
-      ]
+    ]
+    #text(size: 9pt, fill: amber-ink)[Calificación pendiente de revisión docente.]
+    #if items.any(pending) [
+      #linebreak()
+      #text(size: 9pt)[Los ejercicios que requieren revisión aportan cero puntos de forma provisional.]
+    ]
+    #if exam-scale == none [
+      #linebreak()
+      #text(size: 9pt)[La escala del examen está pendiente.]
+    ] else if subtotal != none and items.all(item => item.puntos != none) and subtotal.puntajeMaximo != exam-scale [
+      #linebreak()
+      #text(size: 9pt)[La suma de máximos por ítem difiere de la escala del examen.]
     ]
     #if exam-scale != none and data.assessment != none and data.assessment.items.any(item => item.puntajeMaximo == none) [
       #v(2pt)
@@ -283,7 +289,7 @@
   #v(4pt)
   #let fmt-pts(value) = if value == none [Pendiente] else [#value]
   #table(
-    columns: (2fr, 1.2fr, 0.9fr, 0.9fr),
+    columns: (1.55fr, 1.6fr, 1.05fr, 0.9fr),
     align: (left + horizon, center + horizon, right + horizon, right + horizon),
     inset: (x: 8pt, y: 6pt),
     stroke: 0.5pt + border-subtle,
@@ -298,7 +304,7 @@
     ..data.assessment.items.map(item => (
       text(weight: "semibold")[#item.ejercicio],
       status-pill(item.estado),
-      text(weight: "bold")[#if item.puntajeMaximo == none [—] else { fmt-pts(item.puntos) }],
+      text(weight: "bold")[#if item.puntajeMaximo == none [—] else if item.estado == "PENDIENTE" and item.puntos == none [0 provisional] else { fmt-pts(item.puntos) }],
       text(fill: muted)[#if item.puntajeMaximo == none [Sin ponderar] else { fmt-pts(item.puntajeMaximo) }],
     )).flatten(),
   )
@@ -330,6 +336,8 @@
         [
           #if ex.points != none and ex.maximum != none [
             #text(weight: "bold", fill: m.ink)[#ex.points / #ex.maximum pts]
+          ] else if ex.status == "PENDIENTE" and ex.maximum != none [
+            #text(size: 9pt, weight: "bold", fill: m.ink)[0/#ex.maximum pts · Provisional]
           ] else if ex.maximum != none [
             #text(size: 9pt, fill: muted)[Máx. #ex.maximum pts]
           ]

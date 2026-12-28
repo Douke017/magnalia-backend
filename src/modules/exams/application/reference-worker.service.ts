@@ -1,3 +1,8 @@
+import { SafeLogger } from '../../../common/logging/safe-logger.js';
+import {
+  processingFailure,
+  ModelProviderError,
+} from '../../../common/processing-failure.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
@@ -35,10 +40,7 @@ export type ProcessReferenceJobResult =
       readonly jobId: string;
       readonly examId: string;
       readonly finalStatus:
-        | 'LISTA'
-        | 'REQUIERE_REVISION'
-        | 'FALLIDA'
-        | 'DESCARTADO';
+        'LISTA' | 'REQUIERE_REVISION' | 'FALLIDA' | 'DESCARTADO';
     };
 
 @Injectable()
@@ -97,6 +99,7 @@ export class ReferenceWorkerService {
     const createdSolutionObjectIds: string[] = [];
 
     try {
+      await this.repository.requireCurrentTerm({ examId: claimed.examId });
       const bytes = await this.objectStorage.getObjectBytes(claimed.storageKey);
 
       const solved = await this.solver.solveStatement({
@@ -135,8 +138,10 @@ export class ReferenceWorkerService {
 
       const nowIso = new Date().toISOString();
       const pendingObjects: RegisterPendingObjectInput[] = [];
-      const uploads: Array<{ readonly key: string; readonly markdown: string }> =
-        [];
+      const uploads: Array<{
+        readonly key: string;
+        readonly markdown: string;
+      }> = [];
       const preparedExercises: PreparedSolvedExerciseRecord[] = [];
       const seenKeys = new Set<string>();
 
@@ -256,23 +261,31 @@ export class ReferenceWorkerService {
         };
       }
 
-      const temporaryMessage =
+      const failure =
         error instanceof ObjectStorageUnavailableError ||
         error instanceof ObjectNotFoundError
-          ? 'No fue posible almacenar o leer objetos privados de la referencia.'
-          : error instanceof ReferenceProviderUnavailableError
-            ? sanitizeIssueMessage(
-                error.message,
-                'El proveedor de referencia no esta disponible temporalmente.',
-              )
-            : 'Ocurrio un fallo temporal al generar la solucion de referencia.';
+          ? {
+              codigo: 'DEPENDENCIA_TEMPORAL' as const,
+              mensaje:
+                'No fue posible almacenar o leer los archivos de la referencia.',
+            }
+          : processingFailure(
+              error instanceof ReferenceProviderUnavailableError
+                ? new ModelProviderError(error)
+                : error,
+            );
 
+      SafeLogger.warn({
+        operation: 'worker.reference',
+        event: 'processing_failed',
+        reason: 'RESOLVER_REFERENCIA',
+        code: failure.codigo,
+      });
       const applied = await this.repository.markReferenceJobFailed({
         jobId: claimed.jobId,
         leaseToken: claimed.leaseToken,
         examId: claimed.examId,
-        codigo: 'DEPENDENCIA_TEMPORAL',
-        mensaje: temporaryMessage,
+        ...failure,
         attempts: claimed.attempts,
         maxAttempts: claimed.maxAttempts,
         nowIso: new Date().toISOString(),

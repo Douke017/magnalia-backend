@@ -25,12 +25,14 @@ import {
   BookletExamCycleClosedError,
   BookletFileTooLargeError,
   BookletIdempotencyKeyReusedError,
+  type ReadingCorrection,
   type BookletDetail,
   type BookletSummary,
   BookletDependencyUnavailableError,
   type PageDownload,
   type ReceiveBookletInput,
   BookletNotFoundError,
+  BookletRemovalConflictError,
   BookletRetryUnavailableError,
   InvalidBookletRequestError,
   InvalidBookletFileTypeError,
@@ -316,6 +318,7 @@ export class BookletsService {
       throw new BookletNotFoundError();
     }
 
+    await this.repository.requireCurrentTerm({ examId });
     const bookletId = randomUUID();
     const jobId = randomUUID();
     const recordNowMs = Date.now();
@@ -423,10 +426,21 @@ export class BookletsService {
     if (confirmed.result === 'CLAVE_REUTILIZADA') {
       throw new BookletIdempotencyKeyReusedError();
     }
+    if (confirmed.result === 'REVISION_PROTEGIDA') {
+      throw new BookletRemovalConflictError();
+    }
     if (confirmed.result === 'CICLO_CERRADO') {
       throw new BookletExamCycleClosedError();
     }
     throw new BookletNotFoundError();
+  }
+
+  removeBooklet(teacherId: string, sectionId: string, examId: string, bookletId: string, updatedAt: string): Promise<void> {
+    return this.repository.removeBooklet(teacherId,sectionId,examId,bookletId,updatedAt);
+  }
+
+  correctReading(teacherId:string,sectionId:string,examId:string,bookletId:string,change:ReadingCorrection) {
+    return this.repository.correctReading(teacherId,sectionId,examId,bookletId,change);
   }
 
   async retryBooklet(

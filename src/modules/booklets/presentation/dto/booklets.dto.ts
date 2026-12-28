@@ -68,6 +68,13 @@ export class ReceivedPageDto {
 
 @ApiSchema({ name: 'PasoTranscrito' })
 export class TranscribedStepDto {
+  @ApiPropertyOptional({type:'string',format:'uuid',description:'Presente solo si se admite corrección docente.'})
+  pasoId?: string;
+  @ApiPropertyOptional({type:'string',format:'uuid',nullable:true})
+  ejercicioId?: string|null;
+  @ApiPropertyOptional({type:'boolean'})
+  corregido?: boolean;
+
   @ApiProperty({
     type: 'string',
     minLength: 1,
@@ -137,6 +144,9 @@ export class Phase1ObservationDto {
 
 @ApiSchema({ name: 'CuadernilloFase1' })
 export class Phase1BookletDto {
+  @ApiPropertyOptional({type: Boolean, description: 'Disponible al listar. Se vuelve a comprobar al eliminar.'})
+  puedeEliminar?: boolean;
+
   @ApiProperty({
     type: 'string',
     format: 'uuid',
@@ -170,6 +180,9 @@ export class Phase1BookletDto {
 
 @ApiSchema({ name: 'DetalleCuadernilloFase1' })
 export class Phase1BookletDetailDto extends Phase1BookletDto {
+  @ApiPropertyOptional({type:Boolean, description:'Permite revisar un ejercicio aun si no hay pasos transcritos.'})
+  puedeCorregir?: boolean;
+
   @ApiProperty({ type: 'boolean' })
   hojasCompletas: boolean;
 
@@ -194,6 +207,7 @@ export class Phase1BookletDetailDto extends Phase1BookletDto {
             resultadoEsperado: { type: 'string', nullable: true },
             resultadoLeido: { type: 'string', nullable: true },
             puntajeMaximo: { type: 'number', nullable: true },
+            revisadoPorDocente: {type:'boolean'},
             puntos: { type: 'number', nullable: true },
             evidencia: {
               type: 'object', nullable: true, required: ['pagina', 'paso'],
