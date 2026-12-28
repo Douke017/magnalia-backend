@@ -1,7 +1,7 @@
 import { parentExerciseKeys } from '../../exams/domain/reference-exercises.js';
 import type { ReferenceEntry } from '../../exams/application/types/exams.types.js';
 import { assessBookletResults as assess } from '../domain/result-assessment.js';
-import type { ModelItemVerdict } from './ports/booklet-pipeline.port.js';
+import type { ModelItemVerdict } from './ports/verification.port.js';
 
 type AssessmentInput = Omit<Parameters<typeof assess>[0], 'reference' | 'verdicts'> & {
   readonly reference: readonly ReferenceEntry[];

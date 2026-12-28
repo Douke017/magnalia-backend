@@ -56,6 +56,9 @@ jobs:
       - name: Build and verify OpenAPI contract
         run: npm run openapi:check
 
+      - name: Verify packaged instructions and local A/B isolation
+        run: npm run harness:check
+
       - name: Run unit and PostgreSQL integration tests
         env:
           TEST_POSTGRES_URL: postgresql://magnalia_ci:magnalia_ci@127.0.0.1:5432/magnalia_ci

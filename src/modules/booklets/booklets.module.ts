@@ -14,8 +14,8 @@ import {
   BookletPipelinePostgresRepository,
   CONFIRM_BOOKLET_REPORT_OBJECT,
 } from './infrastructure/booklet-pipeline.postgres.repository.js';
-import { GeminiBookletEvaluatorAdapter } from './infrastructure/gemini-booklet-evaluator.adapter.js';
-import { GeminiTranscriberAdapter } from './infrastructure/gemini-transcriber.adapter.js';
+import { GeminiBookletEvaluatorAdapter } from '../verification-harness/infrastructure/gemini-booklet-evaluator.adapter.js';
+import { GeminiTranscriberAdapter } from '../verification-harness/infrastructure/gemini-transcriber.adapter.js';
 import { BookletsService } from './application/booklets.service.js';
 import { BookletsWorkerService } from './application/booklets-worker.service.js';
 import { BOOKLET_STAGE_EXECUTOR_PORT } from './application/ports/booklet-stage-executor.port.js';

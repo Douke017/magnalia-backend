@@ -3,9 +3,9 @@ import type {
   ReferenceEntry,
   ResultCriterion,
 } from '../../exams/application/types/exams.types.js';
-import type { ModelItemVerdict } from './ports/booklet-pipeline.port.js';
+import type { ModelItemVerdict } from './ports/verification.port.js';
 import { assessBookletResults } from './result-assessment.js';
-import type { TranscribedStep } from './types/booklets.types.js';
+import type { TranscribedStep } from '../domain/booklet-evaluation.types.js';
 
 function entry(
   ejercicio: string,
@@ -204,6 +204,21 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
       reference: [entry('3a', criterion)],
     });
   }
+
+  it('scores a lone letter only with a unique reference and a single legible anchor', () => {
+    const localStep = { ...answer, ejercicio: 'a' };
+    const localVerdict = { ...verdict, evidencia: { pagina: 1, paso: 1, ejercicio: 'a' } };
+    expect(score([localStep], [localVerdict]).total).toBe(2);
+    expect(score([localStep, answer], [localVerdict]).total).toBeNull();
+    expect(score([{ ...localStep, lectura: 'DUDOSA', latex: null }], [localVerdict]).total).toBeNull();
+    const { assessment } = assessBookletResults({
+      ...baseInput,
+      reference: [entry('3a', criterion), entry('4a', criterion)],
+      transcription: [localStep],
+      verdicts: [localVerdict],
+    });
+    expect(assessment.items[0]?.estado).toBe('PENDIENTE');
+  });
 
   it('only accepts unique cited evidence for the assessed exercise', () => {
     expect(score([answer]).total).toBe(2);

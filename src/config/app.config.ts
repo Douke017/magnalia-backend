@@ -33,7 +33,10 @@ export interface AppConfig {
   s3PutTimeoutMs: number;
   geminiApiKey?: string;
   referenceSolverModel: string;
+  geminiComparatorModel: string;
+  geminiComparatorThinkingLevel?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
   geminiTranscriptionModel: string;
+  geminiTranscriptionThinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   typstBin: string;
   referenceMaxAttempts: number;
   transcriptionConcurrency: number;
@@ -377,9 +380,35 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
   const referenceSolverModel =
     readTrimmedString(env, 'REFERENCE_SOLVER_MODEL') ??
     DEFAULT_CONFIG_VALUES.REFERENCE_SOLVER_MODEL;
+  const geminiComparatorModel =
+    readTrimmedString(env, 'GEMINI_COMPARATOR_MODEL') ?? referenceSolverModel;
+  const geminiComparatorThinkingLevel =
+    readTrimmedString(env, 'GEMINI_COMPARATOR_THINKING_LEVEL')?.toLowerCase() ??
+    (geminiComparatorModel === 'gemini-helium' ? 'high' : undefined);
+  if (geminiComparatorThinkingLevel !== undefined &&
+      geminiComparatorThinkingLevel !== 'minimal' && geminiComparatorThinkingLevel !== 'low' &&
+      geminiComparatorThinkingLevel !== 'medium' && geminiComparatorThinkingLevel !== 'high' &&
+      geminiComparatorThinkingLevel !== 'xhigh') {
+    throw new Error('GEMINI_COMPARATOR_THINKING_LEVEL debe ser minimal, low, medium, high o xhigh.');
+  }
   const geminiTranscriptionModel =
     readTrimmedString(env, 'GEMINI_TRANSCRIPTION_MODEL') ??
     referenceSolverModel;
+  const geminiTranscriptionThinkingLevel = readTrimmedString(
+    env,
+    'GEMINI_TRANSCRIPTION_THINKING_LEVEL',
+  )?.toLowerCase();
+  if (
+    geminiTranscriptionThinkingLevel !== undefined &&
+    geminiTranscriptionThinkingLevel !== 'minimal' &&
+    geminiTranscriptionThinkingLevel !== 'low' &&
+    geminiTranscriptionThinkingLevel !== 'medium' &&
+    geminiTranscriptionThinkingLevel !== 'high'
+  ) {
+    throw new Error(
+      'GEMINI_TRANSCRIPTION_THINKING_LEVEL debe ser minimal, low, medium o high.',
+    );
+  }
   const typstBin =
     readTrimmedString(env, 'TYPST_BIN') ?? DEFAULT_CONFIG_VALUES.TYPST_BIN;
 
@@ -452,7 +481,10 @@ export function validateAppEnv(env: Record<string, unknown>): AppConfig {
     s3PutTimeoutMs,
     geminiApiKey,
     referenceSolverModel,
+    geminiComparatorModel,
+    geminiComparatorThinkingLevel,
     geminiTranscriptionModel,
+    geminiTranscriptionThinkingLevel,
     typstBin,
     referenceMaxAttempts,
     workerLeaseSeconds,

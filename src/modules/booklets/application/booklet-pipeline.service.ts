@@ -1,3 +1,7 @@
+import {
+  type BookletTranscriber,
+  type BookletComparator,
+} from '../../verification-harness/application/ports/verification.port.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ArtifactCache } from '../../../storage/artifact-cache.js';
@@ -10,19 +14,16 @@ import {
   REPORT_PDF_GENERATOR_PORT,
   type ReportPdfGeneratorPort,
 } from '../../reports/application/ports/report-pdf-generator.port.js';
-import { orderTranscribedStepsForHarness } from '../domain/harness-step-ordering.js';
-import type { TranscribedStep } from './types/booklets.types.js';
-import { compareBookletResults } from './compare-booklet-results.js';
-import { validatePage } from './pipeline-validation.js';
+import { prepareComparisonSteps } from '../../verification-harness/domain/harness-step-ordering.js';
+import { compareBookletResults } from '../../verification-harness/application/compare-booklet-results.js';
+import { validatePage } from '../../verification-harness/application/pipeline-validation.js';
 import {
   BOOKLET_COMPARATOR,
   BOOKLET_PIPELINE_REPOSITORY,
   BOOKLET_REPORT_STORAGE,
   BOOKLET_TRANSCRIBER,
-  type BookletComparator,
   type BookletPipelineRepository,
   type BookletReportStorage,
-  type BookletTranscriber,
 } from './ports/booklet-pipeline.port.js';
 import {
   BOOKLETS_REPOSITORY_PORT,
@@ -33,21 +34,6 @@ import {
 type StageResult = 'CONSOLIDADO' | 'DESCARTADO';
 
 const TRANSCRIPTION_RESERVATION_TTL_MS = 120_000;
-
-function toPlainTranscribedSteps(
-  steps: ReturnType<typeof orderTranscribedStepsForHarness>,
-): TranscribedStep[] {
-  return steps.map(
-    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
-      ejercicio,
-      pagina,
-      paso,
-      latex,
-      lectura,
-      ...(marcaCierre !== undefined ? { marcaCierre } : {}),
-    }),
-  );
-}
 
 @Injectable()
 export class BookletPipelineService {
@@ -86,12 +72,7 @@ export class BookletPipelineService {
         if (!rubric) {
           throw new Error('No hay una rúbrica confirmada para la comparación.');
         }
-        const orderedTranscription = toPlainTranscribedSteps(
-          orderTranscribedStepsForHarness(
-            report.transcription,
-            referenceEntries,
-          ),
-        );
+        const orderedTranscription = prepareComparisonSteps(report.transcription, referenceEntries);
         const {
           exam: { maximumScore },
         } = report;

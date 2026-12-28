@@ -3,8 +3,8 @@ import {
   InvalidBookletResultError,
   type ComparisonResult,
   type PageTranscription,
-} from './ports/booklet-pipeline.port.js';
-import type { TranscribedStep } from './types/booklets.types.js';
+} from './ports/verification.port.js';
+import type { TranscribedStep } from '../domain/booklet-evaluation.types.js';
 
 export {
   UNCERTAIN_READING_MESSAGE,

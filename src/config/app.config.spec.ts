@@ -16,6 +16,38 @@ describe('validateAppEnv', () => {
     S3_SECRET_ACCESS_KEY: 'minio-secret-test',
   };
 
+  it('selects the comparator independently while preserving reference fallback', () => {
+    const env = { ...baseValidEnv, REFERENCE_SOLVER_MODEL: 'gemini-helium' };
+    expect(validateAppEnv(env)).toMatchObject({
+      geminiComparatorModel: 'gemini-helium', geminiComparatorThinkingLevel: 'high',
+    });
+    expect(validateAppEnv({ ...env, GEMINI_COMPARATOR_MODEL: 'gemini-3-flash-preview',
+      GEMINI_COMPARATOR_THINKING_LEVEL: ' LOW ' })).toMatchObject({
+      geminiComparatorModel: 'gemini-3-flash-preview', geminiComparatorThinkingLevel: 'low',
+      referenceSolverModel: 'gemini-helium', geminiTranscriptionModel: 'gemini-helium',
+    });
+    expect(() => validateAppEnv({ ...env, GEMINI_COMPARATOR_THINKING_LEVEL: 'off' }))
+      .toThrow(/GEMINI_COMPARATOR_THINKING_LEVEL/);
+  });
+
+  it('keeps transcription reasoning independent from the reference solver', () => {
+    expect(validateAppEnv(baseValidEnv).geminiTranscriptionThinkingLevel).toBeUndefined();
+    const env = {
+      ...baseValidEnv,
+      REFERENCE_SOLVER_MODEL: 'gemini-helium',
+      GEMINI_TRANSCRIPTION_MODEL: 'gemini-3-flash-preview',
+      GEMINI_TRANSCRIPTION_THINKING_LEVEL: ' MINIMAL ',
+    };
+    expect(validateAppEnv(env)).toMatchObject({
+      referenceSolverModel: 'gemini-helium',
+      geminiTranscriptionModel: 'gemini-3-flash-preview',
+      geminiTranscriptionThinkingLevel: 'minimal',
+    });
+    expect(() =>
+      validateAppEnv({ ...env, GEMINI_TRANSCRIPTION_THINKING_LEVEL: 'disabled' }),
+    ).toThrow(/GEMINI_TRANSCRIPTION_THINKING_LEVEL/);
+  });
+
   it('limits concurrent page calls per booklet', () => {
     expect(validateAppEnv(baseValidEnv).transcriptionConcurrency).toBe(2);
     for (const value of ['1', '3']) {

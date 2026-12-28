@@ -3,7 +3,7 @@ import {
   type BookletComparator,
   type ComparisonInput,
   type ScoredComparisonResult,
-} from './ports/booklet-pipeline.port.js';
+} from './ports/verification.port.js';
 import { uncertainReadingObservations, validateComparison } from './pipeline-validation.js';
 import { assessBookletResults } from './result-assessment.js';
 

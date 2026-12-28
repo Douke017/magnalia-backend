@@ -24,20 +24,19 @@ const worker = spawn(process.execPath, ['dist/worker.main.js'], {
 });
 
 let shuttingDown = false;
-let firstFailureCode = null;
+let firstFailureCode: number | null = null;
 let apiExited = false;
 let workerExited = false;
 
-function recordExitCode(code, signal) {
-  const normalized =
-    typeof code === 'number' ? code : signal ? 1 : 0;
+function recordExitCode(code: number | null, signal: NodeJS.Signals | null) {
+  const normalized = typeof code === 'number' ? code : signal ? 1 : 0;
   if (normalized !== 0 && firstFailureCode === null) {
     firstFailureCode = normalized;
   }
   return normalized;
 }
 
-function shutdown(signal, exitCode) {
+function shutdown(signal: NodeJS.Signals, exitCode: number) {
   if (exitCode !== 0 && firstFailureCode === null) {
     firstFailureCode = exitCode;
   }
@@ -45,7 +44,7 @@ function shutdown(signal, exitCode) {
   shuttingDown = true;
   if (!apiExited && !api.killed) api.kill(signal);
   if (!workerExited && !worker.killed) worker.kill(signal);
-  setTimeout(() => process.exit(firstFailureCode ?? exitCode ?? 0), 5000).unref();
+  setTimeout(() => process.exit(firstFailureCode ?? exitCode), 5000).unref();
 }
 
 function maybeFinalize() {

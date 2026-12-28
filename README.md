@@ -7,8 +7,12 @@ API REST y trabajador asíncrono en NestJS, PostgreSQL, S3/MinIO y Typst para la
 - **API HTTP (`dist/main.js`):** autenticación Google OpenID Connect, gestión de paralelos, elementos de competencia, nómina CSV/XLSX, exámenes, referencias versionadas, seguimiento por SSE, recepción de cuadernillos y descarga privada de informes PDF (`GET /api/health` para healthchecks).
 - **Trabajador asíncrono (`dist/worker.main.js`):** resolución de referencia, transcripción de páginas manuscritas vía Gemini API, evaluación de resultados por modelo sobre contexto cerrado con validación determinista de integridad y compilación PDF con Typst `0.15.1`.
 - **Almacenamiento privado (`S3ObjectStorageAdapter`):** compatible con Amazon S3 y MinIO.
-- **Contrato OpenAPI `0.6.1`** publicado en `contracts/openapi.json` con 25 operaciones.
+- [Contrato OpenAPI](contracts/openapi.json) generado desde Nest y verificado con `npm run openapi:check`.
 - **Acceso institucional.** Los docentes operan la aplicación. Los estudiantes se registran en las nóminas y reciben informes a través del docente.
+
+## Arnés de verificación
+
+El [módulo del backend](src/modules/verification-harness/README.md) contiene los contextos de lectura y comparación, la verificación de evidencia y el cálculo de puntos. La guía de construcción es local y opcional. Si existe `verification-harness-guide/`, `npm run harness:check` también comprueba sus enlaces.
 
 ## Requisitos
 
@@ -79,7 +83,7 @@ La API y el worker serializan transacciones críticas de escritura mediante `pg_
 ## Despliegue en nube (Heroku / Azure / Docker)
 
 - Base de datos administrada PostgreSQL 16 (`DATABASE_URL` con TLS automático en hosts remotos, o `sslmode=verify-full` en Azure Database for PostgreSQL Flexible Server).
-- El contenedor ejecuta `node scripts/start-combined.mjs` (o `dist/main.js` + `dist/worker.main.js` como procesos separados), aplicando migraciones antes de aceptar tráfico.
+- El contenedor ejecuta `node dist/start-combined.js` (o `dist/main.js` + `dist/worker.main.js` como procesos separados), aplicando migraciones antes de aceptar tráfico.
 - Mantener el almacenamiento S3 privado que usa `S3ObjectStorageAdapter`. Verificar el acceso HTTPS, el callback Google y el flujo autenticado completo desde el origen público de la PWA antes de habilitar el uso institucional.
 
 ## Retención académica

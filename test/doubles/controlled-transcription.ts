@@ -2,7 +2,7 @@ import type {
   PageStep,
   PageTranscription,
   BookletTranscriber,
-} from '../../src/modules/booklets/application/ports/booklet-pipeline.port.js';
+} from '../../src/modules/verification-harness/application/ports/verification.port.js';
 
 export class ControlledTranscription implements BookletTranscriber {
   readonly calls: Parameters<BookletTranscriber['transcribe']>[0][] =

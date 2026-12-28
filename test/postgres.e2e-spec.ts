@@ -13,6 +13,9 @@ import { DatabaseService } from '../src/database/database.service.js';
 import { migratePostgres } from '../src/database/postgres-migrator.js';
 import { openPostgresPool } from '../src/database/sql-connection.js';
 import { IDENTITY_PROVIDER_PORT } from '../src/modules/auth/application/ports/identity-provider.port.js';
+import { ArtifactCache } from '../src/storage/artifact-cache.js';
+import { serializePageTranscriptionYaml } from '../src/storage/yaml-document.js';
+import { loadOriginalBookletTranscription } from '../src/modules/booklets/infrastructure/booklet-records.helpers.js';
 import { BookletsWorkerService } from '../src/modules/booklets/application/booklets-worker.service.js';
 import {
   BOOKLET_COMPARATOR,
@@ -1421,6 +1424,26 @@ describe.runIf(Boolean(postgresUrl))(
             )
             .get(edit.lectura.pasoId),
         ).toEqual({ latex_leido: 'x=2', latex_corregido_docente: 'x=3' });
+
+        // A replay uses the original object, even after development rows exist.
+        const original = await loadOriginalBookletTranscription(
+          sql, new ArtifactCache(objectStorage), bookletId, 'complete',
+        );
+        expect(original[0]).toMatchObject({ latex: 'x=2', marcaCierre: 'RESPUESTA' });
+        const replay = (pageNumber: number) => loadOriginalBookletTranscription(
+          sql, {
+            getTextBySha256: async () => serializePageTranscriptionYaml({
+              model: 'reader', pageNumber, steps: [
+                { ejercicio: '1', lectura: 'LEGIBLE', latex: 'x=2', marcaCierre: 'INCONCLUSO' },
+              ],
+            }),
+          }, bookletId, 'complete',
+        );
+        expect((await replay(1))[0].marcaCierre).toBe('INCONCLUSO');
+        await expect(replay(2)).rejects.toThrow('incomplete');
+        await expect(loadOriginalBookletTranscription(
+          sql, new ArtifactCache(objectStorage), randomUUID(), 'complete',
+        )).rejects.toThrow('incomplete');
         await agent.get(path + '/informe').expect(200);
         await agent.post(route).send(edit).expect(409);
         expect([transcriber.calls.length, comparison.calls.length]).toEqual(

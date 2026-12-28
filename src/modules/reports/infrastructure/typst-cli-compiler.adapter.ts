@@ -64,6 +64,12 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
   const continuations = new Map<string, string>();
   const anchor = ({ pagina, paso }: { pagina: number; paso: number }) => [pagina, paso].join(':');
   const assessmentItems = input.assessment?.items ?? [];
+  // Unassigned rows keep the handwritten label for lookup. It is not an exercise ID.
+  const location = (label: string, source: { pagina: number; paso: number }) =>
+    JSON.stringify([label, source.pagina, source.paso]);
+  const unassigned = new Set(input.transcription
+    .filter(step => step.continuityReviewFor || (step.pasoId && step.ejercicioId === null))
+    .map(step => location(step.ejercicio, step)));
 
   for (const item of assessmentItems) {
     const evidence = item.evidencia;
@@ -96,18 +102,23 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
     const previous = unlabelled.at(-1);
     if (previous && (step.pagina !== previous.pagina || step.paso !== previous.paso + 1 ||
       previous.marcaCierre === 'LIMITE_VISIBLE')) assignContinuation();
-    if (exerciseIdentity(step.ejercicio).key === 'sin identificar') unlabelled.push(step);
+    if (exerciseIdentity(step.ejercicio).key === 'sin identificar' &&
+        !unassigned.has(location(step.ejercicio, step))) unlabelled.push(step);
     else assignContinuation();
   }
   assignContinuation();
 
   const ensureCard = (rawLabel: string, source?: { pagina: number; paso: number }): ReportExerciseCard => {
     const labelKey = exerciseKeyInReference(rawLabel, referenceKeys);
-    const key = (source && labelKey === 'sin identificar' ? continuations.get(anchor(source)) : null) ?? labelKey;
+    const needsReview = source && unassigned.has(location(rawLabel, source));
+    const key = needsReview ? JSON.stringify(['review', source.pagina, rawLabel]) :
+      (source && labelKey === 'sin identificar' ? continuations.get(anchor(source)) : null) ?? labelKey;
     const existing = byKey.get(key);
     if (existing) return existing;
     const card: ReportExerciseCard = {
-      label: formatExerciseLabel(referenceKeys.includes(key) ? key : rawLabel),
+      label: needsReview
+        ? 'Por revisar · Hoja ' + source.pagina + ' · ' + rawLabel
+        : formatExerciseLabel(referenceKeys.includes(key) ? key : rawLabel),
       status: null,
       points: null,
       maximum: null,

@@ -98,6 +98,20 @@ export function assessBookletResults(input: {
       }
 
       const verdict = verdictById.get(entry.ejercicioId);
+      const uncertainBlock = input.transcription.find(
+        step => step.continuityReviewFor === entry.claveEjercicio,
+      );
+      const cited = verdict?.evidencia ? findEvidence(verdict.evidencia) : undefined;
+      // A real review pointer is useful even when a citation cannot authorize points.
+      if (uncertainBlock || cited?.continuityReviewFor) {
+        const target = cited?.continuityReviewFor ? cited : uncertainBlock!;
+        const reason = verdict?.estado === 'PENDIENTE' && !conflicts.has(entry.ejercicioId)
+          ? sanitizeText(verdict.motivo, '')
+          : '';
+        return buildPendingItem(entry,
+          reason || 'Revisa el inicio de la hoja ' + target.pagina + '. La numeración se repite y no permite atribuir el desarrollo con certeza.',
+          stepAnchor(target));
+      }
       if (conflicts.has(entry.ejercicioId)) {
         return buildPendingItem(entry, 'La evaluación devolvió veredictos incompatibles para el mismo ítem.');
       }
@@ -157,6 +171,7 @@ export function assessBookletResults(input: {
 
       const laterSameItemSteps = input.transcription
         .filter((step) =>
+          !step.continuityReviewFor &&
           exerciseKey(step.ejercicio) === entryKey &&
           (step.pagina > citedStep.pagina || (step.pagina === citedStep.pagina && step.paso > citedStep.paso)),
         )

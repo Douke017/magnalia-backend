@@ -168,6 +168,27 @@ describe('Typst CLI compiler', () => {
   });
 
   const pdfToText = process.env['TEST_PDFTOTEXT_BIN'];
+  it.runIf(Boolean(typst && pdfToText))('prints logical conjunction and the arrows for one-sided limits', async () => {
+    const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
+    const expressions = [
+      String.raw`u\neq 0 \wedge v\neq 0`,
+      String.raw`\nearrow \lim_{x\to 1^-} f(x)`,
+      String.raw`\searrow \lim_{x\to 1^+} f(x)`,
+    ];
+    const output = await compiler.generate({
+      ...input,
+      issues: [],
+      transcription: expressions.map((latex, index) => ({
+        ejercicio: '1', pagina: 1, paso: index + 1, latex, lectura: 'LEGIBLE' as const,
+      })),
+    });
+    const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
+      input: output.pdfBytes, encoding: 'utf8',
+    });
+    expect(text).not.toContain('Fórmula pendiente');
+    for (const symbol of ['∧', '↗', '↘']) expect(text).toContain(symbol);
+  });
+
   it.runIf(Boolean(typst && pdfToText))('uses the full scale for provisional points and keeps unresolved answers under review', async () => {
     const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
     const items = [
@@ -253,4 +274,22 @@ describe('Typst CLI compiler', () => {
       expect(await readdir(tempRoot)).toEqual([]);
     },
   );
+});
+
+it('keeps unassigned steps and their observations out of a numbered exercise in the PDF', () => {
+  const cards = buildExerciseCards({
+    ...input,
+    assessment: null,
+    transcription: [
+      { pasoId:'a', ejercicioId:'two', ejercicio:'2', pagina:1, paso:1, latex:'x', lectura:'LEGIBLE' },
+      { pasoId:'b', ejercicioId:null, ejercicio:'2', pagina:3, paso:2, latex:'y', lectura:'LEGIBLE' },
+    ],
+    observations: [
+      { ejercicio:'2', pagina:3, paso:2, categoria:'PROCEDIMIENTO_POR_REVISAR', detalle:'Revisar.' },
+    ],
+  });
+  expect(cards).toMatchObject([
+    { label:'Ejercicio 2', observations:[], procedure:[{ pagina:1 }] },
+    { label:'Por revisar · Hoja 3 · 2', observations:[{ pagina:3 }], procedure:[{ pagina:3 }] },
+  ]);
 });

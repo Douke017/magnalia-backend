@@ -8,7 +8,7 @@ import type {
   Phase1Observation,
   ResultAssessment,
   TranscribedStep,
-} from '../../domain/booklet-evaluation.types.js';
+} from '../../../verification-harness/domain/booklet-evaluation.types.js';
 
 export {
   RESULT_ASSESSMENT_STATUSES,
@@ -17,7 +17,7 @@ export {
   type ResultAssessment,
   type ResultAssessmentItem,
   type TranscribedStep,
-} from '../../domain/booklet-evaluation.types.js';
+} from '../../../verification-harness/domain/booklet-evaluation.types.js';
 
 export const BOOKLET_IDEMPOTENCY_OPERATION = 'RECIBIR_CUADERNILLO';
 export const PROCESS_BOOKLET_JOB_TYPE = 'PROCESAR_CUADERNILLO';

@@ -1,3 +1,7 @@
+import {
+  type PageTranscription,
+  type ScoredComparisonResult,
+} from '../../verification-harness/application/ports/verification.port.js';
 import { requireProcessingTerm } from '../../../database/processing-term.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../../database/database.service.js';
@@ -7,12 +11,10 @@ import type { ReferenceEntry } from '../../exams/application/types/exams.types.j
 import {
   UNCERTAIN_READING_MESSAGE,
   uncertainReadingIssue,
-} from '../application/pipeline-validation.js';
+} from '../../verification-harness/application/pipeline-validation.js';
 import type {
   BookletPipelineRepository,
-  PageTranscription,
   PageTranscriptionArtifactReservation,
-  ScoredComparisonResult,
 } from '../application/ports/booklet-pipeline.port.js';
 import type { ClaimedBookletJob } from '../application/ports/booklets-repository.port.js';
 import {

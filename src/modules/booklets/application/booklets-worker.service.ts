@@ -10,7 +10,7 @@ import {
 } from '../../../storage/object-storage.port.js';
 import { ReportCompilationError } from '../../reports/application/ports/report-pdf-generator.port.js';
 import { BookletPipelineService } from './booklet-pipeline.service.js';
-import { InvalidBookletResultError } from './ports/booklet-pipeline.port.js';
+import { InvalidBookletResultError } from '../../verification-harness/application/ports/verification.port.js';
 import {
   BOOKLET_STAGE_EXECUTOR_PORT,
   type BookletStageExecutorPort,

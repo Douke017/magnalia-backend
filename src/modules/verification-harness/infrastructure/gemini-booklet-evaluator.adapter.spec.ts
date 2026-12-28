@@ -1,16 +1,18 @@
+import { ModelProviderError } from '../../../common/processing-failure.js';
 import { describe, it, expect, vi } from 'vitest';
 import type { AppConfig } from '../../../config/app.config.js';
 import { GeminiBookletEvaluatorAdapter } from './gemini-booklet-evaluator.adapter.js';
 
 describe('GeminiBookletEvaluatorAdapter', () => {
-  it('sends only the rubric text and omits absent criteria for the existing fallback', async () => {
+  it('projects only academic fields and omits an empty criterion list', async () => {
     const adapter = new GeminiBookletEvaluatorAdapter({
       geminiApiKey: 'local-test',
-      referenceSolverModel: 'local',
+      geminiComparatorModel: 'local', geminiComparatorThinkingLevel: 'high',
     } as AppConfig);
     const create = vi
       .fn()
       .mockResolvedValue({
+        status: 'completed',
         output_text: JSON.stringify({ veredictos: [], observaciones: [] }),
       });
     Object.assign(adapter, { client: { interactions: { create } } });
@@ -44,7 +46,8 @@ describe('GeminiBookletEvaluatorAdapter', () => {
         id: 'internal',
       },
     ];
-    await adapter.compare({ ...input, rubric });
+    const candidate = { ...input, rubric, student: { email: 'private@example.invalid' } };
+    const current = await adapter.compare(candidate);
     await adapter.compare(input);
     const calls = create.mock.calls as [
       { input: { text: string }[]; system_instruction: string; store: boolean },
@@ -60,7 +63,16 @@ describe('GeminiBookletEvaluatorAdapter', () => {
       { nombre: 'Método', descripcion: 'Justificar el despeje.' },
     ]);
     expect(context[1]).not.toHaveProperty('rubrica');
+    expect(calls[0][0]).toEqual(GeminiBookletEvaluatorAdapter.requestFor(candidate, 'local', 'high'));
+    expect(calls[0][0].input[0].text).not.toContain('private@example.invalid');
+    expect(current).toEqual(GeminiBookletEvaluatorAdapter.parse(
+      JSON.stringify({ veredictos: [], observaciones: [] }), 'local',
+    ));
     expect(calls[0][0].store).toBe(false);
+    expect(calls[0][0]).toHaveProperty('generation_config.thinking_level', 'high');
+    expect(Object.keys(context[0])).toEqual(['rubrica','referencia','hojasCompletas','transcripcionEstudiante']);
+    create.mockResolvedValueOnce({ status: 'incomplete', output_text: '{"veredictos":[],"observaciones":[]}' });
+    await expect(adapter.compare(candidate)).rejects.toBeInstanceOf(ModelProviderError);
     expect(calls[0][0].system_instruction).toContain('Nunca calcules puntos');
   });
 });

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
@@ -189,7 +189,27 @@ function findDomainViolations(domainRoot: string, file: string, dependencies: re
 }
 
 describe('Backend module boundaries checked with the TypeScript AST', () => {
-  it.each(['exams', 'booklets'])('%s/domain imports only its domain and pure shared modules', (module) => {
+  const modules = join(SRC_ROOT, 'modules');
+  const domains = readdirSync(modules).filter((name) => existsSync(join(modules, name, 'domain')));
+  it('keeps verification independent of the worker, persistence and the local trial', () => {
+    expect(domains).toContain('verification-harness');
+    const root = join(modules, 'verification-harness');
+    for (const file of collectTsFiles(root)) {
+      // The local CLI consumes the application. Only the CLI may depend on storage.
+      if (file.startsWith(join(root, 'evaluation') + sep)) continue;
+      const deps = extractDependenciesFromSource(file, readFileSync(file, 'utf8'));
+      for (const { specifier } of deps) {
+        expect(specifier).not.toMatch(/(^|\/)(booklets|storage|database|evaluation|skills)(\/|$)/);
+      }
+      if (file.startsWith(join(root, 'application') + sep)) {
+        expect(findForbiddenDependencies(deps, {
+          forbidSwagger: true, forbidExpress: true, forbidHttpExceptions: true,
+          forbidPresentation: true, forbidInfrastructure: true,
+        })).toEqual([]);
+      }
+    }
+  });
+  it.each(domains)('%s/domain imports only its domain and pure shared modules', (module) => {
     const root = resolve(SRC_ROOT, 'modules', module, 'domain');
     const files = collectTsFiles(root);
     expect(files.length).toBeGreaterThan(0);

@@ -35,8 +35,12 @@ export function exerciseIdentity(exercise: string): {
 
 export function exerciseKeyInReference(label: string, referenceKeys: readonly string[]): string {
   const { key } = exerciseIdentity(label);
-  const localSuffix = /^\(?([a-z])\s*\)(?=$|[\s.:–—-])/u.exec(key)?.[1];
+  if (referenceKeys.includes(key)) return key;
+  const localSuffix =
+    /^([a-z])\.?$/u.exec(key)?.[1] ??
+    /^\(?([a-z])\s*\)(?=$|[\s.:–—-])/u.exec(key)?.[1];
   if (!localSuffix) return key;
+  if (referenceKeys.includes(localSuffix)) return localSuffix;
 
   const candidates = referenceKeys.filter(
     (candidate) => /^\d+(?:\.\d+)*[a-z]$/u.test(candidate) && candidate.endsWith(localSuffix),

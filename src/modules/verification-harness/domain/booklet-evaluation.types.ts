@@ -4,7 +4,12 @@ import type {
   StepReading,
 } from '../../../common/constants/app.constants.js';
 
+export const STEP_CLOSING_MARKS = ['RESPUESTA', 'INCONCLUSO', 'LIMITE_VISIBLE'] as const;
+export const CONTINUITY_REVIEW = 'POR_REVISAR' as const;
+
 export interface TranscribedStep {
+  /** Internal page-break conflict, never an assignment. */
+  readonly continuityReviewFor?: string;
   readonly pasoId?: string;
   readonly ejercicioId?: string | null;
   readonly corregido?: boolean;
@@ -13,7 +18,7 @@ export interface TranscribedStep {
   readonly paso: number;
   readonly latex: string | null;
   readonly lectura: StepReading;
-  readonly marcaCierre?: 'RESPUESTA' | 'INCONCLUSO' | 'LIMITE_VISIBLE';
+  readonly marcaCierre?: (typeof STEP_CLOSING_MARKS)[number];
 }
 
 export interface Phase1Observation {

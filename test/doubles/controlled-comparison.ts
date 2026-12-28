@@ -4,7 +4,7 @@ import type {
   ComparisonInput,
   ComparisonResult,
   ModelItemVerdict,
-} from '../../src/modules/booklets/application/ports/booklet-pipeline.port.js';
+} from '../../src/modules/verification-harness/application/ports/verification.port.js';
 import type { Phase1Observation } from '../../src/modules/booklets/application/types/booklets.types.js';
 
 export type ControlledComparisonHandler = (

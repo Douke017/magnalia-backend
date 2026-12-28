@@ -12,6 +12,9 @@
   },
   "scripts": {
     "build": "nest build",
+    "harness:instructions": "node --import tsx src/modules/verification-harness/evaluation/preview.ts",
+    "harness:check": "node --import tsx --test src/modules/verification-harness/evaluation/variants.test.ts",
+    "harness:compare": "node --env-file=.env --import tsx src/modules/verification-harness/evaluation/comparar.ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -27,7 +30,7 @@
     "openapi:check": "npm run build && node dist/openapi/export-openapi.cli.js --check",
     "lint": "oxlint --type-aware src/ test/",
     "typecheck": "tsc --noEmit",
-    "ci": "npm run lint && npm run typecheck && npm run openapi:check && npm test",
+    "ci": "npm run lint && npm run typecheck && npm run openapi:check && npm run harness:check && npm test",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
@@ -72,6 +75,7 @@
     "prettier": "^3.4.2",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
     "vitest": "^4.1.2"

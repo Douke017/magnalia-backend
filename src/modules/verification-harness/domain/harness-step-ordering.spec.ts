@@ -2,10 +2,48 @@ import { describe, expect, it } from 'vitest';
 import {
   mergeObservationsIntoHarnessSteps,
   orderStepsForHarness,
+  prepareComparisonSteps,
   stepStateToObservationCategory,
 } from './harness-step-ordering.js';
 
 describe('Harness pre-validation step ordering and cross-page continuity', () => {
+  it('shares only the ordered academic fields with the worker and the A/B comparison', () => {
+    const step = {
+      ejercicio: 'b', lectura: 'LEGIBLE' as const, latex: ' x ', paso: 9,
+      pasoId: 'internal', ejercicioId: 'internal', corregido: true,
+    };
+    const input = [
+      { ...step, pagina: 2, marcaCierre: 'RESPUESTA' as const },
+      { ...step, pagina: 1 },
+    ];
+    const reference = [{ ejercicioId: 'internal', claveEjercicio: '3b', clavePadre: '3' }];
+    const expected = [
+      { ejercicio: 'b', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x' },
+      { ejercicio: 'b', pagina: 2, paso: 2, lectura: 'LEGIBLE', latex: 'x', marcaCierre: 'RESPUESTA' },
+    ];
+    expect(prepareComparisonSteps(input, reference)).toStrictEqual(expected);
+    expect(prepareComparisonSteps(input, reference)).toStrictEqual(expected);
+    expect(input[0]).toMatchObject({ pagina: 2, paso: 9, latex: ' x ' });
+  });
+
+  it.each([
+    ['b', ['3a', '3b', '3c'], '3b'],
+    ['Inciso C', ['3b', '3c'], '3c'],
+    ['b.', ['3b'], '3b'],
+    ['b)', ['3b'], '3b'],
+    ['b', ['b', '3b'], 'b'],
+    ['b', ['3b', '4b'], null],
+    ['b?', ['3b'], null],
+    ['b/c', ['3b', '3c'], null],
+    ['9', ['3a'], null],
+  ] as const)('resolves %s against %j without relabeling the step', (label, keys, expected) => {
+    const [step] = orderStepsForHarness(
+      [{ pageNumber: 2, steps: [{ ejercicio: label, latex: '1', lectura: 'LEGIBLE' }] }],
+      keys.map((key) => ({ ejercicioId: key, claveEjercicio: key, clavePadre: null })),
+    );
+    expect(step).toMatchObject({ ejercicio: label, resolvedExerciseId: expected });
+  });
+
   it('sorts pages deterministically, cleans LaTeX whitespace, and carries exercise continuity across pages', () => {
     const ordered = orderStepsForHarness(
       [

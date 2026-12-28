@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ObjectStoragePort } from '../../../storage/object-storage.port.js';
 import type { ReportPdfGeneratorPort } from '../../reports/application/ports/report-pdf-generator.port.js';
 import { BookletPipelineService } from './booklet-pipeline.service.js';
+import type { BookletComparator, BookletTranscriber } from '../../verification-harness/application/ports/verification.port.js';
 import type {
-  BookletComparator,
   BookletPipelineRepository,
   BookletReportStorage,
-  BookletTranscriber,
 } from './ports/booklet-pipeline.port.js';
 import type {
   BookletsRepositoryPort,

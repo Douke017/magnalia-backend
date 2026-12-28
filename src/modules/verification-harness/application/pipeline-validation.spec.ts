@@ -4,8 +4,8 @@ import {
   validateComparison,
   validatePage,
 } from './pipeline-validation.js';
-import { InvalidBookletResultError } from './ports/booklet-pipeline.port.js';
-import type { Phase1Observation, TranscribedStep } from './types/booklets.types.js';
+import { InvalidBookletResultError } from './ports/verification.port.js';
+import type { Phase1Observation, TranscribedStep } from '../domain/booklet-evaluation.types.js';
 
 describe('booklet pipeline validation', () => {
   it('normalizes readable steps and suppresses text from doubtful steps', () => {

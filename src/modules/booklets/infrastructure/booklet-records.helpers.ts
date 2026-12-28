@@ -27,7 +27,7 @@ import {
   orderTranscribedStepsForHarness,
   type RawHarnessPage,
   stepStateToObservationCategory,
-} from '../domain/harness-step-ordering.js';
+} from '../../verification-harness/domain/harness-step-ordering.js';
 
 export type BookletProcessState =
   | 'EN_COLA'
@@ -86,8 +86,8 @@ interface StoredDevelopmentStepRow {
 
 interface PageTranscriptionObjectRow {
   numero: number;
-  clave_almacenamiento: string;
-  sha256: string;
+  clave_almacenamiento: string | null;
+  sha256: string | null;
 }
 
 interface ExerciseSolutionRow {
@@ -200,6 +200,20 @@ export async function loadBookletStepsAndObservations(
     return { transcription, observations };
   }
 
+  const transcription = await loadOriginalBookletTranscription(
+    db, artifactCache, bookletId, 'available',
+  );
+  return { transcription, observations: [] };
+}
+
+// The live report may be partial. A replay must account for every original
+// page, even when the current report already has corrected development rows.
+export async function loadOriginalBookletTranscription(
+  db: SqlConnection,
+  artifactCache: Pick<ArtifactCache, 'getTextBySha256'>,
+  bookletId: string,
+  mode: 'available' | 'complete',
+): Promise<TranscribedStep[]> {
   const pageObjects = await db
     .prepare<[string], PageTranscriptionObjectRow>(
       `SELECT
@@ -207,7 +221,7 @@ export async function loadBookletStepsAndObservations(
          op.clave_almacenamiento,
          op.sha256
        FROM cuadernillo_pagina cp
-       INNER JOIN objeto_privado op
+       LEFT JOIN objeto_privado op
          ON op.id = cp.transcripcion_objeto_id AND op.estado = 'CONFIRMADO'
        WHERE cp.cuadernillo_id = ?
        ORDER BY cp.numero ASC`,
@@ -215,12 +229,20 @@ export async function loadBookletStepsAndObservations(
     .all(bookletId);
 
   const rawPages: RawHarnessPage[] = [];
-  for (const page of pageObjects) {
+  if (mode === 'complete' && !pageObjects.length) throw new Error('incomplete');
+  for (const [index, page] of pageObjects.entries()) {
+    if (!page.clave_almacenamiento || !page.sha256) {
+      if (mode === 'complete') throw new Error('incomplete');
+      continue;
+    }
     const yamlContent = await artifactCache.getTextBySha256(
       page.clave_almacenamiento,
       page.sha256,
     );
     const parsed = parsePageTranscriptionYaml(yamlContent);
+    if (mode === 'complete' && (page.numero !== index + 1 || parsed.pageNumber !== page.numero)) {
+      throw new Error('incomplete');
+    }
     rawPages.push({
       pageNumber: page.numero,
       steps: parsed.steps.map((step) => ({
@@ -251,7 +273,7 @@ export async function loadBookletStepsAndObservations(
     }),
   );
 
-  return { transcription, observations: [] };
+  return transcription;
 }
 
 export async function loadExamReferenceEntries(

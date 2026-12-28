@@ -100,6 +100,16 @@ export function anchorComparisonObservations(
   }
 
   const observations = uncertainReadingObservations(transcription);
+  const warned = new Set<number>();
+  for (const step of transcription) {
+    if (!step.continuityReviewFor || isUncertainStep(step) || warned.has(step.pagina)) continue;
+    warned.add(step.pagina);
+    observations.push({
+      ejercicio: step.ejercicio, pagina: step.pagina, paso: step.paso,
+      categoria: 'PROCEDIMIENTO_POR_REVISAR',
+      detalle: 'Revisa el inicio de esta hoja. La numeración se repite y no permite identificar el ejercicio con certeza.',
+    });
+  }
   for (const observation of proposed) {
     if (!observation) continue;
     const step =
@@ -117,7 +127,7 @@ export function anchorComparisonObservations(
     ) {
       continue;
     }
-    if (!isUncertainStep(step)) {
+    if (!isUncertainStep(step) && !step.continuityReviewFor) {
       observations.push({
         ejercicio: step.ejercicio,
         pagina: step.pagina,
