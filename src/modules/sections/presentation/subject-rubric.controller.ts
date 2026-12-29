@@ -154,6 +154,28 @@ export class SubjectRubricController {
     }
   }
 
+  @Get('historial')
+  @ApiOperation({
+    operationId: 'listarVersionesRubricaFase1',
+    summary: 'Consultar versiones confirmadas anteriores de la rúbrica de la asignatura',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({ type: SubjectRubricDto, isArray: true })
+  @ApiBadRequestResponse({ type: CodedApiErrorDto })
+  @ApiUnauthorizedResponse({ type: CodedApiErrorDto })
+  @ApiNotFoundResponse({ type: CodedApiErrorDto })
+  async previousVersions(
+    @CurrentTeacher() teacher: AuthenticatedTeacher,
+    @Param('id', UuidParamPipe) sectionId: string,
+  ): Promise<SubjectRubricDto[]> {
+    try {
+      const versions = await this.subjectRubricService.previousVersions(teacher.id, sectionId);
+      return versions.map((version) => ({ ...version, criterios: [...version.criterios] }));
+    } catch (error) {
+      translateSubjectRubricError(error);
+    }
+  }
+
   @Get('impacto')
   @ApiOperation({
     operationId: 'previsualizarImpactoRubricaFase1',

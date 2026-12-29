@@ -43,6 +43,7 @@ export type CommitSubjectRubricOutcome =
   | { readonly kind: 'missing' };
 
 export interface ISubjectRubricRepository {
+  listPreviousVersions(teacherId: string, sectionId: string): Promise<SubjectRubricView[]>;
   findContextBySection(
     teacherId: string,
     sectionId: string,

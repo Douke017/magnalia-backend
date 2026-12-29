@@ -213,6 +213,12 @@ export class SubjectRubricService {
     };
   }
 
+  async previousVersions(teacherId: string, sectionId: string): Promise<SubjectRubricView[]> {
+    const context = await this.repository.findContextBySection(teacherId, sectionId);
+    if (!context) throw new AcademicResourceNotFoundError('Paralelo no encontrado.');
+    return this.repository.listPreviousVersions(teacherId, sectionId);
+  }
+
   async previewImpact(
     teacherId: string,
     sectionId: string,

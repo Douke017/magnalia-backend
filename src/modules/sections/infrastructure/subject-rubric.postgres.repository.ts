@@ -204,6 +204,42 @@ export class SubjectRubricPostgresRepository
     });
   }
 
+  async listPreviousVersions(teacherId: string, sectionId: string): Promise<SubjectRubricView[]> {
+    return runWithRubricDbTranslation(async () => {
+      const rows = (await this.databaseService.sql.prepare(
+        `SELECT dm.id AS docente_materia_id, m.codigo, m.nombre AS materia,
+                op.sha256, op.confirmado_en, cr.id, cr.grupo_codigo, cr.orden,
+                cr.nombre, cr.descripcion, cr.activo
+         FROM paralelo p
+         JOIN docente_materia dm ON dm.id = p.docente_materia_id
+         JOIN materia m ON m.id = dm.materia_id
+         JOIN criterio_rubrica cr ON cr.docente_materia_id = dm.id
+         JOIN objeto_privado op ON op.id = cr.rubrica_objeto_id
+         WHERE p.id = ? AND dm.docente_id = ? AND op.id <> dm.rubrica_objeto_id
+           AND op.proposito = 'RUBRICA_DOC' AND op.estado = 'CONFIRMADO'
+           AND op.confirmado_en IS NOT NULL
+         ORDER BY op.confirmado_en DESC, op.id, CASE WHEN cr.grupo_codigo = 'GENERAL'
+            THEN 0 ELSE 1 END, cr.grupo_codigo, cr.orden`,
+      ).all(sectionId, teacherId)) as (CriterionRow & {
+        docente_materia_id: string; codigo: string; materia: string; sha256: string; confirmado_en: string;
+      })[];
+      const versions = new Map<string, SubjectRubricView>();
+      for (const row of rows) {
+        const current = versions.get(row.sha256);
+        versions.set(row.sha256, {
+          docenteMateriaId: row.docente_materia_id,
+          materia: { codigo: row.codigo, nombre: row.materia },
+          confirmada: true, confirmadaEn: row.confirmado_en, rubricaHash: row.sha256,
+          criterios: [...(current?.criterios ?? []), {
+            id: row.id, grupoCodigo: row.grupo_codigo, orden: row.orden, nombre: row.nombre,
+            descripcion: row.descripcion, activo: Boolean(row.activo),
+          }],
+        });
+      }
+      return Array.from(versions.values());
+    });
+  }
+
   async previewImpactBySection(
     teacherId: string,
     sectionId: string,

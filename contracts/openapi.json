@@ -1262,6 +1262,89 @@
         ]
       }
     },
+    "/api/paralelos/{id}/rubrica/historial": {
+      "get": {
+        "operationId": "listarVersionesRubricaFase1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RubricaAsignaturaFase1"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia temporalmente indisponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFase1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sesion_docente_bearer": []
+          },
+          {
+            "sesion_docente": []
+          }
+        ],
+        "summary": "Consultar versiones confirmadas anteriores de la rúbrica de la asignatura",
+        "tags": [
+          "Rúbrica de asignatura"
+        ]
+      }
+    },
     "/api/paralelos/{id}/rubrica/impacto": {
       "get": {
         "operationId": "previsualizarImpactoRubricaFase1",
@@ -3111,7 +3194,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.11.0",
+    "version": "0.12.0",
     "contact": {}
   },
   "tags": [],

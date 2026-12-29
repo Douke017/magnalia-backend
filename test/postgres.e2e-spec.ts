@@ -922,6 +922,11 @@ describe.runIf(Boolean(postgresUrl))(
           .get(savedRubric.docenteMateriaId);
         expect(storedVersions).toEqual({ versions: 2, total_rows: 5 });
 
+        const historyPath = sectionRoute + '/rubrica/historial';
+        await foreignAgent.get(historyPath).expect(404);
+        await agent.get('/api/paralelos/' + distinctSubjectSection + '/rubrica/historial').expect(200, []);
+        const prior = (await secondSession.get('/api/paralelos/' + otherSection + '/rubrica/historial').expect(200)).body;
+        expect(prior).toEqual([savedRubric]);
         const separateSubjectRubric = (
           await agent
             .get(`/api/paralelos/${distinctSubjectSection}/rubrica`)
@@ -1768,6 +1773,22 @@ describe.runIf(Boolean(postgresUrl))(
             )
             .run(exam, otherItem),
         ).rejects.toMatchObject({ code: '23514' });
+
+        // Restoring A publishes a third version without changing either previous version.
+        const latestImpact = (await agent.get(sectionRoute + '/rubrica/impacto').expect(200)).body;
+        const recoveredRubric = (await agent.put(sectionRoute + '/rubrica')
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            rubricaHashBase: savedRubricV2Outcome.rubrica.rubricaHash,
+            impactoHashBase: latestImpact.impactoHash,
+            criterios: prior[0].criterios,
+          }).expect(200)).body.rubrica;
+        expect(recoveredRubric.rubricaHash).not.toBe(savedRubric.rubricaHash);
+        expect(recoveredRubric.criterios).toEqual(savedRubric.criterios.map((item: {id: string}) =>
+          ({ ...item, id: expect.any(String) })));
+        expect((await agent.get(historyPath).expect(200)).body).toEqual([savedRubricV2Outcome.rubrica, savedRubric]);
+        expect((await secondSession.get('/api/paralelos/' + otherSection + '/rubrica').expect(200)).body)
+          .toEqual(recoveredRubric);
 
         // Verify DOMAIN puntaje rejects >2 decimal values (I05), polymorphic trabajo_cola destination (O01), preservar_destino (O02), and draft exam CASCADE delete (ADV-C).
         await expect(
