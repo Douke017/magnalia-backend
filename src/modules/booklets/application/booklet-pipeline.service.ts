@@ -68,7 +68,7 @@ export class BookletPipelineService {
         return this.transcribe(lease, lostLease, concurrency);
       case 'COMPARANDO': {
         const { referenceId, completePages, referenceEntries, rubric, report } =
-          await this.repository.getInput(lease.bookletId);
+          await this.repository.getInput(lease.bookletId, lease);
         if (!rubric) {
           throw new Error('No hay una rúbrica confirmada para la comparación.');
         }
@@ -97,7 +97,7 @@ export class BookletPipelineService {
           : 'DESCARTADO';
       }
       case 'GENERANDO_PDF': {
-        const { report } = await this.repository.getInput(lease.bookletId);
+        const { report } = await this.repository.getInput(lease.bookletId, lease);
         const result = await this.pdf!.generate(report);
         if (lostLease()) return 'DESCARTADO';
         const objectId = await this.reportStorage!.storeTemporaryReport(

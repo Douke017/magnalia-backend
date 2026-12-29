@@ -52,6 +52,22 @@ describe('GeminiTranscriberAdapter', () => {
     });
   });
 
+  it('sends only the page and fixed transcription instructions to the reader', async () => {
+    const reader = new GeminiTranscriberAdapter({
+      geminiApiKey: 'test-only', geminiTranscriptionModel: 'local',
+    } as AppConfig);
+    await reader.transcribe({ bytes: Buffer.from('fixture'), mimeType: 'image/png' });
+    const request = create.mock.calls[0]![0];
+    expect(Object.keys(request).sort()).toEqual([
+      'input', 'model', 'response_format', 'store', 'system_instruction',
+    ]);
+    expect(request.input).toEqual([{
+      type: 'image', data: Buffer.from('fixture').toString('base64'), mime_type: 'image/png',
+    }]);
+    expect(Object.keys(request.response_format.schema.properties.pasos.items.properties).sort())
+      .toEqual(['ejercicio', 'latex', 'lectura', 'marcaCierre']);
+  });
+
   it('keeps the SDK defaults for the standard model without a thinking override', async () => {
     const transcriber = new GeminiTranscriberAdapter({
       geminiApiKey: 'test-only',

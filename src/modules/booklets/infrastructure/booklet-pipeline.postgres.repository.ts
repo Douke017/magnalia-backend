@@ -77,8 +77,8 @@ interface InputRow {
 
 @Injectable()
 export class BookletPipelinePostgresRepository implements BookletPipelineRepository {
-  private readonly preparedInputs = new Map<
-    string,
+  private readonly preparedInputs = new WeakMap<
+    ClaimedBookletJob,
     {
       readonly transcription: readonly TranscribedStep[];
       readonly referenceEntries: readonly ReferenceEntry[];
@@ -196,7 +196,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     });
   }
 
-  async getInput(bookletId: string) {
+  async getInput(bookletId: string, lease?: ClaimedBookletJob) {
     const db = this.database.sql;
     const row = await db
       .prepare<[string], InputRow>(
@@ -205,7 +205,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
            dm.id AS docente_materia_id,
            COALESCE(e.rubrica_objeto_id, CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END) AS rubrica_id,
            c.version,
-           COALESCE(c.referencia_version_comparada, e.referencia_version) AS referencia_id,
+           e.referencia_version AS referencia_id,
            c.hojas_completas,
            m.codigo AS materia_codigo,
            m.nombre AS materia_nombre,
@@ -226,10 +226,8 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
          JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
          JOIN persona per ON per.id = i.persona_id
          WHERE c.id = ?
-           AND (
-             c.referencia_version_comparada IS NOT NULL
-             OR (e.estado_referencia = 'CONFIRMADA' AND e.referencia_version IS NOT NULL)
-           )`,
+           AND e.estado_referencia='CONFIRMADA' AND e.referencia_version IS NOT NULL
+           AND (c.referencia_version_comparada IS NULL OR c.referencia_version_comparada=e.referencia_version)`,
       )
       .get(bookletId);
     if (!row || !row.referencia_id) {
@@ -260,7 +258,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
           ).all(row.examen_id, row.docente_materia_id, row.rubrica_id)
         : [],
       loadBookletStepsAndObservations(db, this.artifactCache, bookletId),
-      loadExamReferenceEntries(db, this.artifactCache, row.examen_id),
+      loadExamReferenceEntries(db, this.artifactCache, row.examen_id, row.referencia_id),
       loadBookletAssessment(db, {
         bookletId,
         referenceVersionId: row.referencia_id,
@@ -269,10 +267,12 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       }),
     ]);
 
-    this.preparedInputs.set(bookletId, {
-      transcription,
-      referenceEntries: entries,
-    });
+    if (!entries.length) throw new Error('La referencia cambió durante la lectura.');
+    if (lease?.stage === 'COMPARANDO') {
+      // A superseded worker can finish after the new one starts on the same
+      // booklet. Keep each prepared reading tied to its own claim.
+      this.preparedInputs.set(lease, { transcription, referenceEntries: entries });
+    }
 
     return {
       rubric: !row.rubrica_id ? undefined : rubric
@@ -316,12 +316,17 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     uncertainReading: boolean,
     nowIso: string,
   ): Promise<boolean> {
-    const prepared = this.preparedInputs.get(lease.bookletId);
-    this.preparedInputs.delete(lease.bookletId);
-    const transcription = prepared?.transcription ?? [];
-    const referenceEntries = prepared?.referenceEntries ?? [];
+    const prepared = this.preparedInputs.get(lease);
+    this.preparedInputs.delete(lease);
+    if (!prepared) return false;
+    const { transcription, referenceEntries } = prepared;
     const db = this.database.sql;
     return await db.transaction(async () => {
+      // Serialize publication with the version swap, after the model returns.
+      const matchingVersion = await db.prepare(
+        'SELECT 1 FROM examen WHERE id=? AND referencia_version=? FOR SHARE',
+      ).get(lease.examId, referenceId);
+      if (!matchingVersion) return false;
       await requireProcessingTerm(db, { examId: lease.examId }, true);
       const job = await db
         .prepare(
@@ -387,9 +392,14 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
   ): Promise<boolean> {
     const db = this.database.sql;
     return await db.transaction(async () => {
+      const currentVersion = await db.prepare(
+        `SELECT 1 FROM examen e JOIN cuadernillo c ON c.examen_id=e.id
+         WHERE c.id=? AND e.referencia_version=c.referencia_version_comparada FOR SHARE OF e`,
+      ).get(lease.bookletId);
+      if (!currentVersion) return false;
       const parameters = leaseParameters(lease, nowIso);
       const current = await db
-        .prepare(`SELECT 1 FROM trabajo_cola WHERE ${activeLease}`)
+        .prepare(`SELECT 1 FROM trabajo_cola WHERE ${activeLease} FOR UPDATE`)
         .get(parameters);
       if (
         !current ||

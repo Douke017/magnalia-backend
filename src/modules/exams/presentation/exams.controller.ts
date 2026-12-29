@@ -342,6 +342,11 @@ export class ExamsController implements OnApplicationShutdown {
             'Confirme el criterio en los incisos. El ejercicio que los agrupa no admite un criterio de puntaje.');
         case 'key_reused':
           throw new IdempotencyKeyReusedError();
+        case 'report_pending':
+          throw new HttpException({
+            codigo: 'REFERENCIA_NO_DISPONIBLE',
+            message: 'Hay un informe pendiente de este examen. Espera a que termine o reintenta el informe antes de guardar.',
+          }, 409);
         case 'unavailable':
           throw new HttpException({
             codigo: 'REFERENCIA_NO_DISPONIBLE', message: 'El examen aún no tiene una referencia vigente.',

@@ -139,6 +139,7 @@ export type CommitConfirmReferenceResult =
   | { readonly kind: 'replay' }
   | { readonly kind: 'stale'; readonly versionId: string }
   | { readonly kind: 'object_expired' }
+  | { readonly kind: 'report_pending' }
   | {
       readonly kind:
         | 'missing'
@@ -150,7 +151,7 @@ export type CommitConfirmReferenceResult =
 export type ConfirmReferenceResult =
   | { readonly kind: 'confirmed'; readonly exam: ExamDetail }
   | { readonly kind: 'stale'; readonly versionId: string }
-  | { readonly kind: 'missing' | 'unavailable' | 'key_reused' | 'grouping_exercise' };
+  | { readonly kind: 'missing' | 'unavailable' | 'report_pending' | 'key_reused' | 'grouping_exercise' };
 
 export type ExamEvent =
   | { readonly tipo: 'referencia'; readonly examenId: string; readonly cambio: 'estado' | 'version' }

@@ -59,6 +59,8 @@
     let body = formula-parts(part.value)
     if part.accent == "overline" {
       math.overline(body)
+    } else if part.accent == "underline" {
+      math.underline(body)
     } else if part.accent == "hat" {
       math.hat(body)
     } else if part.accent == "vec" {

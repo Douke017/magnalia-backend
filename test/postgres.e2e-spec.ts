@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApplication } from '../src/bootstrap.js';
 import { SafeLogger } from '../src/common/logging/safe-logger.js';
@@ -23,7 +23,7 @@ import {
 } from '../src/modules/booklets/application/ports/booklet-pipeline.port.js';
 import { REFERENCE_SOLVER_PORT } from '../src/modules/exams/application/ports/reference-solver.port.js';
 import { ReferenceWorkerService } from '../src/modules/exams/application/reference-worker.service.js';
-import { REPORT_PDF_GENERATOR_PORT } from '../src/modules/reports/application/ports/report-pdf-generator.port.js';
+import { REPORT_PDF_GENERATOR_PORT, ReportCompilationError } from '../src/modules/reports/application/ports/report-pdf-generator.port.js';
 import { TypstCliCompilerAdapter } from '../src/modules/reports/infrastructure/typst-cli-compiler.adapter.js';
 import { OBJECT_STORAGE_PORT } from '../src/storage/object-storage.port.js';
 import { ControlledComparison } from './doubles/controlled-comparison.js';
@@ -286,7 +286,7 @@ describe.runIf(Boolean(postgresUrl))(
         const foreignState = new URL(
           String(foreignStart.headers['location']),
         ).searchParams.get('state');
-        await foreignAgent
+        const foreignLogin = await foreignAgent
           .get('/api/auth/google/callback')
           .query({ code: `test:${foreignEmail}`, state: foreignState })
           .expect(302);
@@ -389,6 +389,10 @@ describe.runIf(Boolean(postgresUrl))(
             .expect(202)
         ).body.id as string;
         const examRoute = sectionRoute + '/examenes/' + exam;
+
+        const foreignToken = decodeURIComponent(String(foreignLogin.headers.location).split('#sesion=')[1]!);
+        await request(app.getHttpServer()).get(examRoute + '/eventos')
+          .set('Authorization', 'Bearer ' + foreignToken).timeout(3000).expect(404);
 
         // Verify SSE strictly rejects session tokens passed in query string (D5 security fix).
         await request(app.getHttpServer())
@@ -944,11 +948,11 @@ describe.runIf(Boolean(postgresUrl))(
           .body as { correo: string; id: string }[];
         const spareId = roster.find((r) => r.correo === spare)!.id;
         const collection = examRoute + '/cuadernillos';
-        const receive = async () => {
+        const receive = async (studentId = spareId) => {
           const received = await agent
             .post(collection)
             .set('Idempotency-Key', randomUUID())
-            .field('inscripcionId', spareId)
+            .field('inscripcionId', studentId)
             .field('hojasCompletas', 'true')
             .attach('paginas', testPage, {
               filename: 'hoja.png',
@@ -1374,11 +1378,57 @@ describe.runIf(Boolean(postgresUrl))(
         ).toBe('GENERANDO_PDF');
         await agent.post(route).send(edit).expect(409);
         await agent.get(path + '/informe').expect(409);
+        // A compiler failure and its retry must belong to this same saved decision and job.
+        const decision = () => sql.prepare(
+          'SELECT accion_docente, puntaje_final, decidido_en FROM valoracion_ejercicio WHERE cuadernillo_id=?',
+        ).get(bookletId);
+        const modelCalls = () => [transcriber.calls.length, comparison.calls.length];
+        const savedDecision = await decision();
+        expect(savedDecision).toMatchObject({ puntaje_final: 2.45, accion_docente: 'AJUSTADA' });
+        await agent.get(path + '/informe').expect(409);
+        expect(modelCalls()).toEqual(callsBefore);
+        const compiler = vi.spyOn(reportCompiler, 'generate').mockRejectedValueOnce(new ReportCompilationError());
+        const failedReport = await worker.processNextJob();
+        compiler.mockRestore();
+        expect(failedReport).toMatchObject({ processed: true, bookletId, finalStatus: 'FALLIDO' });
+        if (!failedReport.processed) throw new Error('Missing PDF job');
+        expect((await agent.get(path).expect(200)).body).toMatchObject({
+          estado: 'FALLIDO', informeDisponible: false,
+          incidencia: [expect.objectContaining({ codigo: 'COMPILACION_FALLIDA', reintentable: true })],
+        });
+        await agent.get(path + '/informe').expect(409);
+        expect(await decision()).toEqual(savedDecision);
+        expect(modelCalls()).toEqual(callsBefore);
+        const blockedRevision = await agent.post(examRoute + '/referencia/confirmaciones')
+          .set('Idempotency-Key', randomUUID()).send({
+            ejercicioId: originalExam.referencia[0].ejercicioId,
+            referenciaVersionBase: originalReferenceId,
+            pasos: revisedSteps, criterioResultado: revisedCriterion,
+          }).expect(409);
+        expect(blockedRevision.body.codigo).toBe('REFERENCIA_NO_DISPONIBLE');
+        expect(blockedRevision.body.message).toContain('reintenta el informe');
+        expect((await agent.get(examRoute).expect(200)).body.referenciaVersion).toBe(originalReferenceId);
+        await agent.post(path + '/reintentos').expect(202);
+        await agent.get(path + '/informe').expect(409);
         expect(await worker.processNextJob()).toMatchObject({
           processed: true,
+          jobId: failedReport.jobId,
           bookletId,
           finalStatus: 'CONSOLIDADO',
         });
+        expect(await decision()).toEqual(savedDecision);
+        expect(modelCalls()).toEqual(callsBefore);
+        expect((await agent.get(path).expect(200)).body).toMatchObject({
+          estado: 'LISTO', informeDisponible: true, puntajeEstimado: 2.45,
+        });
+        const recovered = await agent.get(path + '/informe').expect(200);
+        if (typstBin && process.env.TEST_PDFTOTEXT_BIN) {
+          const text = execFileSync(process.env.TEST_PDFTOTEXT_BIN, ['-', '-'], {
+            input: Buffer.from(recovered.body), encoding: 'utf8',
+          });
+          expect(text).toMatch(/2[.,]45/u);
+        }
+
         const corrected = (await agent.get(path).expect(200)).body;
         await agent
           .delete(path)
@@ -1571,10 +1621,41 @@ describe.runIf(Boolean(postgresUrl))(
           expect(rendered).toContain('=5');
           expect(rendered).not.toContain('Requiererevisión');
         }
+        // Previewing a rubric change is read-only, including the teacher's decision.
+        expect(transcriber.calls.length).toBeGreaterThan(0);
+        for (const call of transcriber.calls) {
+          expect(Object.keys(call).sort()).toEqual(['bytes', 'mimeType']);
+        }
+        await agent.get(sectionRoute + '/rubrica/impacto').expect(200);
+        const afterPreview = (await agent.get(path).expect(200)).body;
+        expect(afterPreview.valoracionPorResultado).toEqual(finalReading.valoracionPorResultado);
+        expect(afterPreview.puntajeEstimado).toBe(finalReading.puntajeEstimado);
+
+        // Suspend the worker after reading A. Commit B while its comparator
+        // still holds A, then let the stale result arrive.
+        await agent.post(sectionRoute + '/nomina/importaciones')
+          .attach('archivo', Buffer.from('nombre,correo\nSegunda inscripción,' + spare + '\n'),
+            { filename: 'alumno.csv', contentType: 'text/csv' }).expect(200);
+        const currentRoster = (await agent.get(sectionRoute + '/nomina').expect(200)).body as typeof roster;
+        const interruptedPath = await receive(currentRoster.find(r => r.correo === spare)!.id);
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        const readsBeforeChange = transcriber.calls.length;
+        let entered!: () => void;
+        let resume!: () => void;
+        const comparing = new Promise<void>(resolve => { entered = resolve; });
+        const resumedComparison = new Promise<void>(resolve => { resume = resolve; });
+        comparison.nextHandler = async (input) => {
+          entered();
+          await resumedComparison;
+          return new ControlledComparison().compare(input);
+        };
+        const interrupted = worker.processNextJob();
+        await Promise.race([comparing, interrupted.then(() => { throw new Error('Missing comparison'); })]);
+        const revisionKey = randomUUID();
         const revisedExam = (
           await agent
             .post(examRoute + '/referencia/confirmaciones')
-            .set('Idempotency-Key', randomUUID())
+            .set('Idempotency-Key', revisionKey)
             .send({
               ejercicioId: originalExam.referencia[0].ejercicioId,
               referenciaVersionBase: originalReferenceId,
@@ -1591,10 +1672,71 @@ describe.runIf(Boolean(postgresUrl))(
           ],
         });
 
+        const deferred = (await agent.get(interruptedPath).expect(200)).body;
+        expect(deferred.informeDisponible).toBe(false);
+        expect(deferred.valoracionPorResultado).toBeNull();
+        await agent.get(interruptedPath + '/informe').expect(409);
+        // Release A only after B has prepared its own input for the same booklet.
+        comparison.nextHandler = async (input) => {
+          resume();
+          expect(await interrupted).toMatchObject({ finalStatus: 'DESCARTADO' });
+          return new ControlledComparison().compare(input);
+        };
+        try {
+          expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        } finally {
+          resume();
+          comparison.nextHandler = null;
+        }
+        expect(comparison.calls.at(-1)?.referenceEntries[0].pasos).toEqual(revisedSteps);
+        expect(transcriber.calls).toHaveLength(readsBeforeChange);
+        const changeAgain = (base: string, key: string) => agent
+          .post(examRoute + '/referencia/confirmaciones')
+          .set('Idempotency-Key', key).send({
+            ejercicioId: originalExam.referencia[0].ejercicioId,
+            referenciaVersionBase: base, pasos: revisedSteps, criterioResultado: revisedCriterion,
+          });
+        expect((await changeAgain(originalReferenceId, revisionKey).expect(201)).body.referenciaVersion)
+          .toBe(revisedExam.referenciaVersion);
+        expect((await changeAgain(originalReferenceId, randomUUID()).expect(409)).body.codigo)
+          .toBe('REFERENCIA_VERSION_OBSOLETA');
+        const nextRevisionKey = randomUUID();
+        const busy = await changeAgain(revisedExam.referenciaVersion, nextRevisionKey).expect(409);
+        expect(busy.body.codigo).toBe('REFERENCIA_NO_DISPONIBLE');
+        expect(busy.body.message).toContain('informe');
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        const resumed = (await agent.get(interruptedPath).expect(200)).body;
+        expect(resumed).toMatchObject({
+          estado: 'LISTO', puntajeEstimado: 0,
+          referenciaComparada: { referenciaVersion: revisedExam.referenciaVersion },
+          valoracionPorResultado: { referenciaVersion: revisedExam.referenciaVersion },
+        });
+        await agent.get(interruptedPath + '/informe').expect(200);
+        await changeAgain(revisedExam.referenciaVersion, nextRevisionKey).expect(201);
+
         const adjustedDetail = (await agent.get(path).expect(200)).body;
         expect(adjustedDetail.valoracionPorResultado.items[0].puntos).toBe(
           2.45,
         );
+
+        expect(adjustedDetail.puntajeEstimado).toBe(finalReading.puntajeEstimado);
+        expect(adjustedDetail.valoracionPorResultado.subtotal).toEqual(finalReading.valoracionPorResultado.subtotal);
+        expect(adjustedDetail.valoracionPorResultado.items[0].puntajeMaximo).toBeNull();
+        expect(adjustedDetail.referenciaComparada).toBeNull();
+        expect(adjustedDetail.valoracionPorResultado.referenciaVersion).toBe(originalReferenceId);
+        expect(adjustedDetail.valoracionPorResultado.items[0].resultadoEsperado).toBeNull();
+        expect(Buffer.from((await agent.get(path + '/informe').expect(200)).body))
+          .toEqual(Buffer.from(replacement.body));
+
+        // Missing historical points must stay pending, even on a full scale.
+        await sql.prepare(
+          `UPDATE valoracion_ejercicio SET puntaje_propuesto=NULL, estado_evaluacion='PENDIENTE'
+           WHERE cuadernillo_id=?`,
+        ).run(resumed.id);
+        const unresolved = (await agent.get(interruptedPath).expect(200)).body;
+        expect(unresolved.puntajeEstimado).toBeNull();
+        expect(unresolved.valoracionPorResultado.subtotal).toBeNull();
+        expect(unresolved.valoracionPorResultado.items[0].puntos).toBeNull();
 
         // Verify DB-enforced purpose trigger on objeto_privado and same-section trigger on examen_elemento.
         const pdfObj = await sql
@@ -1685,8 +1827,38 @@ describe.runIf(Boolean(postgresUrl))(
             .get(draftExamId),
         ).toBeUndefined();
 
+        // Finish earlier fixtures before testing the two image MIME types.
+        const references = app.get(ReferenceWorkerService);
+        for (let i = 0; i < 5; i++) {
+          if (!(await references.processNextJob()).processed) break;
+        }
+        for (const [type, bytes] of [
+          ['image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0xff, 0xd9])],
+          ['image/png', testPage],
+        ] as const) {
+          const title = 'Referencia ' + type;
+          const created = await agent.post(sectionRoute + '/examenes')
+            .set('Idempotency-Key', randomUUID()).field('elementoId', item)
+            .field('titulo', title).field('puntajeMaximo', '2.91')
+            .attach('archivo', bytes, { filename: type === 'image/png' ? 'p.png' : 'p.jpg', contentType: type })
+            .expect(202);
+          const id = created.body.id;
+          const location = sectionRoute + '/examenes/' + id;
+          solver.enqueue({ kind: 'DEPENDENCIA_TEMPORAL' });
+          expect(await references.processNextJob()).toMatchObject({ examId: id, finalStatus: 'FALLIDA' });
+          expect((await agent.get(location).expect(200)).body.estadoReferencia).toBe('FALLIDA');
+          await agent.post(location + '/reintentos').expect(202);
+          expect(await references.processNextJob()).toMatchObject({ examId: id, finalStatus: 'LISTA' });
+          expect(solver.calls.at(-1)).toMatchObject({ bytes, mimeType: type });
+          expect((await agent.get(location).expect(200)).body.estadoReferencia).toBe('LISTA');
+          expect(await sql.prepare('SELECT id FROM examen WHERE paralelo_id=? AND titulo=?').all(section, title))
+            .toEqual([{ id }]);
+        }
+
         await agent.post('/api/auth/logout').expect(204);
         await agent.get(path).expect(401);
+        await request(app.getHttpServer()).get(examRoute + '/eventos')
+          .set('Authorization', 'Bearer ' + bearerToken).timeout(3000).expect(401);
       } finally {
         await app?.close();
         await setupPool.end();

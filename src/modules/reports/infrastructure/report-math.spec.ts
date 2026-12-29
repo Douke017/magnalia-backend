@@ -39,3 +39,16 @@ it('typesets a plain Greek equation inside prose and replaces unsupported math w
       ],
     });
 });
+
+it('decodes Spanish accents in mixed prose without dropping the adjacent equation', () => {
+  expect(latexToReportContent(String.raw`Composici\'{o}n en $x^2$ y se\~nal ping\"uino`))
+    .toMatchObject({
+      kind: 'rich',
+      segments: [{ value: 'Composición en ' }, { kind: 'math' }, { value: ' y señal pingüino' }],
+    });
+});
+
+it('preserves consecutive Spanish umlauts in a sentence', () => {
+  expect(latexToReportContent(String.raw`\text{ping\"uino y cig\"ueña}`))
+    .toEqual({ kind: 'literal', value: 'pingüino y cigüeña' });
+});

@@ -165,8 +165,26 @@ function renderInlineSymbolsInProse(value: string): string {
   );
 }
 
+// Interpret display escapes without rewriting the stored source or editor offsets.
+// Consume row breaks as a pair. In Spanish \" can also delimit quoted text.
+function displayEscapes(source: string): string {
+  return source.replace(
+    /\\\\|(?<!\p{L})\\"([^"\\{}]*)\\"|\\textcircled\s*\{\s*(0|[1-9]|1\d|20)\s*\}|\\(['"~])(?:\{([aeiouAEIOUnN]|\\i)\}|([aeiouAEIOUnN]|\\i\b))|\\"/gu,
+    (original, quote?: string, number?: string, accent?: string, grouped?: string, single?: string) => {
+      if (quote !== undefined) return '"' + quote + '"';
+      if (number !== undefined) return number === '0' ? '⓪' : String.fromCodePoint(0x245f + Number(number));
+      const letter = grouped ?? single;
+      if (!letter) return original === '\\"' ? '"' : original;
+      if (accent === '"' && !/[uU]/u.test(letter)) return '"' + original.slice(2);
+      const base = letter === '\\i' ? 'i' : letter;
+      const mark = accent === "'" ? '\u0301' : accent === '~' ? '\u0303' : '\u0308';
+      return (base + mark).normalize('NFC');
+    },
+  );
+}
+
 export function latexToReportContent(source: string, mode: 'math' | 'prose' = 'math'): RichContent {
-  const clean = stripUnbalancedMathDelimiters(source);
+  const clean = displayEscapes(stripUnbalancedMathDelimiters(source));
   if (!clean) return { kind: 'literal', value: '' };
   const textOnly = /^\\text(?:rm|normal)?\{([^{}\\]+)\}$/u.exec(clean)?.[1];
   if (textOnly !== undefined) return latexToReportContent(textOnly, 'prose');

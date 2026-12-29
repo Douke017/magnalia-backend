@@ -102,6 +102,7 @@ interface ExerciseSolutionRow {
 }
 
 interface AssessmentJoinRow {
+  current_reference: boolean;
   ejercicio_id: string;
   ejercicio: string;
   estado_evaluacion: ResultAssessmentItem['estado'];
@@ -280,12 +281,13 @@ export async function loadExamReferenceEntries(
   db: SqlConnection,
   artifactCache: ArtifactCache,
   examId: string,
+  referenceId: string,
 ): Promise<{
   readonly entries: ReferenceEntry[];
   readonly exercises: ReferenceExercise[];
 }> {
   const rows = await db
-    .prepare<[string], ExerciseSolutionRow>(
+    .prepare<[string, string], ExerciseSolutionRow>(
       `SELECT
          ej.id,
          ej.orden,
@@ -299,9 +301,10 @@ export async function loadExamReferenceEntries(
        LEFT JOIN objeto_privado op
          ON op.id = ej.solucion_objeto_id AND op.estado = 'CONFIRMADO'
        WHERE ej.examen_id = ?
+         AND EXISTS (SELECT 1 FROM examen e WHERE e.id=ej.examen_id AND e.referencia_version=?)
        ORDER BY ej.orden ASC`,
     )
-    .all(examId);
+    .all(examId, referenceId);
 
   const entries: ReferenceEntry[] = [];
   const exercises: ReferenceExercise[] = [];
@@ -462,8 +465,9 @@ export async function loadBookletAssessment(
   }
 
   const rows = await db
-    .prepare<[string], AssessmentJoinRow>(
+    .prepare<[string, string], AssessmentJoinRow>(
       `SELECT
+         e.referencia_version=? AS current_reference,
          v.ejercicio_id,
          j.etiqueta_ejercicio AS ejercicio,
          v.estado_evaluacion,
@@ -478,10 +482,11 @@ export async function loadBookletAssessment(
          v.evidencia_ejercicio
        FROM valoracion_ejercicio v
        INNER JOIN ejercicio j ON j.id = v.ejercicio_id
+       JOIN examen e ON e.id=j.examen_id
        WHERE v.cuadernillo_id = ?
        ORDER BY j.orden ASC`,
     )
-    .all(input.bookletId);
+    .all(input.referenceVersionId, input.bookletId);
 
   if (rows.length === 0) {
     return null;
@@ -493,9 +498,9 @@ export async function loadBookletAssessment(
     estado: row.estado_evaluacion,
     revisadoPorDocente: row.puntaje_final !== null,
     motivo: row.puntaje_final !== null ? 'Puntaje asignado por el docente.' : row.fundamento,
-    resultadoEsperado: row.resultado_esperado_latex,
+    resultadoEsperado: row.current_reference ? row.resultado_esperado_latex : null,
     resultadoLeido: row.puntaje_final !== null ? null : row.resultado_leido_latex,
-    puntajeMaximo: row.puntaje_maximo,
+    puntajeMaximo: row.current_reference ? row.puntaje_maximo : null,
     puntos: row.puntaje_final ?? row.puntaje_propuesto,
     evidencia:
       row.puntaje_final === null && row.evidencia_pagina !== null && row.evidencia_paso !== null
@@ -519,13 +524,26 @@ export async function loadBookletAssessment(
     }),
     { points: 0n, maximum: 0n },
   );
-  const subtotal =
+  let subtotal =
     scoredItems.length > 0
       ? {
           puntos: scoreFromUnits(totals.points),
           puntajeMaximo: scoreFromUnits(totals.maximum),
         }
       : null;
+
+  // Historical exercise weights cannot be reconstructed from the new
+  // solution. Sum only persisted points on the unchanged exam scale.
+  if (
+    !rows[0].current_reference &&
+    input.examMaximum !== null &&
+    items.every((item) => item.puntos !== null)
+  ) {
+    const points = items.reduce((sum, item) => sum + scoreUnits(item.puntos!), 0n);
+    if (points <= scoreUnits(input.examMaximum)) {
+      subtotal = { puntos: scoreFromUnits(points), puntajeMaximo: input.examMaximum };
+    }
+  }
 
   return {
     referenciaVersion: input.referenceVersionId,
@@ -536,10 +554,19 @@ export async function loadBookletAssessment(
   };
 }
 
-export function reviewScore(assessment: ResultAssessment | null, fallback: number | null): number | null {
-  if (!assessment?.items.some(item => item.revisadoPorDocente)) return fallback;
-  if (!assessment.subtotal || assessment.puntajeMaximo === null ||
-    assessment.items.some(item => item.puntos === null || item.puntajeMaximo === null) ||
-    scoreUnits(assessment.puntajeMaximo) !== scoreUnits(assessment.subtotal.puntajeMaximo)) return null;
-  return assessment.subtotal.puntos;
+export function reviewScore(
+  assessment: ResultAssessment | null,
+  fallback: number | null,
+): number | null {
+  if (!assessment) return fallback;
+  const { items, subtotal, puntajeMaximo } = assessment;
+  if (items.some((item) => item.puntos === null)) return null;
+  if (!items.some((item) => item.revisadoPorDocente)) return fallback;
+  if (!subtotal || puntajeMaximo === null) return null;
+
+  // Partial weights never justify a total. In historical rows every weight
+  // is withheld and the subtotal was built only from a complete decision.
+  const weighted = items.filter((item) => item.puntajeMaximo !== null).length;
+  if (weighted && weighted !== items.length) return null;
+  return scoreUnits(puntajeMaximo) === scoreUnits(subtotal.puntajeMaximo) ? subtotal.puntos : null;
 }

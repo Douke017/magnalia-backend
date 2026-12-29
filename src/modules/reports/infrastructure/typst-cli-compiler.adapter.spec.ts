@@ -168,6 +168,43 @@ describe('Typst CLI compiler', () => {
   });
 
   const pdfToText = process.env['TEST_PDFTOTEXT_BIN'];
+  it.runIf(Boolean(typst && pdfToText))('prints quotes, numbered cases and underlined division rows', async () => {
+    const expressions = [
+      String.raw`\text{Usar \"una\" se\~nal}\quad x^2`,
+      String.raw`\textcircled{1}\lim_{x\to 1^-}\begin{cases} x & x<1 \\ 2 & x\ge 1 \end{cases}`,
+      String.raw`\begin{array}{l|l} -x^2 & x^2 \\ \underline{-x^2+x+1} & 1 \\ \quad \quad x+1 & \end{array}`,
+    ];
+    const output = await new TypstCliCompilerAdapter(typst, 30_000, tempRoot).generate({
+      ...input,
+      transcription: expressions.map((latex, index) => ({
+        ejercicio: '1', pagina: 1, paso: index + 1, latex, lectura: 'LEGIBLE' as const,
+      })),
+    });
+    const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
+      input: output.pdfBytes, encoding: 'utf8',
+    });
+    expect(text).not.toContain('Fórmula pendiente');
+    expect(text).toContain('Usar "una" señal');
+    expect(text).toContain('①');
+    expect(text).toContain('→');
+  });
+
+  it.runIf(Boolean(typst && pdfToText))('prints Spanish TeX accents in the reference and reading', async () => {
+    const source = String.raw`\text{Demostraci\'on de la composici\'on}\quad x^2`;
+    const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
+    const output = await compiler.generate({
+      ...input,
+      reference: [{ ejercicio: '2', pasos: [{ numero: 1, latex: source }] }],
+      transcription: [{ ejercicio: '2', pagina: 1, paso: 1, latex: source, lectura: 'LEGIBLE' }],
+    });
+    const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
+      input: output.pdfBytes, encoding: 'utf8',
+    }).replace(/\s+/gu, ' ');
+    expect(text.match(/Demostración de la composición/gu)).toHaveLength(2);
+    expect(text).not.toContain(String.raw`\'o`);
+    expect(text).not.toContain('Fórmula pendiente');
+  });
+
   it.runIf(Boolean(typst && pdfToText))('prints logical conjunction and the arrows for one-sided limits', async () => {
     const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
     const expressions = [

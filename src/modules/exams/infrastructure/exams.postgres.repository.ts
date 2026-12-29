@@ -588,6 +588,22 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             return { kind: 'stale', versionId: header.referencia_version };
           }
 
+          // Comparison publication takes a shared lock on this same exam.
+          // Once graded, the pending report needs the unchanged exercise rows.
+          const pendingReport = await db.prepare(
+            `SELECT 1 FROM cuadernillo c
+             JOIN trabajo_cola t ON t.referencia_entidad_id=c.id
+             WHERE c.examen_id=? AND t.tipo='PROCESAR_CUADERNILLO'
+               AND t.etapa_cuadernillo='GENERANDO_PDF'
+               AND (t.estado IN ('EN_COLA','PROCESANDO')
+                 OR (t.estado='FALLIDO' AND c.incidencia_reintentable AND t.intentos<t.max_intentos))
+             LIMIT 1`,
+          ).get(input.examId);
+          if (pendingReport) {
+            await scheduleUnconfirmedObjectCleanupTx(db, input.solutionObjectId, input.nowIso);
+            return { kind: 'report_pending' };
+          }
+
           const exercises = (await db
             .prepare(
               `SELECT id, etiqueta_ejercicio, resultado_esperado_latex, puntaje_maximo
@@ -690,6 +706,23 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
                WHERE id = ?`,
             )
             .run(input.newVersionId, input.nowIso, input.examId);
+
+          // Revoke only active comparisons. Keep their page checkpoints and
+          // the same job. Finished booklets and teacher decisions are historical.
+          await db.prepare(
+            `WITH interrupted AS (
+               UPDATE trabajo_cola t SET estado='EN_COLA', intentos=0,
+                 lease_token=NULL, lease_expira_en=NULL, disponible_en=?, actualizado_en=?
+               FROM cuadernillo c
+               WHERE c.examen_id=? AND t.referencia_entidad_id=c.id
+                 AND t.tipo='PROCESAR_CUADERNILLO' AND t.etapa_cuadernillo='COMPARANDO'
+                 AND t.estado IN ('EN_COLA','PROCESANDO')
+               RETURNING t.referencia_entidad_id
+             )
+             UPDATE cuadernillo SET referencia_version_comparada=NULL,
+               estado_proceso='EN_COLA', actualizado_en=?
+             WHERE id IN (SELECT referencia_entidad_id FROM interrupted)`,
+          ).run(input.nowIso, input.nowIso, input.examId, input.nowIso);
 
           await db
             .prepare(

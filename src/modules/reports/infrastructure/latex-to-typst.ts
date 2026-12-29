@@ -3,7 +3,7 @@ export type Formula =
   | { kind: 'fraction'; numerator: Formula[]; denominator: Formula[] }
   | { kind: 'root'; value: Formula[]; index?: Formula[] }
   | { kind: 'group' | 'delimited'; value: Formula[] }
-  | { kind: 'accent'; accent: 'overline' | 'hat' | 'vec' | 'bar'; value: Formula[] }
+  | { kind: 'accent'; accent: 'overline' | 'underline' | 'hat' | 'vec' | 'bar'; value: Formula[] }
   | { kind: 'scripts'; base: Formula; sub?: Formula[]; sup?: Formula[] }
   | { kind: 'matrix'; delimiter: string | null; rows: Formula[][][] }
   | { kind: 'cases'; rows: Formula[][][] };
@@ -276,7 +276,6 @@ const STYLE_WRAPPERS = new Set([
   'mathtt',
   'boldsymbol',
   'bm',
-  'underline',
   'boxed',
   'textnormal',
 ]);
@@ -516,6 +515,8 @@ class LatexParser {
           .join('');
         return { kind: 'symbol', value: mapped };
       }
+      case 'underline':
+        return { kind: 'accent', accent: 'underline', value: this.readArgument(depth + 1) };
       case 'overline':
         return { kind: 'accent', accent: 'overline', value: this.readArgument(depth + 1) };
       case 'bar':

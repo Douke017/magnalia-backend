@@ -50,7 +50,7 @@ export interface BookletPipelineRepository {
     nowIso: string,
     objectId?: string,
   ): Promise<boolean>;
-  getInput(bookletId: string): Promise<{
+  getInput(bookletId: string, lease?: ClaimedBookletJob): Promise<{
     rubric?: ComparisonInput['rubric'];
     referenceId: string;
     completePages: boolean;

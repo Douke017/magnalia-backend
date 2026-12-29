@@ -435,7 +435,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
         examMaximum: row.puntaje_total,
       }),
       row.referencia_version_comparada !== null
-        ? loadExamReferenceEntries(db, this.artifactCache, row.examen_id)
+        ? loadExamReferenceEntries(db, this.artifactCache, row.examen_id, row.referencia_version_comparada)
         : Promise.resolve(null),
     ]);
 
@@ -445,7 +445,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
       stepsAndObs.transcription,
       stepsAndObs.observations,
       assessment,
-      referenceData ? referenceData.entries : null,
+      referenceData?.entries.length ? referenceData.entries : null,
     );
   }
 
@@ -1398,7 +1398,6 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  AND e.estado_referencia = 'CONFIRMADA'
              )
              WHERE id = ?
-               AND referencia_version_comparada IS NULL
                AND EXISTS (
                  SELECT 1
                  FROM examen e
