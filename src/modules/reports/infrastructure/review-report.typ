@@ -403,10 +403,11 @@
         )[
           #block(sticky: true, below: 7pt, text(size: 8pt, weight: "bold", fill: muted)[PROCEDIMIENTO DESARROLLADO])
           #for line in ex.procedure [
-            #block(width: 100%, breakable: false, below: 5pt, grid(
+            #block(width: 100%, breakable: false, inset: (y: 3pt), below: 6pt, above: 0pt, grid(
               columns: (77pt, 1fr),
+              align: (left + horizon, left + horizon),
               column-gutter: 5pt,
-              [#text(size: 8pt, fill: muted)[Página #line.pagina, paso #line.paso]],
+              [#text(size: 8.5pt, fill: muted)[Página #line.pagina, paso #line.paso]],
               if line.uncertain {
                 text(size: 9pt, fill: amber-ink, style: "italic")[Fragmento con lectura dudosa.]
               } else {
@@ -417,14 +418,14 @@
         ]
       ]
     ]
-    #v(7pt)
+    #v(13pt)
   ]
 ]
 
-// Compact reference solution section at the end
+// reference solution section at the end
 #if data.reference.len() > 0 [
-  #v(6pt)
-  #block(sticky: true, below: 4pt)[
+  #pagebreak(weak: true)
+  #block(sticky: true, below: 10pt)[
     #text(size: 11.5pt, weight: "bold", fill: burgundy)[Solución de referencia]
   ]
   #for exercise in data.reference [
@@ -436,13 +437,19 @@
       radius: 4pt,
       inset: (x: 10pt, y: 7pt),
     )[
-      #text(size: 9.5pt, weight: "bold", fill: burgundy)[#exercise.label]
-      #v(3pt)
-      #for line in exercise.lines [
-        #render-content(line)
-        #v(2pt)
+      #block(sticky: true, below: 8pt)[
+        #text(size: 10.5pt, weight: "bold", fill: burgundy)[#exercise.label]
+      ]
+      #for (number, line) in exercise.lines.enumerate() [
+        #block(width: 100%, above: 0pt, below: 6pt, inset: (y: 3pt), breakable: false, grid(
+          columns: (40pt, 1fr),
+          column-gutter: 6pt,
+          align: (left + horizon, left + horizon),
+          [#text(size: 8pt, fill: muted)[Paso #(number + 1)]],
+          render-content(line),
+        ))
       ]
     ]
-    #v(5pt)
+    #v(13pt)
   ]
 ]
