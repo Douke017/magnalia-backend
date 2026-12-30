@@ -189,18 +189,20 @@ describe('Typst CLI compiler', () => {
     expect(text).toContain('→');
   });
 
-  it.runIf(Boolean(typst && pdfToText))('prints Spanish TeX accents in the reference and reading', async () => {
+  it.runIf(Boolean(typst && pdfToText))('prints Spanish TeX accents in the student reading and omits the reference solution giveaway', async () => {
     const source = String.raw`\text{Demostraci\'on de la composici\'on}\quad x^2`;
     const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
     const output = await compiler.generate({
       ...input,
-      reference: [{ ejercicio: '2', pasos: [{ numero: 1, latex: source }] }],
+      reference: [{ ejercicio: '2', pasos: [{ numero: 1, latex: String.raw`\text{Clave exclusiva de referencia}` }] }],
       transcription: [{ ejercicio: '2', pagina: 1, paso: 1, latex: source, lectura: 'LEGIBLE' }],
     });
     const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
       input: output.pdfBytes, encoding: 'utf8',
     }).replace(/\s+/gu, ' ');
-    expect(text.match(/Demostración de la composición/gu)).toHaveLength(2);
+    expect(text).toContain('Demostración de la composición');
+    expect(text).not.toContain('Solución de referencia');
+    expect(text).not.toContain('Clave exclusiva de referencia');
     expect(text).not.toContain(String.raw`\'o`);
     expect(text).not.toContain('Fórmula pendiente');
   });
@@ -258,19 +260,26 @@ describe('Typst CLI compiler', () => {
     expect(text).toContain('Ejercicio 3c Requiere revisión 0 provisional');
   });
 
-  it.runIf(Boolean(typst))('puts the persisted versions and evidence positions in the PDF', async () => {
+  it.runIf(Boolean(typst))('omits internal version numbers and UUIDs while deduplicating and ordering observations in the PDF', async () => {
     const compiler = new TypstCliCompilerAdapter(typst, 30_000, tempRoot);
     const base = { ...input, referenceVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1' };
     const original = await compiler.generate(base);
-    const version = await compiler.generate({ ...base, version: 9 });
-    const reference = await compiler.generate({ ...base, referenceVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b2' });
     const observation = await compiler.generate({
       ...base, observations: base.observations.map((entry) => ({ ...entry, pagina: 3, paso: 12 })),
     });
     const secondIdenticalObservation = await compiler.generate({
       ...base, observations: [...base.observations, { ...base.observations[0]!, pagina: 3, paso: 12 }],
     });
-    expect(new Set([original, version, reference, observation, secondIdenticalObservation].map(({ sha256 }) => sha256)).size).toBe(5);
+    expect(new Set([original, observation, secondIdenticalObservation].map(({ sha256 }) => sha256)).size).toBe(3);
+    if (pdfToText) {
+      const text = execFileSync(pdfToText, ['-layout', '-', '-'], {
+        input: original.pdfBytes, encoding: 'utf8',
+      });
+      expect(text).not.toContain('Versión del cuadernillo');
+      expect(text).not.toContain('Versión de referencia');
+      expect(text).not.toContain('33f55ac0-1771-40ef-8a8c-cc4c976333b1');
+      expect(text).not.toContain('Solución de referencia');
+    }
   });
 
   it.runIf(Boolean(typst)).each([
@@ -313,20 +322,42 @@ describe('Typst CLI compiler', () => {
   );
 });
 
-it('keeps unassigned steps and their observations out of a numbered exercise in the PDF', () => {
+it('keeps unassigned steps and their observations out of a numbered exercise and orders them next to their exercise group', () => {
   const cards = buildExerciseCards({
     ...input,
-    assessment: null,
+    reference: [
+      { ejercicio: '3a', pasos: [] },
+      { ejercicio: '3c', pasos: [] },
+      { ejercicio: '4', pasos: [] },
+    ],
+    assessment: {
+      referenciaVersion: '33f55ac0-1771-40ef-8a8c-cc4c976333b1',
+      cuadernilloVersion: 1,
+      puntajeMaximo: 10,
+      subtotal: null,
+      items: [
+        { ejercicioId: '3a', ejercicio: '3a', estado: 'CORRECTO', puntos: 2, puntajeMaximo: 2, motivo: 'Verificado.', resultadoEsperado: null, resultadoLeido: null, evidencia: null },
+        { ejercicioId: '3c', ejercicio: '3c', estado: 'CORRECTO', puntos: 2, puntajeMaximo: 2, motivo: 'Verificado.', resultadoEsperado: null, resultadoLeido: null, evidencia: null },
+        { ejercicioId: '4', ejercicio: '4', estado: 'CORRECTO', puntos: 6, puntajeMaximo: 6, motivo: 'Verificado.', resultadoEsperado: null, resultadoLeido: null, evidencia: null },
+      ],
+    },
     transcription: [
-      { pasoId:'a', ejercicioId:'two', ejercicio:'2', pagina:1, paso:1, latex:'x', lectura:'LEGIBLE' },
-      { pasoId:'b', ejercicioId:null, ejercicio:'2', pagina:3, paso:2, latex:'y', lectura:'LEGIBLE' },
+      { pasoId: 'p1', ejercicioId: null, ejercicio: '3', pagina: 1, paso: 4, latex: 'x', lectura: 'LEGIBLE' },
+      { pasoId: 'p1b', ejercicioId: null, ejercicio: '3', pagina: 1, paso: 5, latex: 'x^2', lectura: 'LEGIBLE' },
+      { pasoId: 'p2', ejercicioId: null, ejercicio: 'Sin identificar', pagina: 2, paso: 1, latex: 'y', lectura: 'LEGIBLE' },
+      { pasoId: 'p3', ejercicioId: '4', ejercicio: '4', pagina: 2, paso: 5, latex: 'z', lectura: 'LEGIBLE' },
     ],
     observations: [
-      { ejercicio:'2', pagina:3, paso:2, categoria:'PROCEDIMIENTO_POR_REVISAR', detalle:'Revisar.' },
+      { ejercicio: '3', pagina: 1, paso: 5, categoria: 'ERROR_SUSTENTADO', detalle: 'Segundo.' },
+      { ejercicio: '3', pagina: 1, paso: 4, categoria: 'ERROR_SUSTENTADO', detalle: 'Primero.' },
     ],
   });
-  expect(cards).toMatchObject([
-    { label:'Ejercicio 2', observations:[], procedure:[{ pagina:1 }] },
-    { label:'Por revisar · Hoja 3 · 2', observations:[{ pagina:3 }], procedure:[{ pagina:3 }] },
+  expect(cards.map((c) => c.label)).toEqual([
+    'Ejercicio 3a',
+    'Ejercicio 3c',
+    'Por revisar · Hoja 1 · 3',
+    'Por revisar · Hoja 2 · Sin identificar',
+    'Ejercicio 4',
   ]);
+  expect(cards[2]?.observations.map((o) => o.paso)).toEqual([4, 5]);
 });

@@ -3,7 +3,11 @@ export type Formula =
   | { kind: 'fraction'; numerator: Formula[]; denominator: Formula[] }
   | { kind: 'root'; value: Formula[]; index?: Formula[] }
   | { kind: 'group' | 'delimited'; value: Formula[] }
-  | { kind: 'accent'; accent: 'overline' | 'underline' | 'hat' | 'vec' | 'bar'; value: Formula[] }
+  | {
+      kind: 'accent';
+      accent: 'overline' | 'underline' | 'hat' | 'vec' | 'bar' | 'cancel' | 'tilde' | 'dot' | 'ddot';
+      value: Formula[];
+    }
   | { kind: 'scripts'; base: Formula; sub?: Formula[]; sup?: Formula[] }
   | { kind: 'matrix'; delimiter: string | null; rows: Formula[][][] }
   | { kind: 'cases'; rows: Formula[][][] };
@@ -155,6 +159,17 @@ const SYMBOLS = new Map(
     lor: '∨',
     therefore: '∴',
     because: '∵',
+    longleftrightarrow: '⟷',
+    Longleftrightarrow: '⟺',
+    longmapsto: '⟼',
+    hookrightarrow: '↪',
+    backslash: '∖',
+    smallsetminus: '∖',
+    nsubseteq: '⊈',
+    subsetneq: '⊊',
+    supsetneq: '⊋',
+    triangle: '△',
+    '*': '∗',
     '{': '{',
     '}': '}',
     '%': '%',
@@ -203,6 +218,23 @@ const OPERATORS = new Set([
   'sen',
   'tg',
   'cotg',
+  'arcsen',
+  'arctg',
+  'arcctg',
+  'arccot',
+  'cosec',
+  'rango',
+  'Rango',
+  'rg',
+  'Rg',
+  'traza',
+  'adj',
+  'Adj',
+  'Im',
+  'Re',
+  'Nul',
+  'nul',
+  'Ind',
 ]);
 
 const BLACKBOARD = new Map(
@@ -263,6 +295,10 @@ const IGNORED_MODIFIERS = new Set([
   'Biggr',
   'middle',
   '!',
+  'relax',
+  'allowbreak',
+  'nonumber',
+  'notag',
 ]);
 
 const SPACE_COMMANDS = new Set([',', ';', ':', ' ', 'quad', 'qquad', 'enspace', 'thinspace']);
@@ -448,10 +484,19 @@ class LatexParser {
     }
 
     const character = this.source[this.position++];
-    if (
-      !character ||
-      !/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|/'°%-]$/u.test(character)
-    ) {
+    if (!character) {
+      throw new SyntaxError();
+    }
+    if (character === '~') {
+      return { kind: 'text', value: ' ' };
+    }
+    if (character === '*') {
+      return { kind: 'symbol', value: '∗' };
+    }
+    if (/^["“”‘’«»`¿¡@]$/u.test(character)) {
+      return { kind: 'text', value: character };
+    }
+    if (!/^[\p{L}\p{N}\p{M}\p{Sm}.,:;()[\]!?|/'°%-]$/u.test(character)) {
       throw new SyntaxError();
     }
     return { kind: 'symbol', value: character === '-' ? '−' : character };
@@ -504,16 +549,20 @@ class LatexParser {
       case 'text':
       case 'textbf':
       case 'textit':
+      case 'emph':
       case 'mathrm':
       case 'operatorname':
       case 'mbox':
-        return { kind: 'text', value: this.readGroupLiteral() };
+        return { kind: 'text', value: this.readBalancedGroupLiteral() };
+      case 'textcolor':
+        this.readBalancedGroupLiteral();
+        return { kind: 'group', value: this.readArgument(depth + 1) };
       case 'mathbb': {
         const letters = this.readGroupLiteral().trim();
         const mapped = Array.from(letters)
           .map((ch) => BLACKBOARD.get(ch) ?? ch)
           .join('');
-        return { kind: 'symbol', value: mapped };
+        return { kind: 'text', value: mapped };
       }
       case 'underline':
         return { kind: 'accent', accent: 'underline', value: this.readArgument(depth + 1) };
@@ -524,9 +573,47 @@ class LatexParser {
       case 'hat':
       case 'widehat':
         return { kind: 'accent', accent: 'hat', value: this.readArgument(depth + 1) };
+      case 'tilde':
+      case 'widetilde':
+        return { kind: 'accent', accent: 'tilde', value: this.readArgument(depth + 1) };
+      case 'dot':
+        return { kind: 'accent', accent: 'dot', value: this.readArgument(depth + 1) };
+      case 'ddot':
+        return { kind: 'accent', accent: 'ddot', value: this.readArgument(depth + 1) };
+      case 'cancel':
+      case 'bcancel':
+      case 'xcancel':
+      case 'sout':
+        return { kind: 'accent', accent: 'cancel', value: this.readArgument(depth + 1) };
       case 'vec':
       case 'overrightarrow':
         return { kind: 'accent', accent: 'vec', value: this.readArgument(depth + 1) };
+      case 'overset': {
+        const sup = this.readArgument(depth + 1);
+        const base = this.readArgument(depth + 1);
+        return { kind: 'scripts', base: { kind: 'group', value: base }, sup };
+      }
+      case 'underset': {
+        const sub = this.readArgument(depth + 1);
+        const base = this.readArgument(depth + 1);
+        return { kind: 'scripts', base: { kind: 'group', value: base }, sub };
+      }
+      case 'xrightarrow':
+      case 'xleftarrow': {
+        const sub = this.readOptionalBracket(depth + 1);
+        const sup = this.readArgument(depth + 1);
+        return {
+          kind: 'scripts',
+          base: { kind: 'symbol', value: command === 'xrightarrow' ? '⟶' : '⟵' },
+          ...(sub ? { sub } : {}),
+          sup,
+        };
+      }
+      case 'overbrace':
+      case 'underbrace':
+        return { kind: 'group', value: this.readArgument(depth + 1) };
+      case 'not':
+        return this.readNegatedAtom(depth + 1);
       case 'left': {
         const start = this.readDelimiter();
         const value = this.readSequence(['\\right'], depth);
@@ -559,6 +646,48 @@ class LatexParser {
     if (!group) throw new SyntaxError();
     this.position += group[0].length;
     return group[1]!;
+  }
+
+  private readBalancedGroupLiteral(): string {
+    this.skipWhitespace();
+    if (!this.consume('{')) throw new SyntaxError();
+    const start = this.position;
+    let depth = 1;
+    while (this.position < this.source.length && depth > 0) {
+      const ch = this.source[this.position++]!;
+      if (ch === '\\' && this.position < this.source.length) {
+        this.position++;
+        continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+    }
+    if (depth !== 0) throw new SyntaxError();
+    return this.source.slice(start, this.position - 1);
+  }
+
+  private readNegatedAtom(depth: number): Formula {
+    this.skipWhitespace();
+    const negatedMap: Record<string, string> = {
+      '=': '≠',
+      '<': '≮',
+      '>': '≯',
+      '\\in': '∉',
+      '\\exists': '∄',
+      '\\subset': '⊄',
+      '\\subseteq': '⊈',
+      '\\equiv': '≢',
+    };
+    for (const [token, replacement] of Object.entries(negatedMap)) {
+      if (
+        this.source.startsWith(token, this.position) &&
+        (!/[A-Za-z]$/u.test(token) || !/[A-Za-z]/u.test(this.source[this.position + token.length] ?? ''))
+      ) {
+        this.position += token.length;
+        return { kind: 'symbol', value: replacement };
+      }
+    }
+    return { kind: 'accent', accent: 'cancel', value: this.readArgument(depth) };
   }
 
   private readMatrix(depth: number): Formula {

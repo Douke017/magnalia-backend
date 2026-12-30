@@ -41,6 +41,7 @@ function formatFriendlyIssue(issue: { codigo: string; mensaje: string }) {
 
 interface ReportExerciseCard {
   label: string;
+  unassignedReview: boolean;
   status: 'CORRECTO' | 'INCORRECTO' | 'INCONCLUSO' | 'PENDIENTE' | 'DOCENTE' | null;
   points: number | null;
   maximum: number | null;
@@ -49,7 +50,26 @@ interface ReportExerciseCard {
   expectedFormula: RichContent | null;
   evidence: { pagina: number; paso: number; ejercicio?: string } | null;
   observations: { category: string; detail: RichContent; pagina: number; paso: number }[];
-  procedure: { uncertain: boolean; content: RichContent | null; pagina: number; paso: number }[];
+  procedure: {
+    uncertain: boolean;
+    tone: 'error' | 'review' | null;
+    content: RichContent | null;
+    pagina: number;
+    paso: number;
+  }[];
+}
+
+function observationPriority(category: string): number {
+  if (category === 'ERROR_SUSTENTADO') return 0;
+  if (category === 'PROCEDIMIENTO_POR_REVISAR') return 1;
+  if (category === 'DUDA_DE_LECTURA') return 2;
+  return 3;
+}
+
+function numericPrefix(rawLabel: string): string | null {
+  const key = exerciseIdentity(rawLabel).key;
+  if (!key || key === 'sin identificar') return null;
+  return /^(\d+)/u.exec(key)?.[1] ?? null;
 }
 
 export function buildExerciseCards(input: GenerateReportPdfInput): ReportExerciseCard[] {
@@ -119,6 +139,7 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
       label: needsReview
         ? 'Por revisar · Hoja ' + source.pagina + ' · ' + rawLabel
         : formatExerciseLabel(referenceKeys.includes(key) ? key : rawLabel),
+      unassignedReview: Boolean(needsReview),
       status: null,
       points: null,
       maximum: null,
@@ -148,14 +169,29 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
       item.resultadoEsperado === null ? null : latexToReportContent(item.resultadoEsperado);
   }
 
+  const reviewAnchorTarget = new Map<ReportExerciseCard, ReportExerciseCard>();
+  let previousStepCard: ReportExerciseCard | null = null;
+
   for (const step of steps) {
     const card = ensureCard(step.ejercicio, step);
+    if (card.unassignedReview && !reviewAnchorTarget.has(card)) {
+      const prefix = numericPrefix(step.ejercicio);
+      const prefixMatches = prefix
+        ? cards.filter((c) => !c.unassignedReview && numericPrefix(c.label) === prefix)
+        : [];
+      const target: ReportExerciseCard | null = prefixMatches.at(-1) ?? previousStepCard;
+      if (target && target !== card) {
+        reviewAnchorTarget.set(card, target);
+      }
+    }
     card.procedure.push({
       uncertain: step.lectura === 'DUDOSA' || step.latex === null,
+      tone: null,
       content: step.latex === null ? null : latexToReportContent(step.latex),
       pagina: step.pagina,
       paso: step.paso,
     });
+    previousStepCard = card;
   }
 
   for (const obs of input.observations) {
@@ -178,7 +214,45 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
     }
   }
 
-  return cards;
+  for (const card of cards) {
+    card.observations.sort(
+      (left, right) =>
+        left.pagina - right.pagina ||
+        left.paso - right.paso ||
+        observationPriority(left.category) - observationPriority(right.category),
+    );
+    for (const step of card.procedure) {
+      const stepObs = card.observations.filter(
+        (obs) => obs.pagina === step.pagina && obs.paso === step.paso,
+      );
+      if (stepObs.some((obs) => obs.category === 'ERROR_SUSTENTADO')) {
+        step.tone = 'error';
+      } else if (stepObs.length > 0 || step.uncertain) {
+        step.tone = 'review';
+      }
+    }
+  }
+
+  const orderedCards = cards.filter((card) => !reviewAnchorTarget.has(card));
+  for (const card of cards) {
+    const anchorTarget = reviewAnchorTarget.get(card);
+    if (!anchorTarget) continue;
+    const targetIndex = orderedCards.indexOf(anchorTarget);
+    if (targetIndex === -1) {
+      orderedCards.push(card);
+      continue;
+    }
+    let insertAt = targetIndex + 1;
+    while (
+      insertAt < orderedCards.length &&
+      reviewAnchorTarget.get(orderedCards[insertAt]!) === anchorTarget
+    ) {
+      insertAt++;
+    }
+    orderedCards.splice(insertAt, 0, card);
+  }
+
+  return orderedCards;
 }
 
 export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
@@ -217,10 +291,6 @@ export class TypstCliCompilerAdapter implements ReportPdfGeneratorPort {
               }
             : null,
           exercises: buildExerciseCards(input),
-          reference: input.reference.map(({ ejercicio: exercise, pasos: steps }) => ({
-            label: formatExerciseLabel(exercise),
-            lines: steps.map(({ latex }) => latexToReportContent(latex)),
-          })),
         };
 
         await copyFile(template, main);

@@ -52,3 +52,16 @@ it('preserves consecutive Spanish umlauts in a sentence', () => {
   expect(latexToReportContent(String.raw`\text{ping\"uino y cig\"ueña}`))
     .toEqual({ kind: 'literal', value: 'pingüino y cigüeña' });
 });
+
+it('renders quoted variable names, smart TeX quotes, umlaut accent typos, cancellations, and row arrows without placeholders', () => {
+  for (const expression of [
+    String.raw`\text{El valor de } "a" \text{ para que sea continua es } [a = -5]`,
+    String.raw`\text{El valor d\"b\" para que sea continua es } [b = -16]`,
+    '\\text{El valor de ``a\'\' para que sea continua es } [a = -5]',
+    String.raw`\frac{0}{0}~\text{indeterminaci\"on}`,
+    String.raw`\frac{\cancel{x}(2)}{(x)(\sqrt{1+x}+\sqrt{1-x})} \xrightarrow{F_2 - 2F_1} \overset{\text{Ind.}}{=} 1`,
+  ]) {
+    const rendered = JSON.stringify(latexToReportContent(expression));
+    expect(rendered).not.toContain('Fórmula pendiente');
+  }
+});

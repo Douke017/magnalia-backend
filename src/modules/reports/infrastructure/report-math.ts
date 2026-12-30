@@ -112,9 +112,13 @@ function parseMath(source: string): Formula[] | undefined {
           for (const row of node.rows) for (const cell of row) visit(cell);
           break;
         }
-        case 'text':
-          if (LATEX_COMMAND.test(node.value)) node.value = UNRENDERED;
+        case 'text': {
+          const unwrapped = renderInlineSymbolsInProse(
+            node.value.replace(/\\text(?:rm|bf|it|normal)?\{([^{}]*)\}/gu, '$1'),
+          );
+          node.value = LATEX_COMMAND.test(unwrapped) ? UNRENDERED : unwrapped;
           break;
+        }
       }
     }
   };
@@ -157,27 +161,58 @@ const PROSE_SYMBOLS: Record<string, string> = {
   cdot: '⋅',
   times: '×',
   pm: '±',
+  mp: '∓',
+  lq: '‘',
+  rq: '’',
+  textquotedblleft: '“',
+  textquotedblright: '”',
+  quad: ' ',
+  qquad: '  ',
 };
 
 function renderInlineSymbolsInProse(value: string): string {
-  return value.replace(/\\([A-Za-z]+)\b/gu, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(PROSE_SYMBOLS, name) ? PROSE_SYMBOLS[name]! : match,
-  );
+  return value
+    .replace(/\\text(?:rm|bf|it|normal)?\{([^{}]*)\}/gu, '$1')
+    .replace(/\\([A-Za-z]+)\b/gu, (match, name: string) =>
+      Object.prototype.hasOwnProperty.call(PROSE_SYMBOLS, name) ? PROSE_SYMBOLS[name]! : match,
+    );
 }
 
 // Interpret display escapes without rewriting the stored source or editor offsets.
 // Consume row breaks as a pair. In Spanish \" can also delimit quoted text.
 function displayEscapes(source: string): string {
-  return source.replace(
-    /\\\\|(?<!\p{L})\\"([^"\\{}]*)\\"|\\textcircled\s*\{\s*(0|[1-9]|1\d|20)\s*\}|\\(['"~])(?:\{([aeiouAEIOUnN]|\\i)\}|([aeiouAEIOUnN]|\\i\b))|\\"/gu,
-    (original, quote?: string, number?: string, accent?: string, grouped?: string, single?: string) => {
+  const withSmartQuotes = source.replace(/``([^`'\n]{1,120})''/gu, '“$1”');
+  return withSmartQuotes.replace(
+    /\\\\|(?<=\p{L}{2})\\"([aeoAEO])(?=\p{L})|(?<!\p{L})\\"([^"\\{}]*)\\"|\\textcircled\s*\{\s*(0|[1-9]|1\d|20)\s*\}|\\(['"~^`])(?:\{([aeiouAEIOUnN]|\\i)\}|([aeiouAEIOUnN]|\\i\b))|\\"/gu,
+    (
+      original,
+      misplacedAcute?: string,
+      quote?: string,
+      number?: string,
+      accent?: string,
+      grouped?: string,
+      single?: string,
+    ) => {
+      if (misplacedAcute !== undefined) {
+        return (misplacedAcute + '\u0301').normalize('NFC');
+      }
       if (quote !== undefined) return '"' + quote + '"';
-      if (number !== undefined) return number === '0' ? '⓪' : String.fromCodePoint(0x245f + Number(number));
+      if (number !== undefined)
+        return number === '0' ? '⓪' : String.fromCodePoint(0x245f + Number(number));
       const letter = grouped ?? single;
       if (!letter) return original === '\\"' ? '"' : original;
-      if (accent === '"' && !/[uU]/u.test(letter)) return '"' + original.slice(2);
+      if (accent === '"' && !/[uUiI]/u.test(letter)) return '"' + original.slice(2);
       const base = letter === '\\i' ? 'i' : letter;
-      const mark = accent === "'" ? '\u0301' : accent === '~' ? '\u0303' : '\u0308';
+      const mark =
+        accent === "'"
+          ? '\u0301'
+          : accent === '~'
+            ? '\u0303'
+            : accent === '^'
+              ? '\u0302'
+              : accent === '`'
+                ? '\u0300'
+                : '\u0308';
       return (base + mark).normalize('NFC');
     },
   );
