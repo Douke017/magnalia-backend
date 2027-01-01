@@ -9,7 +9,7 @@ import {
   InvalidBookletResultError,
   type BookletTranscriber,
 } from '../application/ports/verification.port.js';
-import { STEP_CLOSING_MARKS } from '../domain/booklet-evaluation.types.js';
+import { STEP_CLOSING_MARKS, type StepRegion } from '../domain/booklet-evaluation.types.js';
 import { STEP_READINGS } from '../../../common/constants/app.constants.js';
 
 const schema = {
@@ -24,13 +24,49 @@ const schema = {
           latex: { type: ['string', 'null'] },
           lectura: { type: 'string', enum: [...STEP_READINGS] },
           marcaCierre: { type: 'string', enum: [...STEP_CLOSING_MARKS] },
+          box2d: {
+            type: ['array', 'null'],
+            description:
+              'Recuadro [ymin, xmin, ymax, xmax] en escala entera de 0 a 1000 del paso sobre la imagen, o null si no es posible delimitarlo con certeza.',
+            items: { type: 'integer', minimum: 0, maximum: 1000 },
+            minItems: 4,
+            maxItems: 4,
+          },
         },
-        required: ['ejercicio', 'latex', 'lectura'],
+        required: ['ejercicio', 'latex', 'lectura', 'box2d'],
       },
     },
   },
   required: ['pasos'],
 } as const;
+
+function parseBox2dRegion(raw: unknown): StepRegion | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) {
+    return undefined;
+  }
+  const [top, left, bottom, right] = raw;
+  if (
+    !raw.every(Number.isSafeInteger) ||
+    top < 0 || left < 0 || bottom > 1000 || right > 1000 ||
+    right - left < 10 || bottom - top < 8 ||
+    (right - left === 1000 && bottom - top === 1000)
+  ) return undefined;
+  return { x: left, y: top, ancho: right - left, alto: bottom - top };
+}
+
+// Repeated boxes cannot distinguish the steps they are meant to identify.
+function pageRegions(steps: readonly unknown[]): (StepRegion | undefined)[] {
+  const counts = new Map<string, number>();
+  const regions = steps.map((step) => {
+    if (!step || typeof step !== 'object' || !('box2d' in step)) return undefined;
+    const region = parseBox2dRegion(step.box2d);
+    if (!region) return undefined;
+    const key = JSON.stringify(region);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { key, region };
+  });
+  return regions.map((item) => item && counts.get(item.key) === 1 ? item.region : undefined);
+}
 
 const INSTRUCTION = loadInstruction('transcripcion');
 
@@ -103,38 +139,25 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
       } | null;
       if (!Array.isArray(data?.pasos))
         throw new InvalidBookletResultError();
-      const sanitizedSteps = data.pasos.flatMap((raw): unknown[] => {
-        if (raw === null || typeof raw !== 'object') return [raw];
+      const regions = pageRegions(data.pasos);
+      const sanitizedSteps = data.pasos.map((raw, index): unknown => {
+        if (raw === null || typeof raw !== 'object') return raw;
         const step = raw as Record<string, unknown>;
         const reading = step['lectura'];
         const rawLatex = typeof step['latex'] === 'string' ? step['latex'].trim() : null;
         const rawEnding = step['marcaCierre'];
         const ending = STEP_CLOSING_MARKS.find(mark => mark === rawEnding);
-        if (reading === 'DUDOSA') {
-          return [
-            {
-              ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
-                ? step['ejercicio'].trim()
-                : 'Sin identificar',
-              latex: null,
-              lectura: 'DUDOSA',
-              ...(ending && ending !== 'LIMITE_VISIBLE' ? { marcaCierre: ending } : {}),
-            },
-          ];
-        }
-        if (reading === 'LEGIBLE' && (!rawLatex || rawLatex.length === 0)) {
-          return [];
-        }
-        return [
-          {
-            ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
-              ? step['ejercicio'].trim()
-              : 'Sin identificar',
-            latex: rawLatex,
-            lectura: reading,
-            ...(ending ? { marcaCierre: ending } : {}),
-          },
-        ];
+        const region = regions[index];
+        const uncertain = reading === 'DUDOSA' || (reading === 'LEGIBLE' && !rawLatex);
+        return {
+          ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
+            ? step['ejercicio'].trim()
+            : 'Sin identificar',
+          latex: uncertain ? null : rawLatex,
+          lectura: uncertain ? 'DUDOSA' : reading,
+          ...(ending && !(uncertain && ending === 'LIMITE_VISIBLE') ? { marcaCierre: ending } : {}),
+          ...(region ? { region } : {}),
+        };
       });
       return {
         model: response.model?.trim() || this.model,

@@ -354,6 +354,30 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
       expect(result.assessment.items.map((item) => item.puntos)).toEqual([a, b]);
     },
   );
+
+  it('retains 499, 500, 501, and long accented LaTeX motivos intact without 500/600-character truncation', () => {
+    const closingMarker = 'Conclusión verificada: sistema consistente con solución única.';
+    const accentedLatexMotivo =
+      'Planteaste con claridad la reducción de Gauss-Jordan y aplicaste la operación elemental $F_1 = F_1 + 2F_2$ conservando la fracción $\\frac{1}{2}$ sin pérdida de precisión aritmética en ninguna fila de la matriz aumentada. ' +
+      'Además comprobaste explícitamente ambos valores $x = 4$ e $y = \\frac{1}{2}$ en las dos ecuaciones originales del sistema lineal antes de recuadrar la respuesta final, demostrando dominio del método autorizado en la asignatura. ' +
+      'Mantén esa verificación algebraica paso a paso en futuros ejercicios con parámetros o matrices de mayor dimensión. ' +
+      closingMarker;
+
+    expect(Array.from(accentedLatexMotivo).length).toBeGreaterThan(600);
+
+    for (const candidateMotivo of [
+      `${'c'.repeat(485)} [CIERRE-499!]`,
+      `${'c'.repeat(486)} [CIERRE-500!]`,
+      `${'c'.repeat(487)} [CIERRE-501!]`,
+      accentedLatexMotivo,
+    ]) {
+      const evaluated = score([answer], [{ ...verdict, motivo: candidateMotivo }]);
+      expect(evaluated.assessment.items[0]?.motivo).toBe(candidateMotivo);
+    }
+    expect(Array.from(`${'c'.repeat(485)} [CIERRE-499!]`).length).toBe(499);
+    expect(Array.from(`${'c'.repeat(486)} [CIERRE-500!]`).length).toBe(500);
+    expect(Array.from(`${'c'.repeat(487)} [CIERRE-501!]`).length).toBe(501);
+  });
 });
 
 function stepAnchor({ ejercicio, pagina, paso }: TranscribedStep) {

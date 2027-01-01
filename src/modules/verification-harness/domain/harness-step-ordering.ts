@@ -5,6 +5,7 @@ import {
 import { createStepCounter } from './booklet-step-identity.js';
 import type {
   Phase1Observation,
+  StepRegion,
   TranscribedStep,
 } from './booklet-evaluation.types.js';
 
@@ -20,6 +21,11 @@ export type HarnessStepState =
 export type StoredClosingMark = 'RESPUESTA' | 'FINAL' | null;
 
 export interface RawHarnessPageStep {
+  readonly pasoId?: string;
+  readonly ejercicioId?: string | null;
+  readonly corregido?: boolean;
+  readonly latexOriginal?: string | null;
+  readonly region?: StepRegion | null;
   readonly ejercicio: string;
   readonly latex: string | null;
   readonly lectura: TranscribedStep['lectura'];
@@ -44,11 +50,13 @@ export interface OrderedHarnessStep extends TranscribedStep {
 }
 
 export interface PersistedDevelopmentStepRow {
+  readonly stepId?: string;
   readonly exerciseId: string | null;
   readonly exerciseLabel: string;
   readonly pageNumber: number;
   readonly pageOrder: number;
   readonly stepNumber: number;
+  readonly region: StepRegion | null;
   readonly readLatex: string | null;
   readonly storedClosingMark: StoredClosingMark;
   readonly stepState: HarnessStepState;
@@ -185,6 +193,11 @@ export function orderStepsForHarness(
       }
 
       ordered.push({
+        ...(raw.pasoId !== undefined ? { pasoId: raw.pasoId } : {}),
+        ...(raw.ejercicioId !== undefined ? { ejercicioId: raw.ejercicioId } : {}),
+        ...(raw.corregido !== undefined ? { corregido: raw.corregido } : {}),
+        ...(raw.latexOriginal !== undefined ? { latexOriginal: raw.latexOriginal } : {}),
+        ...(raw.region !== undefined ? { region: raw.region } : {}),
         ejercicio: label,
         pagina: page.pageNumber,
         paso: stepNumber,
@@ -195,7 +208,7 @@ export function orderStepsForHarness(
           : {}),
         ...(reviewFor ? { continuityReviewFor: reviewFor } : {}),
         pageOrder: index + 1,
-        resolvedExerciseId,
+        resolvedExerciseId: raw.ejercicioId !== undefined ? raw.ejercicioId : resolvedExerciseId,
         storedClosingMark: toStoredClosingMark(raw.marcaCierre),
       });
     }
@@ -212,6 +225,11 @@ export function orderTranscribedStepsForHarness(
   for (const step of transcription) {
     const list = byPage.get(step.pagina) ?? [];
     list.push({
+      ...(step.pasoId !== undefined ? { pasoId: step.pasoId } : {}),
+      ...(step.ejercicioId !== undefined ? { ejercicioId: step.ejercicioId } : {}),
+      ...(step.corregido !== undefined ? { corregido: step.corregido } : {}),
+      ...(step.latexOriginal !== undefined ? { latexOriginal: step.latexOriginal } : {}),
+      ...(step.region !== undefined ? { region: step.region } : {}),
       ejercicio: step.ejercicio,
       latex: step.latex,
       lectura: step.lectura,
@@ -284,18 +302,24 @@ export function mergeObservationsIntoHarnessSteps(
     const key = stepObservationKey(step.ejercicio, step.pagina, step.paso);
     const matched = observationsByAnchor.get(key) ?? [];
 
+    const baseFields = {
+      ...(step.pasoId !== undefined ? { stepId: step.pasoId } : {}),
+      exerciseId: step.resolvedExerciseId,
+      exerciseLabel: step.ejercicio,
+      pageNumber: step.pagina,
+      pageOrder: step.pageOrder,
+      stepNumber: step.paso,
+      region: step.region ?? null,
+      storedClosingMark: step.storedClosingMark,
+    } as const;
+
     if (step.lectura === 'DUDOSA' || step.latex === null) {
       const detail =
         matched.find((item) => item.categoria === 'DUDA_DE_LECTURA')?.detalle ??
         'No se distingue con certeza el desarrollo de este paso en la página indicada.';
       return {
-        exerciseId: step.resolvedExerciseId,
-        exerciseLabel: step.ejercicio,
-        pageNumber: step.pagina,
-        pageOrder: step.pageOrder,
-        stepNumber: step.paso,
+        ...baseFields,
         readLatex: null,
-        storedClosingMark: step.storedClosingMark,
         stepState: 'DUDA_LECTURA',
         errorTypeCode: 'LECTURA_DUDOSA',
         verificationDetail: detail,
@@ -304,13 +328,9 @@ export function mergeObservationsIntoHarnessSteps(
 
     if (step.continuityReviewFor) {
       return {
+        ...baseFields,
         exerciseId: null,
-        exerciseLabel: step.ejercicio,
-        pageNumber: step.pagina,
-        pageOrder: step.pageOrder,
-        stepNumber: step.paso,
         readLatex: step.latex,
-        storedClosingMark: step.storedClosingMark,
         stepState: 'NO_VERIFICABLE',
         errorTypeCode: 'CONTINUIDAD_POR_REVISAR',
         verificationDetail: matched.find(item => item.categoria === 'PROCEDIMIENTO_POR_REVISAR')?.detalle ?? null,
@@ -319,13 +339,8 @@ export function mergeObservationsIntoHarnessSteps(
 
     if (matched.length === 0) {
       return {
-        exerciseId: step.resolvedExerciseId,
-        exerciseLabel: step.ejercicio,
-        pageNumber: step.pagina,
-        pageOrder: step.pageOrder,
-        stepNumber: step.paso,
+        ...baseFields,
         readLatex: step.latex,
-        storedClosingMark: step.storedClosingMark,
         stepState: 'VALIDO',
         errorTypeCode: null,
         verificationDetail: null,
@@ -344,13 +359,8 @@ export function mergeObservationsIntoHarnessSteps(
 
     if (primary.categoria === 'ERROR_SUSTENTADO') {
       return {
-        exerciseId: step.resolvedExerciseId,
-        exerciseLabel: step.ejercicio,
-        pageNumber: step.pagina,
-        pageOrder: step.pageOrder,
-        stepNumber: step.paso,
+        ...baseFields,
         readLatex: step.latex,
-        storedClosingMark: step.storedClosingMark,
         stepState: 'ERROR_INICIAL',
         errorTypeCode: 'ERROR_SUSTENTADO',
         verificationDetail: combinedDetail,
@@ -359,13 +369,8 @@ export function mergeObservationsIntoHarnessSteps(
 
     if (primary.categoria === 'PROCEDIMIENTO_POR_REVISAR') {
       return {
-        exerciseId: step.resolvedExerciseId,
-        exerciseLabel: step.ejercicio,
-        pageNumber: step.pagina,
-        pageOrder: step.pageOrder,
-        stepNumber: step.paso,
+        ...baseFields,
         readLatex: step.latex,
-        storedClosingMark: step.storedClosingMark,
         stepState: 'NO_VERIFICABLE',
         errorTypeCode: 'PROCEDIMIENTO_POR_REVISAR',
         verificationDetail: combinedDetail,
@@ -373,13 +378,8 @@ export function mergeObservationsIntoHarnessSteps(
     }
 
     return {
-      exerciseId: step.resolvedExerciseId,
-      exerciseLabel: step.ejercicio,
-      pageNumber: step.pagina,
-      pageOrder: step.pageOrder,
-      stepNumber: step.paso,
+      ...baseFields,
       readLatex: step.latex,
-      storedClosingMark: step.storedClosingMark,
       stepState: 'DUDA_LECTURA',
       errorTypeCode: 'LECTURA_DUDOSA',
       verificationDetail: combinedDetail,

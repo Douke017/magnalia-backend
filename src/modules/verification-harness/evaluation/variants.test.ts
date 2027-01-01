@@ -35,12 +35,12 @@ await test('ships only the two approved instructions, without the local trial', 
     'context/transcripcion.md',
   ]);
   assert.ok(!entries.includes('evaluation') && !entries.includes('skills'));
-  // Reviewed baselines for the original reader and the evidence-first comparator. Update after deliberate review.
+  // Reviewed baselines for the region-aware reader and the evidence-first comparator. Update after deliberate review.
   for (const [role, expected] of Object.entries({
     comparacion:
       '1fce6d7ffa21508b36186bc88c3fe7326ac87449581e95a18396dee9d1bee1ff',
     transcripcion:
-      '62051df9422c36554412eabff0a0e3847deb89d6ce48e546904d07e0518d388a',
+      'f832b459dfe223ed098b0cea51ec58db3df45409bf88466891f6d18a5b7f0f62',
   })) {
     assert.ok(role === 'comparacion' || role === 'transcripcion');
     const file = 'context/' + role + '.md';

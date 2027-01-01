@@ -21,8 +21,8 @@ export function validatePage(result: {
   }
   const steps = (result.steps as unknown[]).map((input) => {
     if (input === null || typeof input !== 'object') throw new InvalidBookletResultError();
-    const { ejercicio, latex, lectura, marcaCierre } = input as Record<string, unknown>;
-    const step = normalizeReadingStep({ ejercicio, latex, lectura, marcaCierre });
+    const { ejercicio, latex, lectura, marcaCierre, region } = input as Record<string, unknown>;
+    const step = normalizeReadingStep({ ejercicio, latex, lectura, marcaCierre, region });
     if (!step) throw new InvalidBookletResultError();
     return step;
   });

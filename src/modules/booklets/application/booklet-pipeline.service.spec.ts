@@ -316,12 +316,117 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
         return '77777777-7777-4777-8777-777777777777';
       }),
     });
-    expect(
-      await pdfSut.service.process(
+    await expect(
+      pdfSut.service.process(
         createBaseLease('GENERANDO_PDF'),
         () => pdfLeaseLost,
       ),
-    ).toBe('DESCARTADO');
+    ).resolves.toBe('DESCARTADO');
     expect(pdfSut.finalizeReportMock).not.toHaveBeenCalled();
+  });
+
+  it('scopes comparison exclusively to the edited exercise branch during selective revalidation', async () => {
+    const compareMock = vi.fn<BookletComparator['compare']>().mockResolvedValue({
+      model: 'gemini-4-hydrogen',
+      observations: [],
+      verdicts: [
+        {
+          ejercicioId: 'ex-1a',
+          estado: 'CORRECTO',
+          motivo: 'Paso corregido y resultado válido.',
+          resultadoLeido: 'x = 4',
+          evidencia: { pagina: 1, paso: 2, ejercicio: '1a' },
+        },
+      ],
+    });
+    const sut = buildSut();
+    Object.assign(sut.service, { comparator: { compare: compareMock } });
+    const getInputMock = vi.fn().mockResolvedValue({
+      referenceId: '44444444-4444-4444-8444-444444444444',
+      completePages: true,
+      rubric: [
+        { nombre: 'General', descripcion: 'Justificar operaciones.' },
+        { nombre: 'Solo 1a', descripcion: 'Usar Gauss.', ejercicios: ['1a'] },
+        { nombre: 'Solo 1b', descripcion: 'Usar Cramer.', ejercicios: ['1b'] },
+      ],
+      selectiveTarget: {
+        stepId: 'step-1a-2',
+        exerciseId: 'ex-1a',
+        pageNumber: 1,
+        pageOrder: 2,
+      },
+      referenceEntries: [
+        {
+          ejercicioId: 'ex-1-parent',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [],
+          criterioResultado: null,
+        },
+        {
+          ejercicioId: 'ex-1a',
+          ejercicio: '1a',
+          claveEjercicio: '1a',
+          clavePadre: '1',
+          pasos: [{ numero: 1, latex: 'x = 4' }],
+          criterioResultado: { resultadoEsperado: 'x = 4', puntajeMaximo: 5 },
+        },
+        {
+          ejercicioId: 'ex-1b',
+          ejercicio: '1b',
+          claveEjercicio: '1b',
+          clavePadre: '1',
+          pasos: [{ numero: 1, latex: 'y = 7' }],
+          criterioResultado: { resultadoEsperado: 'y = 7', puntajeMaximo: 5 },
+        },
+      ],
+      report: {
+        version: 1,
+        exam: { title: 'Parcial 1', maximumScore: 10 },
+        student: { name: 'Estudiante', email: 'est@ucb.edu.bo' },
+        section: {
+          designation: 'Paralelo 1',
+          subjectCode: 'MAT-103',
+          subjectName: 'Álgebra Lineal',
+          termPeriod: '1-2026',
+        },
+        completePages: true,
+        estimatedScore: 5,
+        reference: [],
+        transcription: [
+          { pasoId: 'step-1a-1', ejercicioId: 'ex-1a', pagina: 1, paso: 1, ejercicio: '1a', latex: '2x = 8', lectura: 'LEGIBLE' },
+          { pasoId: 'step-1a-2', ejercicioId: 'ex-1a', corregido: true, latexOriginal: null, pagina: 1, paso: 2, ejercicio: '1a', latex: 'x = 4', lectura: 'LEGIBLE' },
+          { pasoId: 'step-1b-1', ejercicioId: 'ex-1b', pagina: 1, paso: 1, ejercicio: '1b', latex: 'y = 7', lectura: 'LEGIBLE' },
+        ],
+        observations: [],
+        assessment: null,
+        issues: [],
+      },
+    });
+    Object.assign(sut.service, {
+      repository: {
+        getInput: getInputMock,
+        finalizeComparison: sut.finalizeComparisonMock,
+      },
+    });
+
+    const outcome = await sut.service.process(
+      createBaseLease('COMPARANDO'),
+      () => false,
+    );
+
+    expect(outcome).toBe('CONSOLIDADO');
+    expect(compareMock).toHaveBeenCalledTimes(1);
+    const callArg = compareMock.mock.calls[0]![0];
+    expect(callArg.referenceEntries.map((r) => r.ejercicioId)).toEqual([
+      'ex-1-parent',
+      'ex-1a',
+    ]);
+    expect(callArg.transcription).toEqual([
+      { pagina: 1, paso: 1, ejercicio: '1a', latex: '2x = 8', lectura: 'LEGIBLE' },
+      { pagina: 1, paso: 2, ejercicio: '1a', latex: 'x = 4', lectura: 'LEGIBLE' },
+    ]);
+    expect(callArg.rubric?.map((r) => r.nombre)).toEqual(['General', 'Solo 1a']);
   });
 });

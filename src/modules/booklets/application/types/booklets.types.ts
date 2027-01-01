@@ -11,11 +11,13 @@ import type {
 } from '../../../verification-harness/domain/booklet-evaluation.types.js';
 
 export {
+  MAX_ASSESSMENT_REASON_LENGTH,
   RESULT_ASSESSMENT_STATUSES,
   type BookletIssue,
   type Phase1Observation,
   type ResultAssessment,
   type ResultAssessmentItem,
+  type StepRegion,
   type TranscribedStep,
 } from '../../../verification-harness/domain/booklet-evaluation.types.js';
 

@@ -1146,7 +1146,14 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  c.estado_informe,
                  c.actualizado_en,
                  c.incidencia_reintentable,
+                 EXISTS (
+                   SELECT 1
+                   FROM paso_desarrollo pd
+                   WHERE pd.cuadernillo_id = c.id
+                     AND pd.tipo_error_codigo = 'REVALIDACION_PENDIENTE'
+                 ) AS has_selective_revalidation,
                  tc.id AS trabajo_id,
+                 tc.etapa_cuadernillo AS trabajo_etapa,
                  tc.intentos AS trabajo_intentos,
                  tc.max_intentos AS trabajo_max_intentos,
                  tc.ultimo_error_codigo AS trabajo_ultimo_error
@@ -1155,7 +1162,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                INNER JOIN paralelo p ON p.id = ex.paralelo_id
                INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
                LEFT JOIN LATERAL (
-                 SELECT id, intentos, max_intentos, ultimo_error_codigo
+                 SELECT id, etapa_cuadernillo, intentos, max_intentos, ultimo_error_codigo
                  FROM trabajo_cola
                  WHERE referencia_entidad_id = c.id AND tipo = ?
                  ORDER BY creado_en DESC
@@ -1176,7 +1183,9 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
             )) as
             | (BookletRow & {
                 incidencia_reintentable: boolean;
+                has_selective_revalidation: boolean;
                 trabajo_id: string | null;
+                trabajo_etapa: ClaimedBookletJob['stage'] | null;
                 trabajo_intentos: number | null;
                 trabajo_max_intentos: number | null;
                 trabajo_ultimo_error: ProcessingIssueCode | null;
@@ -1222,10 +1231,16 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
             .run(nowIso, nowIso, row.trabajo_id);
 
           const isPdfRetry =
+            row.trabajo_etapa === 'GENERANDO_PDF' ||
             row.trabajo_ultimo_error === 'COMPILACION_FALLIDA';
+          const isSelectiveComparisonRetry =
+            row.trabajo_etapa === 'COMPARANDO' &&
+            row.has_selective_revalidation;
           const nextProcessState: BookletProcessState = isPdfRetry
             ? 'POR_CONFIRMAR'
-            : 'EN_COLA';
+            : isSelectiveComparisonRetry
+              ? 'VERIFICANDO'
+              : 'EN_COLA';
           const nextReportState: BookletReportState = isPdfRetry
             ? 'PENDIENTE'
             : 'SIN_GENERAR';
@@ -1398,6 +1413,15 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                  AND e.estado_referencia = 'CONFIRMADA'
              )
              WHERE id = ?
+               AND (
+                 referencia_version_comparada IS NULL
+                 OR NOT EXISTS (
+                   SELECT 1
+                   FROM paso_desarrollo pd
+                   WHERE pd.cuadernillo_id = cuadernillo.id
+                     AND pd.tipo_error_codigo = 'REVALIDACION_PENDIENTE'
+                 )
+               )
                AND EXISTS (
                  SELECT 1
                  FROM examen e

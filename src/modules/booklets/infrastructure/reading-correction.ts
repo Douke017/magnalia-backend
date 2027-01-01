@@ -10,6 +10,39 @@ import {
   type ReadingCorrection,
 } from '../application/types/booklets.types.js';
 
+// Archive exactly once in the editing transaction. Worker retries never write history.
+async function invalidateAssessment(
+  db: SqlConnection,
+  booklet: string,
+  exercise: string,
+): Promise<void> {
+  const archived = await db.prepare(
+    `INSERT INTO historial_valoracion_ejercicio (
+       cuadernillo_id, ejercicio_id, referencia_version, estado_evaluacion,
+       resultado_leido_latex, evidencia_pagina, evidencia_paso, evidencia_ejercicio,
+       puntaje_propuesto, fundamento, accion_docente, puntaje_final, motivo_docente, decidido_en
+     )
+     SELECT v.cuadernillo_id, v.ejercicio_id, c.referencia_version_comparada, v.estado_evaluacion,
+            v.resultado_leido_latex, v.evidencia_pagina, v.evidencia_paso, v.evidencia_ejercicio,
+            v.puntaje_propuesto, v.fundamento, v.accion_docente, v.puntaje_final, v.motivo_docente, v.decidido_en
+     FROM valoracion_ejercicio v JOIN cuadernillo c ON c.id = v.cuadernillo_id
+     WHERE v.cuadernillo_id = ? AND v.ejercicio_id = ?
+     FOR UPDATE OF v`,
+  ).run(booklet, exercise);
+  if (archived.changes !== 1) throw new ReadingConflictError();
+
+  const pending = await db.prepare(
+    `UPDATE valoracion_ejercicio
+     SET estado_evaluacion = 'PENDIENTE', puntaje_propuesto = NULL,
+         resultado_leido_latex = NULL, evidencia_pagina = NULL,
+         evidencia_paso = NULL, evidencia_ejercicio = NULL,
+         fundamento = 'Lectura corregida pendiente de comparación.',
+         accion_docente = CASE WHEN puntaje_final IS NOT NULL THEN 'RESUELTA_MANUAL' END
+     WHERE cuadernillo_id = ? AND ejercicio_id = ?`,
+  ).run(booklet, exercise);
+  if (pending.changes !== 1) throw new ReadingConflictError();
+}
+
 export async function correctStoredReading(
   db: SqlConnection,
   teacher: string,
@@ -54,6 +87,7 @@ export async function correctStoredReading(
       );
     }
     const now = new Date().toISOString();
+    let selectiveExerciseId: string | null = null;
     if (lectura) {
       const step = await db
         .prepare<[string, string], { ejercicio_id: string | null }>(
@@ -64,7 +98,7 @@ export async function correctStoredReading(
         )
         .get(lectura.pasoId, booklet);
       if (!step) throw new BookletNotFoundError();
-      if (step.ejercicio_id !== (puntaje?.ejercicioId ?? null)) {
+      if (puntaje && step.ejercicio_id !== puntaje.ejercicioId) {
         throw new InvalidBookletRequestError(
           'Solo puedes revisar el puntaje del ejercicio al que pertenece este paso.',
         );
@@ -82,14 +116,23 @@ export async function correctStoredReading(
           'Escribe la expresión que figura en la hoja.',
         );
       }
-      // Keep the original reading, exercise, label and every other step intact.
+      selectiveExerciseId = step.ejercicio_id;
+      if (selectiveExerciseId !== null) {
+        await invalidateAssessment(db, booklet, selectiveExerciseId);
+      }
+      // Keep the original reading, region, exercise, label and every other step intact.
       const updated = await db
         .prepare(
           `UPDATE paso_desarrollo SET latex_corregido_docente=?, estado_paso='RECTIFICADO',
-           detalle_verificacion=NULL, tipo_error_codigo=NULL, paso_origen_error_id=NULL,
+           detalle_verificacion=NULL, tipo_error_codigo=?, paso_origen_error_id=NULL,
            verificador_codigo=NULL, verificador_hash=NULL WHERE id=? AND cuadernillo_id=?`,
         )
-        .run(latex, lectura.pasoId, booklet);
+        .run(
+          latex,
+          selectiveExerciseId !== null ? 'REVALIDACION_PENDIENTE' : null,
+          lectura.pasoId,
+          booklet,
+        );
       if (updated.changes !== 1) throw new ReadingConflictError();
     }
 
@@ -122,30 +165,40 @@ export async function correctStoredReading(
         )
         .run(puntos, puntos, now, ejercicioId, booklet);
       if (result.changes !== 1) throw new ReadingConflictError();
-      // A points-only decision must not change the reading or its visibility.
-      if (lectura) {
-        await db
-          .prepare(
-            `UPDATE paso_desarrollo SET detalle_verificacion=NULL, tipo_error_codigo=NULL
-           WHERE cuadernillo_id=? AND ejercicio_id=? AND estado_paso<>'DUDA_LECTURA'`,
-          )
-          .run(booklet, ejercicioId);
-      }
     }
+
+    const nextStage = selectiveExerciseId !== null ? 'COMPARANDO' : 'GENERANDO_PDF';
     const job = await db
       .prepare(
-        `UPDATE trabajo_cola SET estado='EN_COLA',etapa_cuadernillo='GENERANDO_PDF',
+        `UPDATE trabajo_cola SET estado='EN_COLA',etapa_cuadernillo=?,
         intentos=0, disponible_en=?, actualizado_en=?, ultimo_error_codigo=NULL,lease_token=NULL,lease_expira_en=NULL
         WHERE tipo='PROCESAR_CUADERNILLO' AND referencia_entidad_id=? AND estado='COMPLETADO'`,
       )
-      .run(now, now, booklet);
+      .run(nextStage, now, now, booklet);
     if (job.changes !== 1) throw new ReadingConflictError();
-    await db
-      .prepare(
-        `UPDATE cuadernillo SET estado_informe='PENDIENTE', informe_objeto_id=NULL,
-      incidencia_codigo=NULL, incidencia_mensaje=NULL,incidencia_reintentable=FALSE, actualizado_en=? WHERE id=?`,
-      )
-      .run(now, booklet);
+    if (selectiveExerciseId !== null) {
+      await db
+        .prepare(
+          `UPDATE cuadernillo
+           SET estado_proceso='VERIFICANDO',
+               estado_informe='SIN_GENERAR',
+               puntaje_propuesto=NULL,
+               informe_objeto_id=NULL,
+               incidencia_codigo=NULL,
+               incidencia_mensaje=NULL,
+               incidencia_reintentable=FALSE,
+               actualizado_en=?
+           WHERE id=?`,
+        )
+        .run(now, booklet);
+    } else {
+      await db
+        .prepare(
+          `UPDATE cuadernillo SET estado_informe='PENDIENTE', informe_objeto_id=NULL,
+        incidencia_codigo=NULL, incidencia_mensaje=NULL,incidencia_reintentable=FALSE, actualizado_en=? WHERE id=?`,
+        )
+        .run(now, booklet);
+    }
     await db
       .prepare(
         `UPDATE objeto_privado SET estado='PENDIENTE',reconciliacion_en=?,reserva_expira_en=?
@@ -157,7 +210,7 @@ export async function correctStoredReading(
       inscripcionId: current.inscripcion_id,
       version: current.version,
       actualizadoEn: now,
-      estado: 'GENERANDO_PDF' as const,
+      estado: nextStage,
     };
   });
 }

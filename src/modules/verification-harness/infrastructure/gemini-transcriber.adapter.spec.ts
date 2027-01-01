@@ -65,7 +65,92 @@ describe('GeminiTranscriberAdapter', () => {
       type: 'image', data: Buffer.from('fixture').toString('base64'), mime_type: 'image/png',
     }]);
     expect(Object.keys(request.response_format.schema.properties.pasos.items.properties).sort())
-      .toEqual(['ejercicio', 'latex', 'lectura', 'marcaCierre']);
+      .toEqual(['box2d', 'ejercicio', 'latex', 'lectura', 'marcaCierre']);
+    expect(request.response_format.schema.properties.pasos.items.required).toContain('box2d');
+    expect(request.system_instruction).toContain('[arriba, izquierda, abajo, derecha]');
+    expect(request.system_instruction).toContain('box2d null');
+  });
+
+  it('converts valid 0..1000 box2d coordinates into step regions and drops unreliable boxes without failing', async () => {
+    create.mockResolvedValueOnce({
+      status: 'completed',
+      output_text: JSON.stringify({
+        pasos: [
+          {
+            ejercicio: '1',
+            latex: '\\left\\{\\begin{matrix}x-2y=3\\\\-2x+6y=-5\\end{matrix}\\right.',
+            lectura: 'LEGIBLE',
+            box2d: [110, 75, 250, 785],
+          },
+          {
+            ejercicio: '1',
+            latex: null,
+            lectura: 'DUDOSA',
+            box2d: [420, 90, 540, 760],
+          },
+          {
+            ejercicio: '1',
+            latex: 'x = 4',
+            lectura: 'LEGIBLE',
+            marcaCierre: 'RESPUESTA',
+            box2d: [600, 500, 580, 490],
+          },
+        ],
+      }),
+    });
+    const reader = new GeminiTranscriberAdapter({
+      geminiApiKey: 'test-only',
+      geminiTranscriptionModel: 'local',
+    } as AppConfig);
+
+    const parsed = await reader.transcribe({
+      bytes: Buffer.from('fixture'),
+      mimeType: 'image/png',
+    });
+
+    expect(parsed.steps).toEqual([
+      {
+        ejercicio: '1',
+        latex: '\\left\\{\\begin{matrix}x-2y=3\\\\-2x+6y=-5\\end{matrix}\\right.',
+        lectura: 'LEGIBLE',
+        region: { x: 75, y: 110, ancho: 710, alto: 140 },
+      },
+      {
+        ejercicio: '1',
+        latex: null,
+        lectura: 'DUDOSA',
+        region: { x: 90, y: 420, ancho: 670, alto: 120 },
+      },
+      {
+        ejercicio: '1',
+        latex: 'x = 4',
+        lectura: 'LEGIBLE',
+        marcaCierre: 'RESPUESTA',
+      },
+    ]);
+  });
+
+  it('keeps step positions and text when localization is missing, repeated or unreliable', async () => {
+    const boxes = [
+      undefined, null, [0, 0, 1000, 1000], [-0.1, 50, 120, 500], [1, 2, 20, 32.5],
+      [80, 10, 140, 110], [80, 10, 140, 110], [40, 40, 70, 1002], [95, 10, 110, 40],
+    ];
+    create.mockResolvedValueOnce({
+      status: 'completed',
+      output_text: JSON.stringify({
+        pasos: boxes.map((box2d, i) => ({
+          ejercicio: '1', latex: i === 8 ? ' ' : 'x=' + i, lectura: 'LEGIBLE', box2d,
+        })),
+      }),
+    });
+    const reader = new GeminiTranscriberAdapter({
+      geminiApiKey: 'test-only', geminiTranscriptionModel: 'local',
+    } as AppConfig);
+    const { steps } = await reader.transcribe({ bytes: Buffer.from('fixture'), mimeType: 'image/png' });
+    expect(steps).toEqual([
+      ...boxes.slice(0, 8).map((_, i) => ({ ejercicio: '1', latex: 'x=' + i, lectura: 'LEGIBLE' })),
+      { ejercicio: '1', latex: null, lectura: 'DUDOSA', region: { x: 10, y: 95, ancho: 30, alto: 15 } },
+    ]);
   });
 
   it('keeps the SDK defaults for the standard model without a thinking override', async () => {

@@ -9,7 +9,7 @@ import type {
 
 export type PageStep = Pick<
   TranscribedStep,
-  'ejercicio' | 'latex' | 'lectura' | 'marcaCierre'
+  'ejercicio' | 'latex' | 'lectura' | 'marcaCierre' | 'region'
 >;
 
 export interface PageTranscription {

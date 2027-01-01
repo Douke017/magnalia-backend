@@ -13,6 +13,8 @@ import type {
   ReferenceExercise,
 } from '../../exams/application/types/exams.types.js';
 import { identifyReferenceExercise } from '../../exams/domain/reference-exercises.js';
+import type { SelectiveRevalidationTarget } from '../application/ports/booklet-pipeline.port.js';
+import type { ScoredComparisonResult } from '../../verification-harness/application/ports/verification.port.js';
 import type {
   Phase1Observation,
   ResultAssessment,
@@ -22,6 +24,7 @@ import type {
 import {
   fromStoredClosingMark,
   type HarnessReferenceDescriptor,
+  type HarnessStepState,
   mergeObservationsIntoHarnessSteps,
   orderStepsForHarness,
   orderTranscribedStepsForHarness,
@@ -77,6 +80,10 @@ interface StoredDevelopmentStepRow {
   etiqueta_ejercicio: string;
   pagina_numero: number;
   orden: number;
+  region_x: number | null;
+  region_y: number | null;
+  region_ancho: number | null;
+  region_alto: number | null;
   latex_leido: string | null;
   latex_corregido_docente: string | null;
   marca_cierre: string | null;
@@ -131,6 +138,10 @@ export async function loadBookletStepsAndObservations(
          id, ejercicio_id, etiqueta_ejercicio,
          pagina_numero,
          orden,
+         region_x,
+         region_y,
+         region_ancho,
+         region_alto,
          latex_leido,
          latex_corregido_docente,
          marca_cierre,
@@ -151,8 +162,29 @@ export async function loadBookletStepsAndObservations(
           ? 'DUDOSA'
           : 'LEGIBLE';
       const closingMark = fromStoredClosingMark(row.marca_cierre);
+      const hasRegion =
+        row.region_x !== null &&
+        row.region_y !== null &&
+        row.region_ancho !== null &&
+        row.region_alto !== null;
       const list = pagesByNumber.get(row.pagina_numero) ?? [];
       list.push({
+        pasoId: row.id,
+        ejercicioId: row.ejercicio_id,
+        corregido: row.latex_corregido_docente !== null,
+        ...(row.latex_corregido_docente !== null
+          ? { latexOriginal: row.latex_leido }
+          : {}),
+        ...(hasRegion
+          ? {
+              region: {
+                x: row.region_x!,
+                y: row.region_y!,
+                ancho: row.region_ancho!,
+                alto: row.region_alto!,
+              },
+            }
+          : {}),
         ejercicio: row.etiqueta_ejercicio,
         latex: reading === 'DUDOSA' ? null : effectiveLatex,
         lectura: reading,
@@ -185,10 +217,12 @@ export async function loadBookletStepsAndObservations(
     }
 
     const transcription: TranscribedStep[] = ordered.map(
-      ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }, index) => ({
+      ({ ejercicio, pagina, paso, latex, lectura, marcaCierre, latexOriginal, region }, index) => ({
         pasoId: stepRows[index]!.id,
         ejercicioId: stepRows[index]!.ejercicio_id,
         corregido: stepRows[index]!.latex_corregido_docente !== null,
+        ...(latexOriginal !== undefined ? { latexOriginal } : {}),
+        ...(region !== undefined ? { region } : {}),
         ejercicio,
         pagina,
         paso,
@@ -250,6 +284,16 @@ export async function loadOriginalBookletTranscription(
         ejercicio: step.ejercicio,
         latex: step.latex,
         lectura: step.lectura,
+        ...(step.region
+          ? {
+              region: {
+                x: step.region.x,
+                y: step.region.y,
+                ancho: step.region.width,
+                alto: step.region.height,
+              },
+            }
+          : {}),
         ...(step.marcaCierre !== undefined
           ? {
               marcaCierre:
@@ -264,13 +308,14 @@ export async function loadOriginalBookletTranscription(
 
   const ordered = orderStepsForHarness(rawPages);
   const transcription: TranscribedStep[] = ordered.map(
-    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre }) => ({
+    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre, region }) => ({
       ejercicio,
       pagina,
       paso,
       latex,
       lectura,
       ...(marcaCierre !== undefined ? { marcaCierre } : {}),
+      ...(region !== undefined ? { region } : {}),
     }),
   );
 
@@ -388,12 +433,16 @@ export async function replaceBookletDevelopmentSteps(
        etiqueta_ejercicio,
        pagina_numero,
        orden,
+       region_x,
+       region_y,
+       region_ancho,
+       region_alto,
        latex_leido,
        marca_cierre,
        estado_paso,
        tipo_error_codigo,
        detalle_verificacion
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   for (const row of rows) {
@@ -404,6 +453,10 @@ export async function replaceBookletDevelopmentSteps(
       row.exerciseLabel,
       row.pageNumber,
       row.pageOrder,
+      row.region?.x ?? null,
+      row.region?.y ?? null,
+      row.region?.ancho ?? null,
+      row.region?.alto ?? null,
       row.readLatex,
       row.storedClosingMark,
       row.stepState,
@@ -411,6 +464,201 @@ export async function replaceBookletDevelopmentSteps(
       row.verificationDetail,
     );
   }
+}
+
+export async function applySelectiveExerciseRevalidation(
+  db: SqlConnection,
+  input: {
+    readonly bookletId: string;
+    readonly examMaximum: number | null;
+    readonly target: SelectiveRevalidationTarget;
+    readonly transcription: readonly TranscribedStep[];
+    readonly referenceExercises: readonly HarnessReferenceDescriptor[];
+    readonly result: ScoredComparisonResult;
+  },
+): Promise<{
+  readonly proposedScore: number | null;
+  readonly uncertainReading: boolean;
+}> {
+  const {
+    bookletId,
+    examMaximum,
+    target,
+    transcription,
+    referenceExercises,
+    result,
+  } = input;
+
+  const lockedSteps = await db
+    .prepare<
+      [string, string],
+      {
+        id: string;
+        pagina_numero: number;
+        orden: number;
+        latex_corregido_docente: string | null;
+      }
+    >(
+      `SELECT id, pagina_numero, orden, latex_corregido_docente
+       FROM paso_desarrollo
+       WHERE cuadernillo_id = ? AND ejercicio_id = ?
+       ORDER BY pagina_numero ASC, orden ASC
+       FOR UPDATE`,
+    )
+    .all(bookletId, target.exerciseId);
+
+  const orderedAll = orderTranscribedStepsForHarness(
+    transcription,
+    referenceExercises,
+  );
+  const scopedOrdered = orderedAll.filter(
+    (step) => step.resolvedExerciseId === target.exerciseId,
+  );
+  const mergedRows = mergeObservationsIntoHarnessSteps(
+    scopedOrdered,
+    result.observations,
+  );
+  const mergedByStepId = new Map(
+    mergedRows
+      .filter((row) => row.stepId !== undefined)
+      .map((row) => [row.stepId!, row]),
+  );
+
+  const updateDependentStep = db.prepare(
+    `UPDATE paso_desarrollo
+     SET estado_paso = ?,
+         tipo_error_codigo = ?,
+         detalle_verificacion = ?,
+         paso_origen_error_id = NULL
+     WHERE id = ? AND cuadernillo_id = ?`,
+  );
+
+  for (const row of lockedSteps) {
+    const isDependent =
+      row.pagina_numero > target.pageNumber ||
+      (row.pagina_numero === target.pageNumber &&
+        row.orden >= target.pageOrder);
+    if (!isDependent) {
+      continue;
+    }
+    const evaluated = mergedByStepId.get(row.id);
+    const preserveRectified =
+      (row.id === target.stepId || row.latex_corregido_docente !== null) &&
+      (!evaluated || evaluated.stepState === 'VALIDO');
+    const nextState: HarnessStepState = preserveRectified
+      ? 'RECTIFICADO'
+      : (evaluated?.stepState ?? 'VALIDO');
+    const nextErrorCode = preserveRectified
+      ? null
+      : (evaluated?.errorTypeCode ?? null);
+    const nextDetail = preserveRectified
+      ? null
+      : (evaluated?.verificationDetail ?? null);
+
+    await updateDependentStep.run(
+      nextState,
+      nextErrorCode,
+      nextDetail,
+      row.id,
+      bookletId,
+    );
+  }
+
+  const revalidatedItem = result.assessment.items.find(
+    (item) => item.ejercicioId === target.exerciseId,
+  );
+  if (revalidatedItem) {
+    await db
+      .prepare(
+        `UPDATE valoracion_ejercicio
+         SET estado_evaluacion = ?,
+             resultado_leido_latex = ?,
+             evidencia_pagina = ?,
+             evidencia_paso = ?,
+             evidencia_ejercicio = ?,
+             puntaje_propuesto = ?,
+             fundamento = ?,
+             accion_docente = CASE
+               WHEN puntaje_final IS NULL THEN NULL
+               WHEN ?::puntaje IS NULL THEN 'RESUELTA_MANUAL'
+               WHEN puntaje_final = ?::puntaje THEN 'ACEPTADA'
+               ELSE 'AJUSTADA'
+             END
+         WHERE cuadernillo_id = ? AND ejercicio_id = ?`,
+      )
+      .run(
+        revalidatedItem.estado,
+        revalidatedItem.resultadoLeido,
+        revalidatedItem.evidencia?.pagina ?? null,
+        revalidatedItem.evidencia?.paso ?? null,
+        revalidatedItem.evidencia?.ejercicio ?? null,
+        revalidatedItem.puntos,
+        revalidatedItem.motivo.trim() || 'Pendiente de revisión docente.',
+        revalidatedItem.puntos,
+        revalidatedItem.puntos,
+        bookletId,
+        target.exerciseId,
+      );
+  }
+
+  const proposalRows = await db
+    .prepare<
+      [string],
+      {
+        estado_evaluacion: ResultAssessmentItem['estado'];
+        puntaje_propuesto: number | null;
+        puntaje_maximo: number | null;
+      }
+    >(
+      `SELECT v.estado_evaluacion, v.puntaje_propuesto, j.puntaje_maximo
+       FROM valoracion_ejercicio v
+       INNER JOIN ejercicio j ON j.id = v.ejercicio_id
+       WHERE v.cuadernillo_id = ?
+       ORDER BY j.orden ASC`,
+    )
+    .all(bookletId);
+
+  let proposedScore: number | null = null;
+  if (
+    examMaximum !== null &&
+    proposalRows.length > 0 &&
+    proposalRows.every(
+      (row) =>
+        row.estado_evaluacion !== 'PENDIENTE' &&
+        row.puntaje_propuesto !== null &&
+        row.puntaje_maximo !== null,
+    )
+  ) {
+    const totals = proposalRows.reduce(
+      (sum, row) => ({
+        points: sum.points + scoreUnits(row.puntaje_propuesto!),
+        maximum: sum.maximum + scoreUnits(row.puntaje_maximo!),
+      }),
+      { points: 0n, maximum: 0n },
+    );
+    if (totals.maximum === scoreUnits(examMaximum)) {
+      proposedScore = scoreFromUnits(totals.points);
+    }
+  }
+
+  const uncertainRow = await db
+    .prepare<[string], { uncertain: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM paso_desarrollo
+         WHERE cuadernillo_id = ?
+           AND (
+             estado_paso = 'DUDA_LECTURA'
+             OR COALESCE(latex_corregido_docente, latex_leido) IS NULL
+           )
+       ) AS uncertain`,
+    )
+    .get(bookletId);
+
+  return {
+    proposedScore,
+    uncertainReading: uncertainRow?.uncertain === true,
+  };
 }
 
 export async function replaceBookletExerciseAssessments(

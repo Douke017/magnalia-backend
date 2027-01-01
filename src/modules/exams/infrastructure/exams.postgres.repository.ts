@@ -589,12 +589,21 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           }
 
           // Comparison publication takes a shared lock on this same exam.
-          // Once graded, the pending report needs the unchanged exercise rows.
+          // Once graded, pending reports and selective revalidations need the unchanged exercise rows.
           const pendingReport = await db.prepare(
             `SELECT 1 FROM cuadernillo c
              JOIN trabajo_cola t ON t.referencia_entidad_id=c.id
              WHERE c.examen_id=? AND t.tipo='PROCESAR_CUADERNILLO'
-               AND t.etapa_cuadernillo='GENERANDO_PDF'
+               AND (
+                 t.etapa_cuadernillo='GENERANDO_PDF'
+                 OR (
+                   t.etapa_cuadernillo='COMPARANDO'
+                   AND EXISTS (
+                     SELECT 1 FROM paso_desarrollo pd
+                     WHERE pd.cuadernillo_id=c.id AND pd.tipo_error_codigo='REVALIDACION_PENDIENTE'
+                   )
+                 )
+               )
                AND (t.estado IN ('EN_COLA','PROCESANDO')
                  OR (t.estado='FALLIDO' AND c.incidencia_reintentable AND t.intentos<t.max_intentos))
              LIMIT 1`,
@@ -707,8 +716,8 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             )
             .run(input.newVersionId, input.nowIso, input.examId);
 
-          // Revoke only active comparisons. Keep their page checkpoints and
-          // the same job. Finished booklets and teacher decisions are historical.
+          // Revoke only active initial comparisons. Keep their page checkpoints and
+          // the same job. Selective revalidations, finished booklets and teacher decisions are pinned.
           await db.prepare(
             `WITH interrupted AS (
                UPDATE trabajo_cola t SET estado='EN_COLA', intentos=0,
@@ -717,6 +726,10 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
                WHERE c.examen_id=? AND t.referencia_entidad_id=c.id
                  AND t.tipo='PROCESAR_CUADERNILLO' AND t.etapa_cuadernillo='COMPARANDO'
                  AND t.estado IN ('EN_COLA','PROCESANDO')
+                 AND NOT EXISTS (
+                   SELECT 1 FROM paso_desarrollo pd
+                   WHERE pd.cuadernillo_id=c.id AND pd.tipo_error_codigo='REVALIDACION_PENDIENTE'
+                 )
                RETURNING t.referencia_entidad_id
              )
              UPDATE cuadernillo SET referencia_version_comparada=NULL,

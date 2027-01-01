@@ -2,6 +2,7 @@ import { scoreFromUnits, scoreUnits } from '../../../common/validation/score-pre
 import { cleanReadResult } from '../../../common/validation/read-result.js';
 import { evidenceExerciseKey, indexTranscriptionEvidence } from './transcription-evidence.js';
 import {
+  MAX_ASSESSMENT_REASON_LENGTH,
   RESULT_ASSESSMENT_STATUSES,
   type ResultAssessment,
   type ResultAssessmentItem,
@@ -27,10 +28,15 @@ export interface AssessmentVerdict {
 
 const VALID_STATUSES = new Set<string>(RESULT_ASSESSMENT_STATUSES);
 
-function sanitizeText(raw: string | null | undefined, fallback: string, max = 600): string {
+function sanitizeText(
+  raw: string | null | undefined,
+  fallback: string,
+  max = MAX_ASSESSMENT_REASON_LENGTH,
+): string {
   const clean = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
   if (!clean) return fallback;
-  return Array.from(clean).slice(0, max).join('');
+  const codePoints = Array.from(clean);
+  return codePoints.length <= max ? clean : codePoints.slice(0, max).join('');
 }
 
 function normalizeEvidenceText(text: string | null): string {

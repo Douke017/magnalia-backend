@@ -38,6 +38,13 @@ export interface PageTranscriptionArtifactReservation {
   readonly expiresAtIso: string;
 }
 
+export interface SelectiveRevalidationTarget {
+  readonly stepId: string;
+  readonly exerciseId: string;
+  readonly pageNumber: number;
+  readonly pageOrder: number;
+}
+
 export interface BookletPipelineRepository {
   pendingPages(bookletId: string): Promise<number[]>;
   reservePageTranscriptionObject?(
@@ -55,6 +62,7 @@ export interface BookletPipelineRepository {
     referenceId: string;
     completePages: boolean;
     referenceEntries: readonly ReferenceEntry[];
+    selectiveTarget?: SelectiveRevalidationTarget;
     report: GenerateReportPdfInput;
   }>;
   finalizeComparison(

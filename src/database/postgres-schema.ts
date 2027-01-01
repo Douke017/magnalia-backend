@@ -1748,3 +1748,28 @@ SELECT
 FROM incidencia_por_cuadernillo
 GROUP BY paralelo_id, elemento_id, ejercicio_id, clave_ejercicio, tipo_error_codigo;
 `;
+
+// Existing assessments stay current until a teacher changes a linked reading.
+export const POSTGRES_UPGRADE_007_TO_008 = `
+CREATE TABLE historial_valoracion_ejercicio (
+  cuadernillo_id UUID NOT NULL,
+  ejercicio_id UUID NOT NULL,
+  revision BIGINT GENERATED ALWAYS AS IDENTITY,
+  archivada_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  referencia_version UUID NOT NULL,
+  estado_evaluacion TEXT NOT NULL,
+  resultado_leido_latex TEXT,
+  evidencia_pagina INTEGER,
+  evidencia_paso INTEGER,
+  evidencia_ejercicio TEXT,
+  puntaje_propuesto puntaje,
+  fundamento TEXT NOT NULL,
+  accion_docente TEXT,
+  puntaje_final puntaje,
+  motivo_docente TEXT,
+  decidido_en TIMESTAMPTZ,
+  PRIMARY KEY (cuadernillo_id, ejercicio_id, revision),
+  FOREIGN KEY (cuadernillo_id, ejercicio_id)
+    REFERENCES valoracion_ejercicio (cuadernillo_id, ejercicio_id) ON DELETE CASCADE
+);
+`;

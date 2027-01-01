@@ -13,7 +13,11 @@ import {
   type ComparisonResult,
   type ModelItemVerdict,
 } from '../application/ports/verification.port.js';
-import { CONTINUITY_REVIEW, type Phase1Observation } from '../domain/booklet-evaluation.types.js';
+import {
+  CONTINUITY_REVIEW,
+  MAX_ASSESSMENT_REASON_LENGTH,
+  type Phase1Observation,
+} from '../domain/booklet-evaluation.types.js';
 
 const EVALUATION_SCHEMA = {
   type: 'object',
@@ -216,11 +220,17 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
                     : {}),
                 }
               : null;
+          const rawMotivo = typeof item.motivo === 'string' ? item.motivo.trim() : '';
+          if (Array.from(rawMotivo).length > MAX_ASSESSMENT_REASON_LENGTH) {
+            throw new InvalidBookletResultError(
+              'El comentario de valoración supera la longitud máxima permitida.',
+            );
+          }
           return {
             ejercicioId:
               typeof item.ejercicioId === 'string' ? item.ejercicioId.trim() : '',
             estado: status,
-            motivo: typeof item.motivo === 'string' ? item.motivo.trim() : '',
+            motivo: rawMotivo,
             resultadoLeido:
               typeof item.resultadoLeido === 'string' &&
               item.resultadoLeido.trim().length > 0

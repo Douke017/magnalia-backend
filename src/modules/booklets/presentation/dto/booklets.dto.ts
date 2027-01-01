@@ -12,7 +12,11 @@ import { ProcessingIssueDto } from '../../../../common/dto/processing-issue.dto.
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import { UUID_REGEX } from '../../../../common/validation/uuid.js';
 import { ReferenceExerciseDto } from '../../../exams/presentation/dto/exams.dto.js';
-import { RESULT_ASSESSMENT_STATUSES, type ResultAssessment } from '../../application/types/booklets.types.js';
+import {
+  MAX_ASSESSMENT_REASON_LENGTH,
+  RESULT_ASSESSMENT_STATUSES,
+  type ResultAssessment,
+} from '../../application/types/booklets.types.js';
 
 const PAGE_MIMES = ['image/jpeg', 'image/png'] as const;
 
@@ -66,6 +70,21 @@ export class ReceivedPageDto {
   tipo: PageMimeType;
 }
 
+@ApiSchema({ name: 'RegionPaso' })
+export class StepRegionDto {
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 1000 })
+  x: number;
+
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 1000 })
+  y: number;
+
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 1000 })
+  ancho: number;
+
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 1000 })
+  alto: number;
+}
+
 @ApiSchema({ name: 'PasoTranscrito' })
 export class TranscribedStepDto {
   @ApiPropertyOptional({type:'string',format:'uuid',description:'Presente solo si se admite corrección docente.'})
@@ -74,6 +93,18 @@ export class TranscribedStepDto {
   ejercicioId?: string|null;
   @ApiPropertyOptional({type:'boolean'})
   corregido?: boolean;
+  @ApiPropertyOptional({
+    type: 'string',
+    nullable: true,
+    description: 'Lectura inicial del modelo cuando el paso fue corregido por el docente.',
+  })
+  latexOriginal?: string | null;
+  @ApiPropertyOptional({
+    type: () => StepRegionDto,
+    nullable: true,
+    description: 'Recuadro normalizado 0..1000 (x, y, ancho, alto) sobre la copia protegida.',
+  })
+  region?: StepRegionDto | null;
 
   @ApiProperty({
     type: 'string',
@@ -203,7 +234,7 @@ export class Phase1BookletDetailDto extends Phase1BookletDto {
             ejercicioId: { type: 'string', format: 'uuid' },
             ejercicio: { type: 'string' },
             estado: { type: 'string', enum: [...RESULT_ASSESSMENT_STATUSES] },
-            motivo: { type: 'string' },
+            motivo: { type: 'string', maxLength: MAX_ASSESSMENT_REASON_LENGTH },
             resultadoEsperado: { type: 'string', nullable: true },
             resultadoLeido: { type: 'string', nullable: true },
             puntajeMaximo: { type: 'number', nullable: true },

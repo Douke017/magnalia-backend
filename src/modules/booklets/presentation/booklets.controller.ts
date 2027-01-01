@@ -346,7 +346,11 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
       tipo: p.tipo,
     })),
     transcripcion: detail.transcripcion.map((step) => ({
-      pasoId: step.pasoId, ejercicioId: step.ejercicioId, corregido: step.corregido,
+      pasoId: step.pasoId,
+      ejercicioId: step.ejercicioId,
+      corregido: step.corregido,
+      ...(step.latexOriginal !== undefined ? { latexOriginal: step.latexOriginal } : {}),
+      ...(step.region !== undefined ? { region: step.region } : {}),
       ejercicio: step.ejercicio,
       pagina: step.pagina,
       paso: step.paso,
@@ -723,7 +727,7 @@ export class BookletsController implements OnApplicationShutdown {
   @ApiOperation({
     operationId: 'corregirLecturaCuadernillo',
     summary: 'Corregir una expresión o calificar un ejercicio y actualizar el PDF',
-    description: 'Se requiere lectura, puntaje o ambos. Para una lectura vinculada a un ejercicio evaluado se revisa su puntaje. Los pasos sin ejercicio admiten solo lectura. No se permite reasignar pasos.',
+    description: 'Se requiere lectura, puntaje o ambos. Si se corrige solo la expresión de un paso vinculado a un ejercicio, se revalida selectivamente ese ejercicio conservando las demás ramas y se regenera el PDF. No se permite reasignar pasos.',
   })
   @ApiParam({
     name: 'id',

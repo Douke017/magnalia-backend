@@ -14,7 +14,10 @@ import {
   REPORT_PDF_GENERATOR_PORT,
   type ReportPdfGeneratorPort,
 } from '../../reports/application/ports/report-pdf-generator.port.js';
-import { prepareComparisonSteps } from '../../verification-harness/domain/harness-step-ordering.js';
+import {
+  orderTranscribedStepsForHarness,
+  prepareComparisonSteps,
+} from '../../verification-harness/domain/harness-step-ordering.js';
 import { compareBookletResults } from '../../verification-harness/application/compare-booklet-results.js';
 import { validatePage } from '../../verification-harness/application/pipeline-validation.js';
 import {
@@ -67,10 +70,85 @@ export class BookletPipelineService {
       case 'TRANSCRIBIENDO':
         return this.transcribe(lease, lostLease, concurrency);
       case 'COMPARANDO': {
-        const { referenceId, completePages, referenceEntries, rubric, report } =
-          await this.repository.getInput(lease.bookletId, lease);
+        const {
+          referenceId,
+          completePages,
+          referenceEntries,
+          rubric,
+          selectiveTarget,
+          report,
+        } = await this.repository.getInput(lease.bookletId, lease);
         if (!rubric) {
           throw new Error('No hay una rúbrica confirmada para la comparación.');
+        }
+        if (selectiveTarget) {
+          const targetEntry = referenceEntries.find(
+            (entry) => entry.ejercicioId === selectiveTarget.exerciseId,
+          );
+          if (!targetEntry) {
+            throw new Error('No se encontró el ejercicio de la lectura editada.');
+          }
+          const parentEntry = targetEntry.clavePadre
+            ? referenceEntries.find(
+                (entry) => entry.claveEjercicio === targetEntry.clavePadre,
+              )
+            : undefined;
+          const scopedReferenceEntries = [
+            ...(parentEntry && parentEntry.ejercicioId !== targetEntry.ejercicioId
+              ? [parentEntry]
+              : []),
+            targetEntry,
+          ];
+          const orderedAll = orderTranscribedStepsForHarness(
+            report.transcription,
+            referenceEntries,
+          );
+          const scopedTranscription = orderedAll
+            .filter(
+              (step) => step.resolvedExerciseId === selectiveTarget.exerciseId,
+            )
+            .map(
+              ({
+                ejercicio,
+                pagina,
+                paso,
+                latex,
+                lectura,
+                marcaCierre,
+                continuityReviewFor,
+              }) => ({
+                ...(continuityReviewFor ? { continuityReviewFor } : {}),
+                ejercicio,
+                pagina,
+                paso,
+                latex,
+                lectura,
+                ...(marcaCierre !== undefined ? { marcaCierre } : {}),
+              }),
+            );
+          const scopedRubric = rubric.filter(
+            (rule) =>
+              !rule.ejercicios || rule.ejercicios.includes(targetEntry.ejercicio),
+          );
+          const result = await compareBookletResults(this.comparator, {
+            referenceEntries: scopedReferenceEntries,
+            ...(scopedRubric.length ? { rubric: scopedRubric } : {}),
+            transcription: scopedTranscription,
+            completePages,
+            referenceId,
+            version: report.version,
+            maximumScore: targetEntry.criterioResultado?.puntajeMaximo ?? null,
+          });
+          return !lostLease() &&
+            (await this.repository.finalizeComparison(
+              lease,
+              referenceId,
+              result,
+              result.observations.some((o) => o.categoria === 'DUDA_DE_LECTURA'),
+              new Date().toISOString(),
+            ))
+            ? 'CONSOLIDADO'
+            : 'DESCARTADO';
         }
         const orderedTranscription = prepareComparisonSteps(report.transcription, referenceEntries);
         const {
@@ -140,7 +218,20 @@ export class BookletPipelineService {
       const yamlContent = serializePageTranscriptionYaml({
         model: reading.model,
         pageNumber: page.number,
-        steps: reading.steps,
+        steps: reading.steps.map((step) => ({
+          ejercicio: step.ejercicio,
+          lectura: step.lectura,
+          latex: step.latex,
+          ...(step.marcaCierre !== undefined ? { marcaCierre: step.marcaCierre } : {}),
+          region: step.region
+            ? {
+                x: step.region.x,
+                y: step.region.y,
+                width: step.region.ancho,
+                height: step.region.alto,
+              }
+            : null,
+        })),
       });
       const encoded = Buffer.from(yamlContent, 'utf8');
       const sha256 = createHash('sha256').update(encoded).digest('hex');

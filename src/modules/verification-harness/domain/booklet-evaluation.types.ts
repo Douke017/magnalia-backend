@@ -6,6 +6,14 @@ import type {
 
 export const STEP_CLOSING_MARKS = ['RESPUESTA', 'INCONCLUSO', 'LIMITE_VISIBLE'] as const;
 export const CONTINUITY_REVIEW = 'POR_REVISAR' as const;
+export const MAX_ASSESSMENT_REASON_LENGTH = 4000;
+
+export interface StepRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly ancho: number;
+  readonly alto: number;
+}
 
 export interface TranscribedStep {
   /** Internal page-break conflict, never an assignment. */
@@ -13,6 +21,8 @@ export interface TranscribedStep {
   readonly pasoId?: string;
   readonly ejercicioId?: string | null;
   readonly corregido?: boolean;
+  readonly latexOriginal?: string | null;
+  readonly region?: StepRegion | null;
   readonly ejercicio: string;
   readonly pagina: number;
   readonly paso: number;

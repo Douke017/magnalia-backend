@@ -2949,7 +2949,7 @@
     },
     "/api/paralelos/{id}/examenes/{examenId}/cuadernillos/{cuadernilloId}/correcciones": {
       "post": {
-        "description": "Se requiere lectura, puntaje o ambos. Para una lectura vinculada a un ejercicio evaluado se revisa su puntaje. Los pasos sin ejercicio admiten solo lectura. No se permite reasignar pasos.",
+        "description": "Se requiere lectura, puntaje o ambos. Si se corrige solo la expresión de un paso vinculado a un ejercicio, se revalida selectivamente ese ejercicio conservando las demás ramas y se regenera el PDF. No se permite reasignar pasos.",
         "operationId": "corregirLecturaCuadernillo",
         "parameters": [
           {
@@ -3194,7 +3194,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.12.0",
+    "version": "0.13.0",
     "contact": {}
   },
   "tags": [],
@@ -4424,6 +4424,37 @@
           "tipo"
         ]
       },
+      "RegionPaso": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "ancho": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "alto": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "ancho",
+          "alto"
+        ]
+      },
       "PasoTranscrito": {
         "type": "object",
         "properties": {
@@ -4439,6 +4470,21 @@
           },
           "corregido": {
             "type": "boolean"
+          },
+          "latexOriginal": {
+            "type": "string",
+            "nullable": true,
+            "description": "Lectura inicial del modelo cuando el paso fue corregido por el docente."
+          },
+          "region": {
+            "nullable": true,
+            "description": "Recuadro normalizado 0..1000 (x, y, ancho, alto) sobre la copia protegida.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegionPaso"
+              }
+            ]
           },
           "ejercicio": {
             "type": "string",
@@ -4604,7 +4650,8 @@
                       ]
                     },
                     "motivo": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 4000
                     },
                     "resultadoEsperado": {
                       "type": "string",

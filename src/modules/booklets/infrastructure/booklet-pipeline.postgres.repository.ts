@@ -15,6 +15,7 @@ import {
 import type {
   BookletPipelineRepository,
   PageTranscriptionArtifactReservation,
+  SelectiveRevalidationTarget,
 } from '../application/ports/booklet-pipeline.port.js';
 import type { ClaimedBookletJob } from '../application/ports/booklets-repository.port.js';
 import {
@@ -22,6 +23,7 @@ import {
   type TranscribedStep,
 } from '../application/types/booklets.types.js';
 import {
+  applySelectiveExerciseRevalidation,
   reviewScore,
   loadBookletAssessment,
   loadBookletStepsAndObservations,
@@ -62,6 +64,7 @@ interface InputRow {
   examen_id: string;
   version: number;
   referencia_id: string;
+  referencia_version_comparada: string | null;
   materia_codigo: string;
   materia_nombre: string;
   semestre_periodo: string;
@@ -82,6 +85,8 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     {
       readonly transcription: readonly TranscribedStep[];
       readonly referenceEntries: readonly ReferenceEntry[];
+      readonly examMaximum: number | null;
+      readonly selectiveTarget?: SelectiveRevalidationTarget;
     }
   >();
 
@@ -206,6 +211,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
            COALESCE(e.rubrica_objeto_id, CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END) AS rubrica_id,
            c.version,
            e.referencia_version AS referencia_id,
+           c.referencia_version_comparada,
            c.hojas_completas,
            m.codigo AS materia_codigo,
            m.nombre AS materia_nombre,
@@ -241,6 +247,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       { transcription, observations },
       { entries, exercises },
       assessment,
+      pendingSelectiveRow,
     ] = await Promise.all([
       row.rubrica_id
         ? db.prepare<[string, string, string], {
@@ -265,13 +272,53 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
         bookletVersion: row.version,
         examMaximum: row.puntaje_total,
       }),
+      db
+        .prepare<
+          [string],
+          {
+            id: string;
+            ejercicio_id: string;
+            pagina_numero: number;
+            orden: number;
+          }
+        >(
+          `SELECT id, ejercicio_id, pagina_numero, orden
+           FROM paso_desarrollo
+           WHERE cuadernillo_id = ?
+             AND tipo_error_codigo = 'REVALIDACION_PENDIENTE'
+             AND ejercicio_id IS NOT NULL
+           ORDER BY pagina_numero ASC, orden ASC
+           LIMIT 1`,
+        )
+        .get(bookletId),
     ]);
+
+    const selectiveTarget: SelectiveRevalidationTarget | undefined =
+      pendingSelectiveRow &&
+      row.referencia_version_comparada !== null &&
+      row.referencia_version_comparada === row.referencia_id &&
+      assessment !== null &&
+      assessment.items.some(
+        (item) => item.ejercicioId === pendingSelectiveRow.ejercicio_id,
+      )
+        ? {
+            stepId: pendingSelectiveRow.id,
+            exerciseId: pendingSelectiveRow.ejercicio_id,
+            pageNumber: pendingSelectiveRow.pagina_numero,
+            pageOrder: pendingSelectiveRow.orden,
+          }
+        : undefined;
 
     if (!entries.length) throw new Error('La referencia cambió durante la lectura.');
     if (lease?.stage === 'COMPARANDO') {
       // A superseded worker can finish after the new one starts on the same
       // booklet. Keep each prepared reading tied to its own claim.
-      this.preparedInputs.set(lease, { transcription, referenceEntries: entries });
+      this.preparedInputs.set(lease, {
+        transcription,
+        referenceEntries: entries,
+        examMaximum: row.puntaje_total,
+        ...(selectiveTarget ? { selectiveTarget } : {}),
+      });
     }
 
     return {
@@ -282,6 +329,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       referenceId: row.referencia_id,
       completePages: row.hojas_completas,
       referenceEntries: entries,
+      ...(selectiveTarget ? { selectiveTarget } : {}),
       report: {
         bookletId,
         version: row.version,
@@ -319,13 +367,33 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
     const prepared = this.preparedInputs.get(lease);
     this.preparedInputs.delete(lease);
     if (!prepared) return false;
-    const { transcription, referenceEntries } = prepared;
+    const {
+      transcription,
+      referenceEntries,
+      examMaximum,
+      selectiveTarget,
+    } = prepared;
     const db = this.database.sql;
     return await db.transaction(async () => {
       // Serialize publication with the version swap, after the model returns.
-      const matchingVersion = await db.prepare(
-        'SELECT 1 FROM examen WHERE id=? AND referencia_version=? FOR SHARE',
-      ).get(lease.examId, referenceId);
+      const matchingVersion = selectiveTarget
+        ? await db
+            .prepare(
+              `SELECT 1
+               FROM examen e
+               JOIN cuadernillo c ON c.examen_id = e.id
+               WHERE e.id = ?
+                 AND c.id = ?
+                 AND e.referencia_version = ?
+                 AND c.referencia_version_comparada = ?
+               FOR SHARE OF e`,
+            )
+            .get(lease.examId, lease.bookletId, referenceId, referenceId)
+        : await db
+            .prepare(
+              'SELECT 1 FROM examen WHERE id=? AND referencia_version=? FOR SHARE',
+            )
+            .get(lease.examId, referenceId);
       if (!matchingVersion) return false;
       await requireProcessingTerm(db, { examId: lease.examId }, true);
       const job = await db
@@ -343,6 +411,41 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
         )
         .run(leaseParameters(lease, nowIso));
       if (job.changes !== 1) return false;
+
+      if (selectiveTarget) {
+        const selectiveOutcome = await applySelectiveExerciseRevalidation(db, {
+          bookletId: lease.bookletId,
+          examMaximum,
+          target: selectiveTarget,
+          transcription,
+          referenceExercises: referenceEntries,
+          result,
+        });
+        await db
+          .prepare(
+            `UPDATE cuadernillo
+             SET estado_proceso = 'POR_CONFIRMAR',
+                 estado_informe = 'PENDIENTE',
+                 referencia_version_comparada = ?,
+                 modelo_comparacion = COALESCE(?, modelo_comparacion),
+                 puntaje_propuesto = ?,
+                 incidencia_codigo = ?,
+                 incidencia_mensaje = ?,
+                 incidencia_reintentable = FALSE,
+                 actualizado_en = ?
+             WHERE id = ?`,
+          )
+          .run(
+            referenceId,
+            result.model,
+            selectiveOutcome.proposedScore,
+            selectiveOutcome.uncertainReading ? 'LECTURA_DUDOSA' : null,
+            selectiveOutcome.uncertainReading ? UNCERTAIN_READING_MESSAGE : null,
+            nowIso,
+            lease.bookletId,
+          );
+        return true;
+      }
 
       await db
         .prepare(

@@ -44,9 +44,9 @@ const testPage = Buffer.from([
 ]);
 
 describe.runIf(Boolean(postgresUrl))(
-  'PostgreSQL 16 end-to-end 25-table zero-JSON academic workflow',
+  'PostgreSQL 16 end-to-end 26-table zero-JSON academic workflow',
   () => {
-    it('enforces 3NF 25-table zero-JSON schema, R2 YAML/Markdown cache, subject rubric P1-09 matrix, NUMERIC(6,2) 2.91 precision, booklet pipeline, and Typst PDF download', async () => {
+    it('enforces 3NF 26-table zero-JSON schema, R2 YAML/Markdown cache, subject rubric P1-09 matrix, NUMERIC(6,2) 2.91 precision, booklet pipeline, and Typst PDF download', async () => {
       const schema = 'e2e_' + randomUUID().replaceAll('-', '');
       const admin = openPostgresPool(postgresUrl!);
       const url = new URL(postgresUrl!);
@@ -130,7 +130,7 @@ describe.runIf(Boolean(postgresUrl))(
 
         const sql = app.get(DatabaseService).sql;
 
-        // 1. Structural assertions: 25 base tables + 47 indexed FKs + 6 puntaje domain columns + 1 view + 0 JSON/JSONB/BYTEA columns.
+        // 1. Structural assertions: 26 base tables + 48 indexed FKs + 8 puntaje domain columns + 1 view + 0 JSON/JSONB/BYTEA columns.
         const baseTableCount = await sql
           .prepare<[string], { total: number }>(
             `SELECT COUNT(*)::int AS total
@@ -140,7 +140,7 @@ describe.runIf(Boolean(postgresUrl))(
                AND table_name <> 'migraciones_aplicadas'`,
           )
           .get(schema);
-        expect(baseTableCount?.total).toBe(25);
+        expect(baseTableCount?.total).toBe(26);
 
         const fkStats = await sql
           .prepare<[string], { fks: number; unindexed: number }>(
@@ -153,8 +153,11 @@ describe.runIf(Boolean(postgresUrl))(
                    WHERE i.indrelid = c.conrelid
                      AND i.indisvalid
                      AND i.indpred IS NULL
-                     AND array_length(c.conkey, 1) = 1
-                     AND i.indkey[0] = c.conkey[1]
+                     AND i.indnkeyatts >= cardinality(c.conkey)
+                     AND NOT EXISTS (
+                       SELECT 1 FROM generate_subscripts(c.conkey, 1) AS k
+                       WHERE i.indkey[k - 1] IS DISTINCT FROM c.conkey[k]
+                     )
                  )
                )::int AS unindexed
              FROM pg_constraint c
@@ -162,7 +165,7 @@ describe.runIf(Boolean(postgresUrl))(
              WHERE c.contype = 'f' AND n.nspname = ?`,
           )
           .get(schema);
-        expect(fkStats).toEqual({ fks: 47, unindexed: 0 });
+        expect(fkStats).toEqual({ fks: 48, unindexed: 0 });
 
         const puntajeDomainCount = await sql
           .prepare<[string], { total: number }>(
@@ -173,7 +176,7 @@ describe.runIf(Boolean(postgresUrl))(
                AND domain_name = 'puntaje'`,
           )
           .get(schema);
-        expect(puntajeDomainCount?.total).toBe(6);
+        expect(puntajeDomainCount?.total).toBe(8);
 
         await expect(
           sql.prepare('SELECT puntaje_exacto(2.915)').get(),
@@ -1352,10 +1355,6 @@ describe.runIf(Boolean(postgresUrl))(
           .post(route)
           .send({ ...edit, puntaje: { ejercicioId: randomUUID(), puntos: 1 } })
           .expect(400);
-        await agent
-          .post(route)
-          .send({ ...edit, puntaje: undefined })
-          .expect(400);
         // A provisional result from an older release is read-only without a confirmed rubric.
         const teacherSubject = await sql
           .prepare<[string], { id: string; confirmed: string }>(
@@ -1377,17 +1376,23 @@ describe.runIf(Boolean(postgresUrl))(
             'UPDATE docente_materia SET rubrica_confirmada_en=? WHERE id=?',
           )
           .run(teacherSubject!.confirmed, teacherSubject!.id);
-        const callsBefore = [transcriber.calls.length, comparison.calls.length];
+        const modelCalls = () => [transcriber.calls.length, comparison.calls.length];
+        const callsBeforeEdit = modelCalls();
         expect(
           (await agent.post(route).send(edit).expect(202)).body.estado,
-        ).toBe('GENERANDO_PDF');
+        ).toBe('COMPARANDO');
         await agent.post(route).send(edit).expect(409);
         await agent.get(path + '/informe').expect(409);
         // A compiler failure and its retry must belong to this same saved decision and job.
         const decision = () => sql.prepare(
           'SELECT accion_docente, puntaje_final, decidido_en FROM valoracion_ejercicio WHERE cuadernillo_id=?',
         ).get(bookletId);
-        const modelCalls = () => [transcriber.calls.length, comparison.calls.length];
+        expect(modelCalls()).toEqual(callsBeforeEdit);
+        expect(await decision()).toMatchObject({ puntaje_final: 2.45, accion_docente: 'RESUELTA_MANUAL' });
+        expect(await worker.processNextJob()).toMatchObject({ bookletId, finalStatus: 'CONSOLIDADO' });
+        expect(modelCalls()).toEqual([callsBeforeEdit[0], callsBeforeEdit[1]! + 1]);
+        expect(comparison.calls.at(-1)?.transcription[0]?.latex).toBe('x=3');
+        const callsBefore = modelCalls();
         const savedDecision = await decision();
         expect(savedDecision).toMatchObject({ puntaje_final: 2.45, accion_docente: 'AJUSTADA' });
         await agent.get(path + '/informe').expect(409);
@@ -1512,9 +1517,13 @@ describe.runIf(Boolean(postgresUrl))(
             .get(bookletId),
         ).toEqual({
           accion_docente: 'AJUSTADA',
-          puntaje_propuesto: 2.91,
+          puntaje_propuesto: 0,
           puntaje_final: 2.45,
         });
+
+        expect(await sql.prepare(
+          'SELECT puntaje_propuesto, resultado_leido_latex FROM historial_valoracion_ejercicio WHERE cuadernillo_id=?',
+        ).all(bookletId)).toEqual([{ puntaje_propuesto: 2.91, resultado_leido_latex: 'x=2' }]);
 
         // A missing score and an unreadable step are independent.
         await sql
@@ -1774,15 +1783,65 @@ describe.runIf(Boolean(postgresUrl))(
             .run(exam, otherItem),
         ).rejects.toMatchObject({ code: '23514' });
 
-        // Restoring A publishes a third version without changing either previous version.
+        // Restoring A publishes a third version without changing either previous version,
+        // and recovers idempotently when the HTTP response is lost (F10 H4-R).
         const latestImpact = (await agent.get(sectionRoute + '/rubrica/impacto').expect(200)).body;
-        const recoveredRubric = (await agent.put(sectionRoute + '/rubrica')
+        const countRubricVersions = async () => {
+          const { rows } = await setupPool.query<{ n: number }>(
+            'SELECT COUNT(DISTINCT rubrica_objeto_id)::int AS n FROM criterio_rubrica WHERE docente_materia_id=$1',
+            [savedRubric.docenteMateriaId],
+          );
+          return rows[0]!.n;
+        };
+        const captureGradeSnapshot = async () =>
+          (
+            await setupPool.query(
+              'SELECT id, puntaje_propuesto, estado_proceso FROM cuadernillo ORDER BY id',
+            )
+          ).rows;
+        const savedGradesBeforeRestore = await captureGradeSnapshot();
+        const versionsBeforeRestore = await countRubricVersions();
+        const restoreKey = randomUUID();
+        const restorePayload = {
+          rubricaHashBase: savedRubricV2Outcome.rubrica.rubricaHash,
+          impactoHashBase: latestImpact.impactoHash,
+          criterios: prior[0].criterios,
+        };
+        const replayRestore = () =>
+          agent
+            .put(sectionRoute + '/rubrica')
+            .set('Idempotency-Key', restoreKey)
+            .send(restorePayload);
+        await expect(
+          replayRestore()
+            .buffer(true)
+            .parse((res, done) => {
+              res.on('data', () => {});
+              res.on('end', () => done(new Error('lost response'), null));
+            }),
+        ).rejects.toThrow('lost response');
+        const persistedAfterLoss = (
+          await agent.get(sectionRoute + '/rubrica').expect(200)
+        ).body;
+        const versionsAfterPersist = await countRubricVersions();
+        expect(versionsAfterPersist).toBe(versionsBeforeRestore + 1);
+        expect((await agent.get(historyPath).expect(200)).body).toHaveLength(
+          versionsBeforeRestore,
+        );
+        const recoveredRubric = (await replayRestore().expect(200)).body.rubrica;
+        expect(recoveredRubric).toEqual(persistedAfterLoss);
+        expect(await countRubricVersions()).toBe(versionsAfterPersist);
+        expect(await captureGradeSnapshot()).toEqual(savedGradesBeforeRestore);
+        const staleRubricDraft = await agent
+          .put(sectionRoute + '/rubrica')
           .set('Idempotency-Key', randomUUID())
           .send({
-            rubricaHashBase: savedRubricV2Outcome.rubrica.rubricaHash,
-            impactoHashBase: latestImpact.impactoHash,
-            criterios: prior[0].criterios,
-          }).expect(200)).body.rubrica;
+            ...restorePayload,
+            criterios: savedRubricV2Outcome.rubrica.criterios,
+          })
+          .expect(409);
+        expect(staleRubricDraft.body.codigo).toBe('RUBRICA_VERSION_OBSOLETA');
+        expect(await countRubricVersions()).toBe(versionsAfterPersist);
         expect(recoveredRubric.rubricaHash).not.toBe(savedRubric.rubricaHash);
         expect(recoveredRubric.criterios).toEqual(savedRubric.criterios.map((item: {id: string}) =>
           ({ ...item, id: expect.any(String) })));
@@ -1876,6 +1935,430 @@ describe.runIf(Boolean(postgresUrl))(
             .toEqual([{ id }]);
         }
 
+        // F08 & F14: step regions, >600-char accented LaTeX motivos, and selective branch revalidation.
+        const selectivePage = Buffer.from([
+          0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 77,
+        ]);
+        transcriber.pages.set(77, [
+          {
+            ejercicio: '1a',
+            latex: 'x=z+1',
+            lectura: 'LEGIBLE',
+            region: { x: 80, y: 120, ancho: 640, alto: 95 },
+          },
+          {
+            ejercicio: '1a',
+            latex: null,
+            lectura: 'DUDOSA',
+            region: { x: 80, y: 260, ancho: 520, alto: 90 },
+          },
+          {
+            ejercicio: '1b',
+            latex: 'y=7',
+            lectura: 'LEGIBLE',
+            marcaCierre: 'RESPUESTA',
+            region: { x: 80, y: 540, ancho: 480, alto: 95 },
+          },
+        ]);
+        solver.enqueue({
+          kind: 'COMPLETA',
+          ejercicios: [
+            {
+              ejercicio: '1a',
+              pasos: [{ numero: 1, latex: 'x=4' }],
+              criterioResultado: { resultadoEsperado: 'x=4', puntajeMaximo: 5 },
+            },
+            {
+              ejercicio: '1b',
+              pasos: [{ numero: 1, latex: 'y=7' }],
+              criterioResultado: { resultadoEsperado: 'y=7', puntajeMaximo: 5 },
+            },
+          ],
+        });
+        const selectiveExamId = (
+          await agent
+            .post(sectionRoute + '/examenes')
+            .set('Idempotency-Key', randomUUID())
+            .field('elementoId', item)
+            .field('titulo', 'Parcial Ramas Independientes')
+            .field('puntajeMaximo', '10')
+            .attach('archivo', testPdf, {
+              filename: 'ramas.pdf',
+              contentType: 'application/pdf',
+            })
+            .expect(202)
+        ).body.id as string;
+        const selectiveExamRoute = sectionRoute + '/examenes/' + selectiveExamId;
+        expect(await references.processNextJob()).toMatchObject({
+          examId: selectiveExamId,
+          finalStatus: 'LISTA',
+        });
+        const selectiveExamDetail = (
+          await agent.get(selectiveExamRoute).expect(200)
+        ).body;
+        for (const refItem of selectiveExamDetail.referencia) {
+          const currentRefVersion = (
+            await agent.get(selectiveExamRoute).expect(200)
+          ).body.referenciaVersion as string;
+          await agent
+            .post(selectiveExamRoute + '/referencia/confirmaciones')
+            .set('Idempotency-Key', randomUUID())
+            .send({
+              ejercicioId: refItem.ejercicioId,
+              referenciaVersionBase: currentRefVersion,
+              pasos: refItem.pasos,
+              criterioResultado: refItem.criterioResultado,
+            })
+            .expect(201);
+        }
+
+        const longControlReason =
+          'Resolviste con exactitud la segunda rama del sistema aplicando operaciones elementales válidas y conservando la relación $y = 7$ con verificación explícita en las ecuaciones originales sin pérdida de signos ni fracciones intermedias. ' +
+          'Este desarrollo demuestra consistencia algebraica, orden claro entre renglones y cumplimiento íntegro de los criterios confirmados para la asignatura de Álgebra Lineal durante la evaluación parcial. ' +
+          'Mantén la práctica de comprobar cada incógnita obtenida antes de cerrar el recuadro de respuesta final en problemas con múltiples ramas independientes. ' +
+          'Conclusión verificada en rama de control 1b.';
+        expect(Array.from(longControlReason).length).toBeGreaterThan(600);
+
+        const defaultCompare = new ControlledComparison();
+        comparison.nextHandler = async (cmpInput) => {
+          const base = await defaultCompare.compare(cmpInput);
+          return {
+            ...base,
+            verdicts: base.verdicts.map((v) =>
+              cmpInput.referenceEntries.find((e) => e.ejercicioId === v.ejercicioId)?.claveEjercicio === '1b'
+                ? { ...v, motivo: longControlReason }
+                : v,
+            ),
+          };
+        };
+
+        const selectiveBookletRes = await agent
+          .post(selectiveExamRoute + '/cuadernillos')
+          .set('Idempotency-Key', randomUUID())
+          .field('inscripcionId', enrollment)
+          .field('hojasCompletas', 'true')
+          .attach('paginas', selectivePage, {
+            filename: 'ramas.png',
+            contentType: 'image/png',
+          })
+          .expect(202);
+        const selectiveBookletPath = String(selectiveBookletRes.headers['location']);
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        comparison.nextHandler = null;
+
+        const initialSelective = (
+          await agent.get(selectiveBookletPath).expect(200)
+        ).body;
+        expect(initialSelective.estado).toBe('LISTO');
+        expect(initialSelective.puntajeEstimado).toBeNull();
+        expect(initialSelective.incidencia).toMatchObject([
+          { codigo: 'LECTURA_DUDOSA' },
+        ]);
+        expect(initialSelective.transcripcion[0].region).toEqual({
+          x: 80,
+          y: 120,
+          ancho: 640,
+          alto: 95,
+        });
+        const doubtful1aStep = initialSelective.transcripcion[1];
+        const control1bStep = initialSelective.transcripcion[2];
+        expect(doubtful1aStep).toMatchObject({
+          ejercicio: '1a',
+          lectura: 'DUDOSA',
+          latex: null,
+          region: { x: 80, y: 260, ancho: 520, alto: 90 },
+        });
+        const item1bBefore = initialSelective.valoracionPorResultado.items.find(
+          (it: { ejercicio: string }) => it.ejercicio === '1b',
+        );
+        expect(item1bBefore.motivo).toBe(longControlReason);
+
+        const compareCountBeforeEdit = comparison.calls.length;
+        const transcribeCountBeforeEdit = transcriber.calls.length;
+        const selectiveEditRes = await agent
+          .post(selectiveBookletPath + '/correcciones')
+          .send({
+            actualizadoEnBase: initialSelective.actualizadoEn,
+            lectura: { pasoId: doubtful1aStep.pasoId, latex: 'x=4' },
+          })
+          .expect(202);
+        expect(selectiveEditRes.body.estado).toBe('COMPARANDO');
+        await agent.get(selectiveBookletPath + '/informe').expect(409);
+
+        // Defect 1 regression: reference confirmation must be rejected (409) while selective
+        // revalidation is queued AND while it is in a retryable failed state.
+        const examBeforeRefAttempt = (
+          await agent.get(selectiveExamRoute).expect(200)
+        ).body;
+        const otherReferenceEntry = examBeforeRefAttempt.referencia[1];
+        const attemptSwap1bReference = () =>
+          agent
+            .post(selectiveExamRoute + '/referencia/confirmaciones')
+            .set('Idempotency-Key', randomUUID())
+            .send({
+              ejercicioId: otherReferenceEntry.ejercicioId,
+              referenciaVersionBase: examBeforeRefAttempt.referenciaVersion,
+              pasos: [{ numero: 1, latex: 'y=9' }],
+              criterioResultado: {
+                ...otherReferenceEntry.criterioResultado,
+                resultadoEsperado: 'y=9',
+              },
+            });
+        const blockedWhileQueued = await attemptSwap1bReference().expect(409);
+        expect(blockedWhileQueued.body.codigo).toBe('REFERENCIA_NO_DISPONIBLE');
+        expect(blockedWhileQueued.body.message).toContain('reintenta el informe');
+
+        comparison.nextHandler = async () => {
+          throw Object.assign(new Error('Service temporarily unavailable'), {
+            status: 503,
+          });
+        };
+        expect(await worker.processNextJob()).toMatchObject({
+          finalStatus: 'FALLIDO',
+        });
+        comparison.nextHandler = null;
+        const blockedWhileRetryableFailed =
+          await attemptSwap1bReference().expect(409);
+        expect(blockedWhileRetryableFailed.body.codigo).toBe(
+          'REFERENCIA_NO_DISPONIBLE',
+        );
+        expect(
+          (await agent.get(selectiveExamRoute).expect(200)).body.referenciaVersion,
+        ).toBe(examBeforeRefAttempt.referenciaVersion);
+
+        const retrySelectiveRes = await agent
+          .post(selectiveBookletPath + '/reintentos')
+          .expect(202);
+        expect(retrySelectiveRes.body.estado).toBe('COMPARANDO');
+
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(transcriber.calls).toHaveLength(transcribeCountBeforeEdit);
+        expect(comparison.calls).toHaveLength(compareCountBeforeEdit + 2);
+        expect(
+          comparison.calls.at(-1)!.referenceEntries.map((e) => e.claveEjercicio),
+        ).toEqual(['1a']);
+        expect(
+          comparison.calls.at(-1)!.transcription.map((s) => s.ejercicio),
+        ).toEqual(['1a', '1a']);
+
+        const afterSelective = (
+          await agent.get(selectiveBookletPath).expect(200)
+        ).body;
+        expect(afterSelective.estado).toBe('LISTO');
+        expect(afterSelective.informeDisponible).toBe(true);
+        expect(afterSelective.puntajeEstimado).toBe(10);
+        expect(afterSelective.valoracionPorResultado.puntajeMaximo).toBe(10);
+        expect(afterSelective.incidencia).toEqual([]);
+        expect(afterSelective.transcripcion[1]).toMatchObject({
+          pasoId: doubtful1aStep.pasoId,
+          corregido: true,
+          latexOriginal: null,
+          latex: 'x=4',
+          lectura: 'LEGIBLE',
+          region: { x: 80, y: 260, ancho: 520, alto: 90 },
+        });
+        expect(afterSelective.transcripcion[2]).toEqual(control1bStep);
+        expect(afterSelective.observaciones).toEqual([
+          expect.objectContaining({
+            ejercicio: '1a',
+            pagina: 1,
+            paso: 1,
+            categoria: 'PROCEDIMIENTO_POR_REVISAR',
+          }),
+        ]);
+        const item1bAfter = afterSelective.valoracionPorResultado.items.find(
+          (it: { ejercicio: string }) => it.ejercicio === '1b',
+        );
+        expect(item1bAfter).toEqual(item1bBefore);
+
+        const selectivePdf = await agent
+          .get(selectiveBookletPath + '/informe')
+          .expect(200);
+        if (typstBin && process.env['TEST_PDFTOTEXT_BIN']) {
+          const selectivePdfText = execFileSync(
+            process.env['TEST_PDFTOTEXT_BIN'],
+            ['-', '-'],
+            {
+              input: Buffer.from(selectivePdf.body),
+              encoding: 'utf8',
+            },
+          );
+          expect(selectivePdfText.replace(/\s+/gu, ' ')).toContain(
+            'Conclusión verificada en rama de control 1b.',
+          );
+        }
+
+        // Defect 2 regression: a reading-only edit (e.g. spacing adjustment) must preserve
+        // any manual teacher grade decision on that exercise and in the total/PDF report.
+        const item1aCurrent = afterSelective.valoracionPorResultado.items[0];
+        await agent
+          .post(selectiveBookletPath + '/correcciones')
+          .send({
+            actualizadoEnBase: afterSelective.actualizadoEn,
+            puntaje: { ejercicioId: item1aCurrent.ejercicioId, puntos: 2.45 },
+          })
+          .expect(202);
+        expect(await worker.processNextJob()).toMatchObject({
+          finalStatus: 'CONSOLIDADO',
+        });
+        const manuallyGraded = (
+          await agent.get(selectiveBookletPath).expect(200)
+        ).body;
+        expect(manuallyGraded.puntajeEstimado).toBe(7.45);
+        expect(manuallyGraded.valoracionPorResultado.items[0]).toMatchObject({
+          puntos: 2.45,
+          revisadoPorDocente: true,
+        });
+
+        await agent
+          .post(selectiveBookletPath + '/correcciones')
+          .send({
+            actualizadoEnBase: manuallyGraded.actualizadoEn,
+            lectura: { pasoId: doubtful1aStep.pasoId, latex: 'x = 4' },
+          })
+          .expect(202);
+        const queuedAfterSpacingEdit = (
+          await agent.get(selectiveBookletPath).expect(200)
+        ).body;
+        expect(queuedAfterSpacingEdit.estado).toBe('COMPARANDO');
+        expect(queuedAfterSpacingEdit.puntajeEstimado).toBe(7.45);
+        expect(
+          queuedAfterSpacingEdit.valoracionPorResultado.items[0],
+        ).toMatchObject({
+          puntos: 2.45,
+          revisadoPorDocente: true,
+        });
+
+
+        const history1a = () => sql.prepare(
+          `SELECT puntaje_propuesto, puntaje_final, accion_docente, resultado_leido_latex
+           FROM historial_valoracion_ejercicio WHERE cuadernillo_id=? AND ejercicio_id=?
+           ORDER BY revision`,
+        ).all(initialSelective.id, item1aCurrent.ejercicioId);
+        const beforeRetry = await history1a();
+        expect(beforeRetry).toEqual([
+          expect.objectContaining({ puntaje_propuesto: null, puntaje_final: null }),
+          { puntaje_propuesto: 5, puntaje_final: 2.45, accion_docente: 'AJUSTADA', resultado_leido_latex: 'x=4' },
+        ]);
+        comparison.nextHandler = async () => {
+          throw new Error('Temporary comparison failure');
+        };
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'FALLIDO' });
+        comparison.nextHandler = null;
+        const failedEdit = (await agent.get(selectiveBookletPath).expect(200)).body;
+        expect(failedEdit.puntajeEstimado).toBe(7.45);
+        expect(failedEdit.valoracionPorResultado.items[0]).toMatchObject({
+          revisadoPorDocente: true, puntos: 2.45,
+        });
+        await agent.get(selectiveBookletPath + '/informe').expect(409);
+        await attemptSwap1bReference().expect(409);
+        await agent.post(selectiveBookletPath + '/reintentos').expect(202);
+        expect(await history1a()).toEqual(beforeRetry);
+        expect(await worker.processNextJob()).toMatchObject({
+          finalStatus: 'CONSOLIDADO',
+        });
+        expect(await worker.processNextJob()).toMatchObject({
+          finalStatus: 'CONSOLIDADO',
+        });
+        const afterSpacingEdit = (
+          await agent.get(selectiveBookletPath).expect(200)
+        ).body;
+        expect(afterSpacingEdit.estado).toBe('LISTO');
+        expect(afterSpacingEdit.informeDisponible).toBe(true);
+        expect(afterSpacingEdit.puntajeEstimado).toBe(7.45);
+        expect(afterSpacingEdit.transcripcion[1].latex).toBe('x = 4');
+        expect(afterSpacingEdit.valoracionPorResultado.items[0]).toMatchObject({
+          puntos: 2.45,
+          revisadoPorDocente: true,
+        });
+        const persisted1aDecision = await sql
+          .prepare<
+            [string, string],
+            {
+              accion_docente: string | null;
+              puntaje_propuesto: number | null;
+              puntaje_final: number | null;
+            }
+          >(
+            `SELECT accion_docente, puntaje_propuesto, puntaje_final
+             FROM valoracion_ejercicio
+             WHERE cuadernillo_id = ? AND ejercicio_id = ?`,
+          )
+          .get(afterSpacingEdit.id, item1aCurrent.ejercicioId);
+        expect(persisted1aDecision).toEqual({
+          accion_docente: 'AJUSTADA',
+          puntaje_propuesto: 0,
+          puntaje_final: 2.45,
+        });
+        const preservedPdf = await agent
+          .get(selectiveBookletPath + '/informe')
+          .expect(200);
+        if (typstBin && process.env['TEST_PDFTOTEXT_BIN']) {
+          const preservedPdfText = execFileSync(
+            process.env['TEST_PDFTOTEXT_BIN'],
+            ['-', '-'],
+            {
+              input: Buffer.from(preservedPdf.body),
+              encoding: 'utf8',
+            },
+          );
+          expect(preservedPdfText).toMatch(/7[.,]45/u);
+          expect(preservedPdfText).toMatch(/2[.,]45/u);
+        }
+
+
+        // A manual score does not cancel revalidation of a changed expression.
+        expect(await history1a()).toEqual(beforeRetry);
+        const mixedEdit = {
+          actualizadoEnBase: afterSpacingEdit.actualizadoEn,
+          lectura: { pasoId: doubtful1aStep.pasoId, latex: 'x=5' },
+          puntaje: { ejercicioId: item1aCurrent.ejercicioId, puntos: 1.75 },
+        };
+        const editBoth = () => agent.post(selectiveBookletPath + '/correcciones').send(mixedEdit);
+        const mixedCalls = comparison.calls.length;
+        expect((await editBoth().expect(202)).body.estado).toBe('COMPARANDO');
+        await editBoth().expect(409);
+        await attemptSwap1bReference().expect(409);
+        await agent.get(selectiveBookletPath + '/informe').expect(409);
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        expect(comparison.calls).toHaveLength(mixedCalls + 1);
+        expect(comparison.calls.at(-1)?.referenceEntries.map((e) => e.claveEjercicio)).toEqual(['1a']);
+        expect(comparison.calls.at(-1)?.transcription.at(-1)?.latex).toBe('x=5');
+        expect(transcriber.calls).toHaveLength(transcribeCountBeforeEdit);
+        const mixed = (await agent.get(selectiveBookletPath).expect(200)).body;
+        expect(mixed.estado).toBe('LISTO');
+        expect(mixed.puntajeEstimado).toBe(6.75);
+        expect(mixed.valoracionPorResultado.items[0]).toMatchObject({
+          puntos: 1.75, revisadoPorDocente: true,
+        });
+        expect(mixed.observaciones).toEqual(afterSelective.observaciones);
+        expect(mixed.transcripcion[0]).toEqual(afterSelective.transcripcion[0]);
+        expect(mixed.transcripcion[1]).toMatchObject({
+          latex: 'x=5', latexOriginal: null, region: doubtful1aStep.region,
+        });
+        expect(mixed.valoracionPorResultado.items[1]).toEqual(item1bBefore);
+        expect(await history1a()).toEqual([
+          ...beforeRetry,
+          { puntaje_propuesto: 0, puntaje_final: 2.45, accion_docente: 'AJUSTADA', resultado_leido_latex: 'x = 4' },
+        ]);
+        const mixedReport = await agent.get(selectiveBookletPath + '/informe').expect(200);
+        if (typstBin && process.env['TEST_PDFTOTEXT_BIN']) {
+          const text = execFileSync(process.env['TEST_PDFTOTEXT_BIN'], ['-', '-'], {
+            input: Buffer.from(mixedReport.body), encoding: 'utf8',
+          }).replace(/\s+/gu, ' ');
+          expect(text).toContain(afterSelective.observaciones[0].detalle);
+          expect(text).toContain('Conclusión verificada en rama de control 1b.');
+          expect(text).toMatch(/6[.,]75/u);
+          expect(text).toMatch(/1[.,]75/u);
+        }
+        await attemptSwap1bReference().expect(201);
+        const historic = (await agent.get(selectiveBookletPath).expect(200)).body;
+        expect(historic.puntajeEstimado).toBe(6.75);
+        expect(historic.valoracionPorResultado.items[1].resultadoEsperado).toBeNull();
         await agent.post('/api/auth/logout').expect(204);
         await agent.get(path).expect(401);
         await request(app.getHttpServer()).get(examRoute + '/eventos')

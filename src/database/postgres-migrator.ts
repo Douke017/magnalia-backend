@@ -2,10 +2,11 @@ import type { Pool } from 'pg';
 import {
   POSTGRES_SCHEMA,
   POSTGRES_UPGRADE_005_TO_006,
+  POSTGRES_UPGRADE_007_TO_008,
 } from './postgres-schema.js';
 import { POSTGRES_WRITE_LOCK } from './sql-connection.js';
 
-export const POSTGRES_SCHEMA_VERSION = 'postgres-007';
+export const POSTGRES_SCHEMA_VERSION = 'postgres-008';
 const EXTEND_PROCESSING_ISSUES = ['cuadernillo', 'examen']
   .map(
     (table) => `
@@ -42,20 +43,27 @@ export async function migratePostgres(pool: Pool): Promise<boolean> {
     }
 
     const previous = await client.query<{ version: string }>(
-      "SELECT version FROM migraciones_aplicadas WHERE version IN ('postgres-005', 'postgres-006') ORDER BY version DESC LIMIT 1",
+      "SELECT version FROM migraciones_aplicadas WHERE version IN ('postgres-005', 'postgres-006', 'postgres-007') ORDER BY version DESC LIMIT 1",
     );
     if (!previous.rowCount) {
       await client.query(POSTGRES_SCHEMA);
     } else if (previous.rows[0].version === 'postgres-005') {
       await client.query(POSTGRES_UPGRADE_005_TO_006);
     }
-    await client.query(EXTEND_PROCESSING_ISSUES);
+    if (previous.rows[0]?.version !== 'postgres-007') {
+      await client.query(EXTEND_PROCESSING_ISSUES);
+      await client.query(
+        `INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en)
+         VALUES ('postgres-007', 'Distinguir semestre, proveedor y fallos internos de procesamiento', NOW())`,
+      );
+    }
+    await client.query(POSTGRES_UPGRADE_007_TO_008);
 
     await client.query(
       'INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en) VALUES ($1, $2, $3)',
       [
         POSTGRES_SCHEMA_VERSION,
-        'Distinguir semestre, proveedor y fallos internos de procesamiento',
+        'Conservar las valoraciones sustituidas al corregir lecturas',
         new Date().toISOString(),
       ],
     );

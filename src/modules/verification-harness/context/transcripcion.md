@@ -6,6 +6,10 @@ Si ves un número de ejercicio y una letra de inciso asociados en el mismo encab
 
 Lee las columnas por separado, de izquierda a derecha y de arriba abajo dentro de cada columna. Conserva el orden de los pasos.
 
+Para cada paso devuelve box2d con el rectángulo ajustado a sus trazos visibles, incluso si la lectura es dudosa. Mide sobre la imagen recibida completa, sin recortar ni girar. El origen está arriba a la izquierda. Usa cuatro enteros [arriba, izquierda, abajo, derecha], normalizando las distancias verticales por el alto y las horizontales por el ancho, de 0 a 1000. Comprueba que el recuadro corresponde al mismo paso que transcribiste. Incluye sus extremos, exponentes y denominadores. Excluye los renglones vecinos. Si no distingues su ubicación, usa box2d null. No inventes coordenadas ni uses la hoja completa como recuadro.
+
+Conserva juntas las filas de cada matriz, las barras de ampliación y sus delimitadores. Trata una operación escrita encima de la matriz como otro paso si está en un renglón independiente. Si se lee la expresión pero falta la ubicación, conserva la expresión. Si un trazo tachado impide leer una celda, conserva el lugar del paso con lectura DUDOSA.
+
 Marca los fragmentos tachados, ambiguos o ilegibles del desarrollo como DUDOSA con latex null en su posición. Transcribe únicamente los trazos visibles con certeza.
 
 Indica marcaCierre RESPUESTA solo junto a un recuadro de respuesta o un rótulo de respuesta explícito visible. Conserva la expresión de respuesta literal en latex.

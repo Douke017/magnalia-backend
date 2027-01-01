@@ -1,6 +1,8 @@
 import { ModelProviderError } from '../../../common/processing-failure.js';
 import { describe, it, expect, vi } from 'vitest';
 import type { AppConfig } from '../../../config/app.config.js';
+import { InvalidBookletResultError } from '../application/ports/verification.port.js';
+import { MAX_ASSESSMENT_REASON_LENGTH } from '../domain/booklet-evaluation.types.js';
 import { GeminiBookletEvaluatorAdapter } from './gemini-booklet-evaluator.adapter.js';
 
 describe('GeminiBookletEvaluatorAdapter', () => {
@@ -74,5 +76,75 @@ describe('GeminiBookletEvaluatorAdapter', () => {
     create.mockResolvedValueOnce({ status: 'incomplete', output_text: '{"veredictos":[],"observaciones":[]}' });
     await expect(adapter.compare(candidate)).rejects.toBeInstanceOf(ModelProviderError);
     expect(calls[0][0].system_instruction).toContain('Nunca calcules puntos');
+  });
+
+  it('preserves full feedback comments across 499, 500, 501, and long accented LaTeX reasons while explicitly rejecting over-limit outputs', () => {
+    const longReason =
+      'Reconocemos el planteamiento correcto de la matriz aumentada inicial y las operaciones elementales de reducción por filas aplicadas con precisión sobre los pivotes. ' +
+      'En la transformación intermedia $F_1 = F_1 + 2F_2$ mantuviste adecuadamente los signos de las entradas racionales $\\frac{1}{2}$ y verificaste la sustitución en ambas ecuaciones originales del sistema lineal sin omitir pasos algebraicos relevantes. ' +
+      'Conviene conservar ese hábito de comprobación explícita en cada ecuación del sistema para detectar cualquier desvío aritmético temprano durante exámenes de Álgebra Lineal. ' +
+      'Conclusión verificada: sistema consistente con solución única.';
+
+    expect(Array.from(longReason).length).toBeGreaterThan(600);
+
+    for (const targetLength of [499, 500, 501]) {
+      const suffix = ' [FIN-CONTROL]';
+      const exactReason =
+        'a'.repeat(targetLength - suffix.length) + suffix;
+      expect(Array.from(exactReason).length).toBe(targetLength);
+      const parsed = GeminiBookletEvaluatorAdapter.parse(
+        JSON.stringify({
+          veredictos: [
+            {
+              ejercicioId: 'ex1',
+              estado: 'CORRECTO',
+              motivo: exactReason,
+              resultadoLeido: 'x=4',
+              evidencia: { pagina: 1, paso: 1, ejercicio: '1' },
+            },
+          ],
+          observaciones: [],
+        }),
+        'local',
+      );
+      expect(parsed.verdicts[0]?.motivo).toBe(exactReason);
+      expect(parsed.verdicts[0]?.motivo.endsWith('[FIN-CONTROL]')).toBe(true);
+    }
+
+    const parsedLong = GeminiBookletEvaluatorAdapter.parse(
+      JSON.stringify({
+        veredictos: [
+          {
+            ejercicioId: 'ex1',
+            estado: 'CORRECTO',
+            motivo: longReason,
+            resultadoLeido: 'x=4, y=1/2',
+            evidencia: { pagina: 1, paso: 7, ejercicio: '1' },
+          },
+        ],
+        observaciones: [],
+      }),
+      'local',
+    );
+    expect(parsedLong.verdicts[0]?.motivo).toBe(longReason);
+
+    const overLimit = 'x'.repeat(MAX_ASSESSMENT_REASON_LENGTH + 1);
+    expect(() =>
+      GeminiBookletEvaluatorAdapter.parse(
+        JSON.stringify({
+          veredictos: [
+            {
+              ejercicioId: 'ex1',
+              estado: 'CORRECTO',
+              motivo: overLimit,
+              resultadoLeido: 'x=4',
+              evidencia: { pagina: 1, paso: 1, ejercicio: '1' },
+            },
+          ],
+          observaciones: [],
+        }),
+        'local',
+      ),
+    ).toThrow(InvalidBookletResultError);
   });
 });

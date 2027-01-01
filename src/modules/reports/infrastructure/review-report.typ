@@ -103,8 +103,8 @@
       grid(
         columns: layout.columns.map(_ => auto),
         align: layout.columns.map(col => alignments.at(col) + horizon),
-        column-gutter: 9pt,
-        row-gutter: 5pt,
+        // Grid rules sit on cell edges. Keep ink away from both sides of each rule.
+        inset: (x: 4.5pt, y: 2.5pt),
         ..layout.vertical.map(x => grid.vline(x: x, stroke: 0.55pt)),
         ..layout.horizontal.map(rule => grid.hline(
           y: rule.y, start: rule.start, end: rule.end, stroke: 0.55pt,

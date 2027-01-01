@@ -2,6 +2,7 @@ import { OBSERVATION_CATEGORIES } from '../../../common/constants/app.constants.
 import type {
   BookletIssue,
   Phase1Observation,
+  StepRegion,
   TranscribedStep,
 } from './booklet-evaluation.types.js';
 
@@ -20,15 +21,55 @@ function isUncertainStep(step: TranscribedStep): boolean {
   return step.lectura === 'DUDOSA' || step.latex === null;
 }
 
-type ReadingStep = Pick<TranscribedStep, 'ejercicio' | 'latex' | 'lectura' | 'marcaCierre'>;
+type ReadingStep = Pick<
+  TranscribedStep,
+  'ejercicio' | 'latex' | 'lectura' | 'marcaCierre' | 'region'
+>;
+
+export function normalizeStepRegion(input: unknown): StepRegion | undefined {
+  if (input === null || input === undefined || typeof input !== 'object') {
+    return undefined;
+  }
+  const candidate = input as Record<string, unknown>;
+  const x = candidate['x'];
+  const y = candidate['y'];
+  const width = candidate['ancho'];
+  const height = candidate['alto'];
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isSafeInteger(x) ||
+    !Number.isSafeInteger(y) ||
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    x + width > 1000 ||
+    y + height > 1000
+  ) {
+    return undefined;
+  }
+  return { x, y, ancho: width, alto: height };
+}
 
 export function normalizeReadingStep(input: {
   readonly ejercicio: unknown;
   readonly latex: unknown;
   readonly lectura: unknown;
   readonly marcaCierre?: unknown;
+  readonly region?: unknown;
 }): ReadingStep | undefined {
-  const { ejercicio: exercise, latex, lectura: reading, marcaCierre: ending } = input;
+  const {
+    ejercicio: exercise,
+    latex,
+    lectura: reading,
+    marcaCierre: ending,
+    region: rawRegion,
+  } = input;
   if (
     !isBoundedText(exercise, 80) ||
     (reading !== 'LEGIBLE' && reading !== 'DUDOSA') ||
@@ -39,11 +80,13 @@ export function normalizeReadingStep(input: {
   ) {
     return;
   }
+  const region = normalizeStepRegion(rawRegion);
   return {
     ejercicio: exercise.trim(),
     latex: reading === 'DUDOSA' ? null : latex!.trim(),
     lectura: reading,
     ...(ending === undefined ? {} : { marcaCierre: ending }),
+    ...(region === undefined ? {} : { region }),
   };
 }
 
