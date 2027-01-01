@@ -238,7 +238,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       .get(bookletId);
     if (!row || !row.referencia_id) {
       throw new Error(
-        'Faltan los datos del cuadernillo o su referencia vigente.',
+        'Faltan los datos de la resolución o su referencia vigente.',
       );
     }
 

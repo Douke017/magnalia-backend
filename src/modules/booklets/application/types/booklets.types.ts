@@ -26,7 +26,7 @@ export const PROCESS_BOOKLET_JOB_TYPE = 'PROCESAR_CUADERNILLO';
 
 export class BookletRemovalConflictError extends Error {
   constructor() {
-    super('El cuadernillo cambió, está en proceso o tiene una revisión docente. Actualiza la lista.');
+    super('La resolución cambió, está en proceso o tiene una revisión docente. Actualiza la lista.');
   }
 }
 
@@ -118,7 +118,7 @@ export class BookletIdempotencyKeyReusedError extends Error {
 
 export class BookletRetryUnavailableError extends Error {
   constructor(
-    message: string = 'El cuadernillo no admite reintentos en su estado actual o agoto el limite configurado.',
+    message: string = 'La resolución no admite reintentos en su estado actual o agotó el límite configurado.',
   ) {
     super(message);
     this.name = 'BookletRetryUnavailableError';
@@ -168,6 +168,6 @@ export interface ReadingCorrection {
 }
 export class ReadingConflictError extends Error {
   constructor() {
-    super('El cuadernillo cambió o ya no admite correcciones. Actualiza la vista antes de editar.');
+    super('La resolución cambió o ya no admite correcciones. Actualiza la vista antes de editar.');
   }
 }

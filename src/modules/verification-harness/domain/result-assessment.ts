@@ -200,7 +200,7 @@ export function assessBookletResults(input: {
       if (verdict.estado === 'INCONCLUSO' && !input.completePages) {
         return buildPendingItem(
           entry,
-          'Falta confirmar que se cargaron todas las hojas del cuadernillo.',
+          'Falta confirmar que se cargaron todas las hojas de la resolución.',
           normalizedEvidence,
           readResult,
         );

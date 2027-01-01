@@ -437,7 +437,7 @@ export class AcademicSetupPostgresRepository implements IAcademicSetupRepository
         if (!row) throw new AcademicResourceNotFoundError('Inscripción no encontrada.');
         if (!row.vigente) throw new AcademicConflictError('El semestre ya terminó.');
         const used = await db.prepare('SELECT 1 FROM cuadernillo WHERE inscripcion_id = ? LIMIT 1').get(enrollmentId);
-        if (used) throw new AcademicConflictError('El estudiante tiene cuadernillos en este paralelo.');
+        if (used) throw new AcademicConflictError('El estudiante tiene resoluciones en este paralelo.');
         await db.prepare('DELETE FROM inscripcion WHERE id = ?').run(enrollmentId);
       });
     });

@@ -164,7 +164,7 @@ export class BookletsWorkerService {
           codigo: stageResult.code,
           mensaje: sanitizeMessage(
             stageResult.message,
-            'El cuadernillo requiere revision docente.',
+            'La resolución requiere revisión docente.',
           ),
           reintentable: stageResult.retryable === true,
           observaciones: stageResult.observations,
@@ -185,7 +185,7 @@ export class BookletsWorkerService {
         codigo: stageResult.code ?? 'DEPENDENCIA_TEMPORAL',
         mensaje: sanitizeMessage(
           stageResult.message,
-          'Fallo temporal al procesar el cuadernillo.',
+          'Fallo temporal al procesar la resolución.',
         ),
         attempts: claimed.attempts,
         maxAttempts: claimed.maxAttempts,
@@ -224,7 +224,7 @@ export class BookletsWorkerService {
               ? {
                   codigo: 'DEPENDENCIA_TEMPORAL' as const,
                   mensaje:
-                    'No fue posible leer o guardar los archivos del cuadernillo.',
+                    'No fue posible leer o guardar los archivos de la resolución.',
                 }
               : processingFailure(error);
 

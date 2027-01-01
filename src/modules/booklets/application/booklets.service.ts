@@ -219,7 +219,7 @@ export class BookletsService {
 
     if (input.pages.length > BOOKLET_MAX_PAGES) {
       throw new BookletFileTooLargeError(
-        `Un cuadernillo admite como maximo ${BOOKLET_MAX_PAGES} paginas.`,
+        `Una resolución admite como máximo ${BOOKLET_MAX_PAGES} páginas.`,
       );
     }
 
@@ -236,7 +236,7 @@ export class BookletsService {
       if (!inspected.ok) {
         if (inspected.reason === 'TOO_LARGE') {
           throw new BookletFileTooLargeError(
-            'Cada foto del cuadernillo no puede superar los 8 MiB.',
+            'Cada foto de la resolución no puede superar los 8 MiB.',
           );
         }
         throw new InvalidBookletFileTypeError();
@@ -360,7 +360,7 @@ export class BookletsService {
         const remainingBatchMs = batchDeadlineMs - Date.now();
         if (remainingBatchMs <= 0) {
           throw new ObjectStorageUnavailableError(
-            'Se agoto el plazo total del lote al almacenar las paginas del cuadernillo.',
+            'Se agotó el plazo total del lote al almacenar las páginas de la resolución.',
           );
         }
         const page = inspectedPages[index]!;
@@ -378,7 +378,7 @@ export class BookletsService {
       await this.scheduleObjectsCleanupBestEffort(allObjectIds, cleanupNowIso);
       if (error instanceof ObjectStorageUnavailableError) {
         throw new BookletDependencyUnavailableError(
-          'No fue posible almacenar las paginas privadas del cuadernillo en este momento.',
+          'No fue posible almacenar las páginas privadas de la resolución en este momento.',
         );
       }
       throw error;
@@ -414,7 +414,7 @@ export class BookletsService {
 
     if (confirmed.result === 'OBJETO_EXPIRADO') {
       throw new BookletDependencyUnavailableError(
-        'La confirmacion del cuadernillo expiro antes de asentarse; puede reenviar con la misma clave.',
+        'La confirmación de la resolución venció antes de registrarse. Puedes reenviarla con la misma clave.',
       );
     }
     if (
