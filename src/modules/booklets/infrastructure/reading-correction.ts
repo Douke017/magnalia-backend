@@ -137,7 +137,11 @@ export async function correctStoredReading(
     }
 
     if (puntaje) {
-      const { ejercicioId, puntos } = puntaje;
+      const { ejercicioId, puntos, comentarioDocente } = puntaje;
+      const feedback = comentarioDocente?.trim() || null;
+      if (feedback && (feedback.length > 1000 || feedback.includes('\0'))) {
+        throw new InvalidBookletRequestError('Revisa el comentario. Admite hasta 1000 caracteres.');
+      }
       const exercise = await db
         .prepare<[string, string, string], { puntaje_maximo: number | null }>(
           `SELECT j.puntaje_maximo FROM ejercicio j
@@ -160,10 +164,11 @@ export async function correctStoredReading(
           `UPDATE valoracion_ejercicio SET
           accion_docente=CASE WHEN puntaje_propuesto IS NULL THEN 'RESUELTA_MANUAL'
             WHEN puntaje_propuesto=? THEN 'ACEPTADA' ELSE 'AJUSTADA' END,
-          puntaje_final=?, decidido_en=?, motivo_docente=NULL
+          puntaje_final=?, decidido_en=?,
+          motivo_docente=CASE WHEN ?::boolean THEN ?::text ELSE motivo_docente END
          WHERE ejercicio_id=? AND cuadernillo_id=?`,
         )
-        .run(puntos, puntos, now, ejercicioId, booklet);
+        .run(puntos, puntos, now, comentarioDocente !== undefined, feedback, ejercicioId, booklet);
       if (result.changes !== 1) throw new ReadingConflictError();
     }
 

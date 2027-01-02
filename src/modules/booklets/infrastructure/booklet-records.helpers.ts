@@ -119,6 +119,7 @@ interface AssessmentJoinRow {
   puntaje_maximo: number | null;
   puntaje_propuesto: number | null;
   puntaje_final: number | null;
+  motivo_docente: string | null;
   evidencia_pagina: number | null;
   evidencia_paso: number | null;
   evidencia_ejercicio: string | null;
@@ -725,6 +726,7 @@ export async function loadBookletAssessment(
          j.puntaje_maximo,
          v.puntaje_propuesto,
          v.puntaje_final,
+         v.motivo_docente,
          v.evidencia_pagina,
          v.evidencia_paso,
          v.evidencia_ejercicio
@@ -745,13 +747,16 @@ export async function loadBookletAssessment(
     ejercicio: row.ejercicio,
     estado: row.estado_evaluacion,
     revisadoPorDocente: row.puntaje_final !== null,
+    ...(row.puntaje_final !== null && row.motivo_docente
+      ? { comentarioDocente: row.motivo_docente }
+      : {}),
     motivo: row.puntaje_final !== null ? 'Puntaje asignado por el docente.' : row.fundamento,
     resultadoEsperado: row.current_reference ? row.resultado_esperado_latex : null,
     resultadoLeido: row.puntaje_final !== null ? null : row.resultado_leido_latex,
     puntajeMaximo: row.current_reference ? row.puntaje_maximo : null,
     puntos: row.puntaje_final ?? row.puntaje_propuesto,
     evidencia:
-      row.puntaje_final === null && row.evidencia_pagina !== null && row.evidencia_paso !== null
+      row.evidencia_pagina !== null && row.evidencia_paso !== null
         ? {
             pagina: row.evidencia_pagina,
             paso: row.evidencia_paso,

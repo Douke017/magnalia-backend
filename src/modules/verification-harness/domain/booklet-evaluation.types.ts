@@ -49,6 +49,7 @@ export const RESULT_ASSESSMENT_STATUSES = ['CORRECTO', 'INCORRECTO', 'INCONCLUSO
 
 export interface ResultAssessmentItem {
   readonly revisadoPorDocente?: boolean;
+  readonly comentarioDocente?: string;
   readonly ejercicioId: string;
   readonly ejercicio: string;
   readonly estado: typeof RESULT_ASSESSMENT_STATUSES[number];

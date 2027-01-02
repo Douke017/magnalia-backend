@@ -25,6 +25,16 @@ export class ReadingScoreDto {
   @Min(0)
   @Max(1000)
   puntos!: number;
+
+  @ApiPropertyOptional({
+    type: 'string',
+    maxLength: 1000,
+    description: 'Retroalimentación en texto plano. Omitir para conservarla o enviar texto vacío para quitarla.',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsString()
+  @MaxLength(1000)
+  comentarioDocente?: string;
 }
 
 @ApiSchema({ name: 'ExpresionCorregida' })

@@ -3194,7 +3194,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.13.0",
+    "version": "0.14.0",
     "contact": {}
   },
   "tags": [],
@@ -4668,6 +4668,10 @@
                     "revisadoPorDocente": {
                       "type": "boolean"
                     },
+                    "comentarioDocente": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
                     "puntos": {
                       "type": "number",
                       "nullable": true
@@ -4830,6 +4834,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1000
+          },
+          "comentarioDocente": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Retroalimentación en texto plano. Omitir para conservarla o enviar texto vacío para quitarla."
           }
         },
         "required": [

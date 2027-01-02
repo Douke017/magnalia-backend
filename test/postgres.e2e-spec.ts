@@ -1630,7 +1630,7 @@ describe.runIf(Boolean(postgresUrl))(
             ['-', '-'],
             { input: Buffer.from(replacement.body), encoding: 'utf8' },
           ).replace(/\s/gu, '');
-          expect(rendered).toContain('Revisado');
+          expect(rendered).toContain('Corregidopordocente');
           expect(rendered).toMatch(/2[.,]45/u);
           expect(rendered).toContain('=5');
           expect(rendered).not.toContain('Requiererevisión');
@@ -2194,11 +2194,21 @@ describe.runIf(Boolean(postgresUrl))(
         // Defect 2 regression: a reading-only edit (e.g. spacing adjustment) must preserve
         // any manual teacher grade decision on that exercise and in the total/PDF report.
         const item1aCurrent = afterSelective.valoracionPorResultado.items[0];
+        const feedback = 'Explica la eliminación en la segunda fila.';
+        for (const comentarioDocente of [42, null, 'a'.repeat(1001)]) {
+          await agent.post(selectiveBookletPath + '/correcciones').send({
+            actualizadoEnBase: afterSelective.actualizadoEn,
+            puntaje: { ejercicioId: item1aCurrent.ejercicioId, puntos: 2.45, comentarioDocente },
+          }).expect(400);
+        }
+        const callsBeforeGrade = comparison.calls.length;
         await agent
           .post(selectiveBookletPath + '/correcciones')
           .send({
             actualizadoEnBase: afterSelective.actualizadoEn,
-            puntaje: { ejercicioId: item1aCurrent.ejercicioId, puntos: 2.45 },
+            puntaje: {
+              ejercicioId: item1aCurrent.ejercicioId, puntos: 2.45, comentarioDocente: '  ' + feedback + '  ',
+            },
           })
           .expect(202);
         expect(await worker.processNextJob()).toMatchObject({
@@ -2208,6 +2218,14 @@ describe.runIf(Boolean(postgresUrl))(
           await agent.get(selectiveBookletPath).expect(200)
         ).body;
         expect(manuallyGraded.puntajeEstimado).toBe(7.45);
+        expect(manuallyGraded.transcripcion).toEqual(afterSelective.transcripcion);
+        expect(comparison.calls).toHaveLength(callsBeforeGrade);
+        expect(manuallyGraded.valoracionPorResultado.items[0].comentarioDocente).toBe(feedback);
+        expect(item1aCurrent.evidencia).toMatchObject({ pagina: 1, paso: 2 });
+        expect(manuallyGraded.valoracionPorResultado.items[0].evidencia).toEqual(
+          item1aCurrent.evidencia,
+        );
+        expect(manuallyGraded.valoracionPorResultado.items[1].comentarioDocente).toBeUndefined();
         expect(manuallyGraded.valoracionPorResultado.items[0]).toMatchObject({
           puntos: 2.45,
           revisadoPorDocente: true,
@@ -2305,6 +2323,7 @@ describe.runIf(Boolean(postgresUrl))(
               encoding: 'utf8',
             },
           );
+          expect(preservedPdfText.replace(/\s+/gu, ' ')).toContain(feedback);
           expect(preservedPdfText).toMatch(/7[.,]45/u);
           expect(preservedPdfText).toMatch(/2[.,]45/u);
         }
@@ -2336,6 +2355,7 @@ describe.runIf(Boolean(postgresUrl))(
           puntos: 1.75, revisadoPorDocente: true,
         });
         expect(mixed.observaciones).toEqual(afterSelective.observaciones);
+        expect(mixed.valoracionPorResultado.items[0].comentarioDocente).toBe(feedback);
         expect(mixed.transcripcion[0]).toEqual(afterSelective.transcripcion[0]);
         expect(mixed.transcripcion[1]).toMatchObject({
           latex: 'x=5', latexOriginal: null, region: doubtful1aStep.region,
@@ -2355,6 +2375,23 @@ describe.runIf(Boolean(postgresUrl))(
           expect(text).toMatch(/6[.,]75/u);
           expect(text).toMatch(/1[.,]75/u);
         }
+        const beforeClear = comparison.calls.length;
+        await agent
+          .post(selectiveBookletPath + '/correcciones')
+          .send({
+            actualizadoEnBase: mixed.actualizadoEn,
+            puntaje: {
+              ejercicioId: item1aCurrent.ejercicioId,
+              puntos: 1.75,
+              comentarioDocente: '',
+            },
+          })
+          .expect(202);
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        const cleared = (await agent.get(selectiveBookletPath).expect(200)).body;
+        expect(cleared.valoracionPorResultado.items[0].comentarioDocente).toBeUndefined();
+        expect(cleared.transcripcion).toEqual(mixed.transcripcion);
+        expect(comparison.calls).toHaveLength(beforeClear);
         await attemptSwap1bReference().expect(201);
         const historic = (await agent.get(selectiveBookletPath).expect(200)).body;
         expect(historic.puntajeEstimado).toBe(6.75);

@@ -46,6 +46,7 @@ interface ReportExerciseCard {
   points: number | null;
   maximum: number | null;
   reason: RichContent | null;
+  teacherFeedback: string | null;
   readFormula: RichContent | null;
   expectedFormula: RichContent | null;
   evidence: { pagina: number; paso: number; ejercicio?: string } | null;
@@ -144,6 +145,7 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
       points: null,
       maximum: null,
       reason: null,
+      teacherFeedback: null,
       readFormula: null,
       expectedFormula: null,
       evidence: null,
@@ -162,7 +164,8 @@ export function buildExerciseCards(input: GenerateReportPdfInput): ReportExercis
     card.points = item.puntos;
     card.maximum = item.puntajeMaximo;
     card.evidence = item.evidencia;
-    card.reason = item.motivo ? latexToReportContent(item.motivo, 'prose') : null;
+    card.teacherFeedback = item.comentarioDocente ?? null;
+    card.reason = !card.teacherFeedback && item.motivo ? latexToReportContent(item.motivo, 'prose') : null;
     const readResult = cleanReadResult(item.resultadoLeido);
     card.readFormula = readResult === null ? null : latexToReportContent(readResult);
     card.expectedFormula =

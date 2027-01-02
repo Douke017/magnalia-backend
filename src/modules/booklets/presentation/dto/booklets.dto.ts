@@ -239,6 +239,7 @@ export class Phase1BookletDetailDto extends Phase1BookletDto {
             resultadoLeido: { type: 'string', nullable: true },
             puntajeMaximo: { type: 'number', nullable: true },
             revisadoPorDocente: {type:'boolean'},
+            comentarioDocente: { type: 'string', maxLength: 1000 },
             puntos: { type: 'number', nullable: true },
             evidencia: {
               type: 'object', nullable: true, required: ['pagina', 'paso'],

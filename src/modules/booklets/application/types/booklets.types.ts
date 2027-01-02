@@ -164,7 +164,11 @@ export class BookletDependencyUnavailableError extends Error {
 export interface ReadingCorrection {
   readonly actualizadoEnBase: string;
   readonly lectura?: { readonly pasoId: string; readonly latex: string };
-  readonly puntaje?: { readonly ejercicioId: string; readonly puntos: number };
+  readonly puntaje?: {
+    readonly ejercicioId: string;
+    readonly puntos: number;
+    readonly comentarioDocente?: string;
+  };
 }
 export class ReadingConflictError extends Error {
   constructor() {

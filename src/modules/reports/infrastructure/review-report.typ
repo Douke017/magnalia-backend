@@ -217,7 +217,7 @@
 
 #let status-meta(status) = {
   if status == "DOCENTE" {
-    (label: "Revisado", bg: surface-soft, border: border-subtle, ink: ink)
+    (label: "Corregido por docente", bg: rgb("#eff6ff"), border: rgb("#93c5fd"), ink: rgb("#1e40af"))
   } else if status == "CORRECTO" {
     (label: "Correcto", bg: green-bg, border: green-border, ink: green-ink)
   } else if status == "INCORRECTO" {
@@ -439,7 +439,12 @@
         ]
       ]
 
-      #if ex.reason != none [
+      #if ex.at("teacherFeedback", default: none) != none [
+        #v(6pt)
+        #text(size: 9.5pt, weight: "bold")[Comentario del docente]
+        #linebreak()
+        #text(size: 9.5pt, fill: ink, ex.teacherFeedback)
+      ] else if ex.reason != none [
         #v(6pt)
         #text(size: 9.5pt, fill: ink)[#render-prose-content(ex.reason)]
       ]
