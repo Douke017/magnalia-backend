@@ -31,6 +31,7 @@ const REFERENCE_RESPONSE_SCHEMA = {
         type: 'object',
         properties: {
           ejercicio: { type: 'string' },
+          enunciado: { type: ['string', 'null'] },
           pasos: {
             type: 'array',
             items: {
@@ -51,7 +52,7 @@ const REFERENCE_RESPONSE_SCHEMA = {
             required: ['resultadoEsperado', 'puntajeMaximo'],
           },
         },
-        required: ['ejercicio', 'pasos'],
+        required: ['ejercicio', 'enunciado', 'pasos'],
       },
     },
   },
@@ -70,6 +71,7 @@ const SYSTEM_INSTRUCTION = [
   'Resuelve paso a paso los ejercicios de ciencias exactas presentes en el enunciado adjunto (Cálculo, Álgebra Lineal, Investigación Operativa, Física u otra materia). Devuelve exclusivamente JSON válido según el esquema.',
   'Usa estado "INCOMPLETA" si el documento es ilegible, borroso o carece de enunciados resolubles.',
   'Cuando estado sea "COMPLETA", incluye cada ejercicio o subinciso calificable (por ejemplo "1", "2", "3a", "3b", "3c", "4", "5") con pasos numerados desde 1 en LaTeX limpio.',
+  'En enunciado transcribe solo la consigna visible de ese ejercicio o inciso con sus datos y condiciones comunes, en LaTeX con texto en \\text{...}. Excluye la solución, las respuestas, nombres y datos personales. Conserva la numeración solo en ejercicio. Si la consigna no se distingue, devuelve null. No reconstruyas texto faltante ni copies el primer paso como enunciado.',
   'Para cada ejercicio calificable, incluye criterioResultado con: (a) resultadoEsperado: la respuesta final exacta y concisa (máximo 300 caracteres) en LaTeX o texto matemático (número, función y dominio, matriz, vector, valor óptimo, demostración esperada, etc.), y (b) puntajeMaximo: únicamente si el enunciado indica explícitamente puntos o porcentajes para ese ejercicio; si el enunciado NO indica el puntaje por ejercicio, devuelve puntajeMaximo en null sin inventarlo.',
   'Usa criterioResultado en null si la entrada es únicamente un encabezado agrupador sin calificación propia.',
 ].join(' ');
@@ -103,10 +105,25 @@ export class GeminiReferenceSolverAdapter implements ReferenceSolverPort {
     const client = this.getClient();
     const base64Data = input.bytes.toString('base64');
 
-    const prompt =
+    const academicContextLines: string[] = [];
+    if (input.subject) {
+      academicContextLines.push(
+        `Asignatura: ${input.subject.code} · ${input.subject.name}.`,
+      );
+    }
+    if (input.competencyElement) {
+      academicContextLines.push(
+        `Elemento de competencia evaluado: ${input.competencyElement}.`,
+      );
+    }
+    const basePrompt =
       input.maximumScore !== null
         ? `Analiza el enunciado adjunto (escala global referencial del examen: ${input.maximumScore} puntos). Genera la solución de referencia paso a paso en LaTeX por ejercicio o subinciso e incluye resultadoEsperado. Extrae puntajeMaximo solo si el enunciado especifica puntos o porcentajes por pregunta; en caso contrario usa null.`
         : 'Analiza el enunciado adjunto y genera la solución de referencia paso a paso en LaTeX por ejercicio o subinciso, incluyendo resultadoEsperado y puntajeMaximo (solo si consta explícitamente en el enunciado; de lo contrario null).';
+    const prompt =
+      academicContextLines.length > 0
+        ? `${academicContextLines.join(' ')}\n${basePrompt}`
+        : basePrompt;
 
     const mediaPart =
       input.mimeType === 'application/pdf'

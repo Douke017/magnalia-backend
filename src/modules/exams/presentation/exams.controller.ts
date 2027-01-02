@@ -270,6 +270,7 @@ function mapDetailDto(detail: ExamDetail): Phase1ExamDetailDto {
     referenciaVersion: detail.referenciaVersion,
     referencia: detail.referencia.map((exercise) => ({
       ejercicio: exercise.ejercicio,
+      ...(exercise.enunciado ? { enunciado: exercise.enunciado } : {}),
       ejercicioId: exercise.ejercicioId,
       claveEjercicio: exercise.claveEjercicio,
       clavePadre: exercise.clavePadre,
@@ -345,11 +346,11 @@ export class ExamsController implements OnApplicationShutdown {
         case 'report_pending':
           throw new HttpException({
             codigo: 'REFERENCIA_NO_DISPONIBLE',
-            message: 'Hay un informe pendiente de este examen. Espera a que termine o reintenta el informe antes de guardar.',
+            message: 'Hay un informe pendiente de este enunciado. Espera a que termine o reintenta el informe antes de guardar.',
           }, 409);
         case 'unavailable':
           throw new HttpException({
-            codigo: 'REFERENCIA_NO_DISPONIBLE', message: 'El examen aún no tiene una referencia vigente.',
+            codigo: 'REFERENCIA_NO_DISPONIBLE', message: 'El enunciado aún no tiene un solucionario vigente.',
           }, 409);
         case 'stale':
           throw new HttpException({

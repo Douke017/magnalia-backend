@@ -109,15 +109,13 @@ export function validateReferenceExercises(
     const proposedCriterion = parseProposedResultCriterion(
       record['criterioResultado'],
     );
-    normalized.push(
-      proposedCriterion
-        ? {
-            ejercicio: exercise,
-            pasos: steps,
-            criterioResultado: proposedCriterion,
-          }
-        : { ejercicio: exercise, pasos: steps },
-    );
+    const prompt = typeof record['enunciado'] === 'string' ? record['enunciado'].trim() : '';
+    normalized.push({
+      ejercicio: exercise,
+      ...(isReferenceStepContent(prompt) && !prompt.includes('\0') ? { enunciado: prompt } : {}),
+      pasos: steps,
+      ...(proposedCriterion ? { criterioResultado: proposedCriterion } : {}),
+    });
   }
 
   return stripGroupingCriteria(normalized);

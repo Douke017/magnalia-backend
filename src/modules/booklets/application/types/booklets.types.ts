@@ -127,7 +127,7 @@ export class BookletRetryUnavailableError extends Error {
 
 export class BookletExamCycleClosedError extends Error {
   constructor(
-    message: string = 'El examen no admite nuevas entregas porque su ciclo no está abierto.',
+    message: string = 'El enunciado no admite nuevas entregas porque su ciclo no está abierto.',
   ) {
     super(message);
     this.name = 'BookletExamCycleClosedError';

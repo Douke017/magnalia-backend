@@ -9,7 +9,7 @@ import {
   SESSION_SECURITY_SCHEME_NAME,
 } from '../common/constants/app.constants.js';
 
-export const OPENAPI_CONTRACT_VERSION = '0.14.0';
+export const OPENAPI_CONTRACT_VERSION = '0.15.0';
 
 export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
   const swaggerConfig = new DocumentBuilder()

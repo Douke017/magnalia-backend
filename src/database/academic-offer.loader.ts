@@ -16,21 +16,21 @@ export const DEFAULT_SUBJECT_RUBRIC_CRITERIA = [
     order: 1,
     name: 'Métodos admitidos',
     description:
-      'El procedimiento emplea un método autorizado por el docente para la asignatura; si la evidencia descarta todos los métodos admitidos, corresponde 0.00 en el ejercicio.',
+      'El desarrollo aplica los métodos y teoremas autorizados en la asignatura para el elemento de competencia evaluado; el uso inequívoco de un método excluido invalida el procedimiento.',
   },
   {
     groupCode: 'GENERAL',
     order: 2,
-    name: 'Equivalencia y continuidad del desarrollo',
+    name: 'Validez y continuidad del desarrollo',
     description:
-      'Cada transformación algebraica o matricial conserva equivalencia respecto del paso anterior y distingue errores iniciales de errores de arrastre.',
+      'Cada transformación algebraica, analítica o matricial conserva equivalencia matemática respecto del paso previo, distinguiendo el primer desvío operativo o conceptual de sus consecuencias.',
   },
   {
     groupCode: 'GENERAL',
     order: 3,
-    name: 'Resultado final y puntaje parcial',
+    name: 'Cumplimiento íntegro de la consigna',
     description:
-      'Se comprueba el resultado esperado con dos decimales exactos sin redondeos; cuando falta evidencia suficiente, la valoración queda pendiente para revisión docente.',
+      'La conclusión responde a todas las condiciones solicitadas en el enunciado (dominio, restricciones o múltiples incógnitas); cuando falte evidencia decisiva, se solicita revisión docente.',
   },
 ] as const;
 

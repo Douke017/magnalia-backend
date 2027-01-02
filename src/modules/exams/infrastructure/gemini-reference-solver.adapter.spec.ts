@@ -84,6 +84,7 @@ describe('GeminiReferenceSolverAdapter', () => {
           ejercicios: [
             {
               ejercicio: 'Problema 1',
+              enunciado: 'Derivar f(x) = x^2',
               pasos: [{ numero: 1, latex: 'f\'(x) = 2x' }],
             },
           ],
@@ -120,6 +121,7 @@ describe('GeminiReferenceSolverAdapter', () => {
       exercises: [
         {
           ejercicio: 'Problema 1',
+              enunciado: 'Derivar f(x) = x^2',
           pasos: [{ numero: 1, latex: "f'(x) = 2x" }],
         },
       ],

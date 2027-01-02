@@ -12,9 +12,7 @@
   },
   "scripts": {
     "build": "nest build",
-    "harness:instructions": "node --import tsx src/modules/verification-harness/evaluation/preview.ts",
-    "harness:check": "node --import tsx --test src/modules/verification-harness/evaluation/variants.test.ts",
-    "harness:compare": "node --env-file=.env --import tsx src/modules/verification-harness/evaluation/comparar.ts",
+    "harness:check": "vitest run src/modules/verification-harness",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

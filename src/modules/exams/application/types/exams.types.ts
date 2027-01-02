@@ -18,6 +18,7 @@ export interface ReferenceEntry extends ReferenceExercise {
   readonly ejercicioId: string;
   readonly claveEjercicio: string;
   readonly clavePadre: string | null;
+  readonly elementoCompetencia?: string;
   readonly criterioResultado: ResultCriterion | null;
 }
 
@@ -99,7 +100,7 @@ export class IdempotencyKeyReusedError extends Error {
 
 export class RetryUnavailableError extends Error {
   constructor(
-    message = 'El estado actual del examen no admite reintentar la referencia.',
+    message = 'El estado actual del enunciado no permite volver a generar el solucionario.',
   ) {
     super(message);
     this.name = 'RetryUnavailableError';

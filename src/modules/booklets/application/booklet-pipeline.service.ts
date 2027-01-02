@@ -17,6 +17,7 @@ import {
 import {
   orderTranscribedStepsForHarness,
   prepareComparisonSteps,
+  withReportContinuity,
 } from '../../verification-harness/domain/harness-step-ordering.js';
 import { compareBookletResults } from '../../verification-harness/application/compare-booklet-results.js';
 import { validatePage } from '../../verification-harness/application/pipeline-validation.js';
@@ -81,87 +82,33 @@ export class BookletPipelineService {
         if (!rubric) {
           throw new Error('No hay una rúbrica confirmada para la comparación.');
         }
-        if (selectiveTarget) {
-          const targetEntry = referenceEntries.find(
-            (entry) => entry.ejercicioId === selectiveTarget.exerciseId,
-          );
-          if (!targetEntry) {
-            throw new Error('No se encontró el ejercicio de la lectura editada.');
-          }
-          const parentEntry = targetEntry.clavePadre
-            ? referenceEntries.find(
-                (entry) => entry.claveEjercicio === targetEntry.clavePadre,
-              )
+        const subject =
+          report.section.subjectCode && report.section.subjectName
+            ? {
+                codigo: report.section.subjectCode,
+                nombre: report.section.subjectName,
+              }
             : undefined;
-          const scopedReferenceEntries = [
-            ...(parentEntry && parentEntry.ejercicioId !== targetEntry.ejercicioId
-              ? [parentEntry]
-              : []),
-            targetEntry,
-          ];
-          const orderedAll = orderTranscribedStepsForHarness(
-            report.transcription,
-            referenceEntries,
-          );
-          const scopedTranscription = orderedAll
-            .filter(
-              (step) => step.resolvedExerciseId === selectiveTarget.exerciseId,
+        const orderedSteps = selectiveTarget
+          ? orderTranscribedStepsForHarness(
+              report.transcription,
+              referenceEntries,
             )
-            .map(
-              ({
-                ejercicio,
-                pagina,
-                paso,
-                latex,
-                lectura,
-                marcaCierre,
-                continuityReviewFor,
-              }) => ({
-                ...(continuityReviewFor ? { continuityReviewFor } : {}),
-                ejercicio,
-                pagina,
-                paso,
-                latex,
-                lectura,
-                ...(marcaCierre !== undefined ? { marcaCierre } : {}),
-              }),
-            );
-          const scopedRubric = rubric.filter(
-            (rule) =>
-              !rule.ejercicios || rule.ejercicios.includes(targetEntry.ejercicio),
-          );
-          const result = await compareBookletResults(this.comparator, {
-            referenceEntries: scopedReferenceEntries,
-            ...(scopedRubric.length ? { rubric: scopedRubric } : {}),
-            transcription: scopedTranscription,
-            completePages,
-            referenceId,
-            version: report.version,
-            maximumScore: targetEntry.criterioResultado?.puntajeMaximo ?? null,
-          });
-          return !lostLease() &&
-            (await this.repository.finalizeComparison(
-              lease,
-              referenceId,
-              result,
-              result.observations.some((o) => o.categoria === 'DUDA_DE_LECTURA'),
-              new Date().toISOString(),
-            ))
-            ? 'CONSOLIDADO'
-            : 'DESCARTADO';
-        }
-        const orderedTranscription = prepareComparisonSteps(report.transcription, referenceEntries);
-        const {
-          exam: { maximumScore },
-        } = report;
+          : prepareComparisonSteps(report.transcription, referenceEntries);
         const result = await compareBookletResults(this.comparator, {
+          ...(subject ? { subject } : {}),
           referenceEntries,
-          ...(rubric?.length ? { rubric } : {}),
-          transcription: orderedTranscription,
+          ...(rubric.length > 0 ? { rubric } : {}),
+          transcription: orderedSteps,
           completePages,
           referenceId,
           version: report.version,
-          maximumScore,
+          maximumScore: report.exam.maximumScore,
+          ...(selectiveTarget
+            ? { targetExerciseId: selectiveTarget.exerciseId }
+            : {}),
+          concurrency,
+          shouldStop: lostLease,
         });
         return !lostLease() &&
           (await this.repository.finalizeComparison(
@@ -175,8 +122,11 @@ export class BookletPipelineService {
           : 'DESCARTADO';
       }
       case 'GENERANDO_PDF': {
-        const { report } = await this.repository.getInput(lease.bookletId, lease);
-        const result = await this.pdf!.generate(report);
+        const { report, referenceEntries } = await this.repository.getInput(lease.bookletId, lease);
+        const result = await this.pdf!.generate({
+          ...report,
+          transcription: withReportContinuity(report.transcription, referenceEntries),
+        });
         if (lostLease()) return 'DESCARTADO';
         const objectId = await this.reportStorage!.storeTemporaryReport(
           lease.bookletId,

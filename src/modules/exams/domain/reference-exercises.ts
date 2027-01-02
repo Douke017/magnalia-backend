@@ -9,6 +9,7 @@ export interface ReferenceStep {
 }
 
 export interface ReferenceExercise {
+  readonly enunciado?: string;
   readonly ejercicio: string;
   readonly pasos: readonly ReferenceStep[];
   readonly criterioResultado?: ResultCriterion | null;
@@ -25,7 +26,7 @@ export function stripGroupingCriteria(reference: readonly ReferenceExercise[]): 
   const parents = parentExerciseKeys(identities.map(({ parentKey }) => ({ clavePadre: parentKey })));
   return reference.map((entry, index) => (
     entry.criterioResultado && parents.has(identities[index]!.key)
-      ? { ejercicio: entry.ejercicio, pasos: entry.pasos }
+      ? { ejercicio: entry.ejercicio, ...(entry.enunciado ? { enunciado: entry.enunciado } : {}), pasos: entry.pasos }
       : entry
   ));
 }

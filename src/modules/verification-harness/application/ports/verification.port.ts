@@ -1,9 +1,11 @@
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import type { ReferenceEntry } from '../../../exams/application/types/exams.types.js';
 import type {
+  AcademicSubjectContext,
   Phase1Observation,
   ResultAssessment,
   ResultAssessmentItem,
+  RubricRuleDescriptor,
   TranscribedStep,
 } from '../../domain/booklet-evaluation.types.js';
 
@@ -37,11 +39,10 @@ export interface ModelItemVerdict {
 }
 
 export interface ComparisonInput {
-  readonly rubric?: readonly {
-    nombre: string;
-    descripcion: string;
-    ejercicios?: readonly string[];
-  }[];
+  readonly subject?: AcademicSubjectContext;
+  readonly rubric?: readonly RubricRuleDescriptor[];
+  readonly competencyElements?: readonly string[];
+  readonly parentPrompt?: string;
   readonly referenceEntries: readonly ReferenceEntry[];
   readonly transcription: readonly TranscribedStep[];
   readonly completePages: boolean;

@@ -74,6 +74,7 @@ describe.runIf(Boolean(postgresUrl))(
           ejercicios: [
             {
               ejercicio: '1',
+              enunciado: 'Resolver 2x=4.',
               pasos: [{ numero: 1, latex: 'x=2' }],
               criterioResultado: {
                 resultadoEsperado: 'x=2',
@@ -377,6 +378,15 @@ describe.runIf(Boolean(postgresUrl))(
           .expect(403);
         await student.get(sectionRoute + '/nomina').expect(401);
 
+        for (const invalidMax of ['100.01', '-0.01', '5.001']) {
+          await agent.post(sectionRoute + '/examenes')
+            .set('Idempotency-Key', randomUUID())
+            .field('elementoId', item)
+            .field('titulo', 'Escala inválida')
+            .field('puntajeMaximo', invalidMax)
+            .attach('archivo', testPdf, { filename: 'enunciado.pdf', contentType: 'application/pdf' })
+            .expect(400);
+        }
         // Create exam with exact 2-decimal score 2.91 (DN-38 NUMERIC(6,2)).
         const exam = (
           await agent
@@ -480,6 +490,11 @@ describe.runIf(Boolean(postgresUrl))(
           await app.get(ReferenceWorkerService).processNextJob(),
         ).toMatchObject({
           finalStatus: 'LISTA',
+        });
+        const statementDetail = (await agent.get(examRoute).expect(200)).body;
+        expect(statementDetail.referencia[0]).toMatchObject({
+          enunciado: 'Resolver 2x=4.',
+          pasos: [{ numero: 1, latex: 'x=2' }],
         });
         const comparison = app.get<ControlledComparison>(BOOKLET_COMPARATOR);
         const alreadyRead = transcriber.calls.length;
@@ -2396,6 +2411,16 @@ describe.runIf(Boolean(postgresUrl))(
         const historic = (await agent.get(selectiveBookletPath).expect(200)).body;
         expect(historic.puntajeEstimado).toBe(6.75);
         expect(historic.valoracionPorResultado.items[1].resultadoEsperado).toBeNull();
+        for (const maximum of [0, 100]) {
+          const registered = await agent.post(sectionRoute + '/examenes')
+            .set('Idempotency-Key', randomUUID())
+            .field('elementoId', item)
+            .field('titulo', 'Escala ' + maximum)
+            .field('puntajeMaximo', String(maximum))
+            .attach('archivo', testPdf, { filename: 'enunciado.pdf', contentType: 'application/pdf' })
+            .expect(202);
+          expect(registered.body.puntajeMaximo).toBe(maximum === 0 ? null : maximum);
+        }
         await agent.post('/api/auth/logout').expect(204);
         await agent.get(path).expect(401);
         await request(app.getHttpServer()).get(examRoute + '/eventos')

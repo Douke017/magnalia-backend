@@ -191,15 +191,13 @@ function findDomainViolations(domainRoot: string, file: string, dependencies: re
 describe('Backend module boundaries checked with the TypeScript AST', () => {
   const modules = join(SRC_ROOT, 'modules');
   const domains = readdirSync(modules).filter((name) => existsSync(join(modules, name, 'domain')));
-  it('keeps verification independent of the worker, persistence and the local trial', () => {
+  it('keeps verification independent of the worker, persistence and external storage', () => {
     expect(domains).toContain('verification-harness');
     const root = join(modules, 'verification-harness');
     for (const file of collectTsFiles(root)) {
-      // The local CLI consumes the application. Only the CLI may depend on storage.
-      if (file.startsWith(join(root, 'evaluation') + sep)) continue;
       const deps = extractDependenciesFromSource(file, readFileSync(file, 'utf8'));
       for (const { specifier } of deps) {
-        expect(specifier).not.toMatch(/(^|\/)(booklets|storage|database|evaluation|skills)(\/|$)/);
+        expect(specifier).not.toMatch(/(^|\/)(booklets|storage|database)(\/|$)/);
       }
       if (file.startsWith(join(root, 'application') + sep)) {
         expect(findForbiddenDependencies(deps, {

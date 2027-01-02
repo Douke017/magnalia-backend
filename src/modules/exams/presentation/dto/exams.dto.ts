@@ -3,7 +3,7 @@ import { Transform } from 'class-transformer';
 import {
   IsNumber,
   IsOptional,
-  IsPositive,
+  Min,
   IsString,
   Matches,
   Max,
@@ -74,9 +74,8 @@ export class StatementUpload {
   @ApiPropertyOptional({
     type: 'number',
     minimum: 0,
-    exclusiveMinimum: true,
-    maximum: 1000,
-    description: 'Escala del examen con exactamente hasta dos decimales.',
+    maximum: 100,
+    description: 'Puntaje máximo con hasta dos decimales. Cero u omisión indican que no hay escala numérica.',
   })
   puntajeMaximo?: number;
 }
@@ -99,8 +98,8 @@ export class StatementUploadBodyDto {
     { allowNaN: false, allowInfinity: false },
     { message: 'puntajeMaximo debe ser un numero valido.' },
   )
-  @IsPositive({ message: 'puntajeMaximo debe ser mayor a 0.' })
-  @Max(1000, { message: 'puntajeMaximo no puede superar 1000.' })
+  @Min(0, { message: 'El puntaje máximo no puede ser negativo.' })
+  @Max(100, { message: 'El puntaje máximo no puede superar 100.' })
   puntajeMaximo?: number;
 }
 
@@ -122,6 +121,9 @@ export class ReferenceStepDto {
 
 @ApiSchema({ name: 'EjercicioReferencia' })
 export class ReferenceExerciseDto {
+  @ApiPropertyOptional({ type: String, maxLength: 9000 })
+  enunciado?: string;
+
   @ApiProperty({ ...resultCriterionSchema, selfRequired: true })
   criterioResultado: ResultCriterion | null;
 

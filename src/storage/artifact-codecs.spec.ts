@@ -27,9 +27,16 @@ describe('Cloudflare R2 zero-JSON YAML/Markdown codecs and SHA-256 LRU cache', (
     const md = serializeExerciseSolutionMarkdown({
       exerciseLabel: 'Ejercicio 1 (a)',
       exerciseKey: '1.a',
+      subjectCode: 'MAT-103',
+      subjectName: 'Álgebra Lineal',
+      competencyElement: 'EC1: Resuelve sistemas lineales.',
+      statementLatex: '\\text{Resolver el sistema } A x = b.',
       steps,
     });
     expect(md).toContain('# Solución de referencia');
+    expect(md).toContain('- Asignatura: MAT-103 · Álgebra Lineal');
+    expect(md).toContain('- Elemento de competencia: EC1: Resuelve sistemas lineales.');
+    expect(md).toContain('## Enunciado');
     expect(parseExerciseSolutionMarkdown(md)).toEqual(steps);
   });
 
@@ -76,19 +83,60 @@ describe('Cloudflare R2 zero-JSON YAML/Markdown codecs and SHA-256 LRU cache', (
     const rubricYaml = serializeSubjectRubricYaml({
       teacherSubjectId: '11111111-1111-4111-8111-111111111111',
       subjectCode: 'MAT-101',
+      subjectName: 'Cálculo I',
+      termPeriod: '1-2026',
       confirmedAt: '2026-12-25T20:00:00.000Z',
+      competencyElements: [
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          sectionDesignation: '1',
+          order: 1,
+          name: 'EC1: Evalúa límites algebraicos y continuidad.',
+        },
+      ],
       criteria: [
         {
           id: '22222222-2222-4222-8222-222222222222',
           groupCode: 'GENERAL',
           order: 1,
-          name: 'Equivalencia algebraica',
-          description: 'Cada paso conserva equivalencia; método excluido vale 0.00.',
+          name: 'Métodos admitidos',
+          description:
+            'El procedimiento emplea un método autorizado por el docente para la asignatura y congruente con el elemento de competencia evaluado.',
           active: true,
         },
       ],
     });
-    expect(parseSubjectRubricYaml(rubricYaml).criteria).toHaveLength(1);
+    expect(rubricYaml).toContain('format: "magnalia.subject-context.v2"');
+    const parsedRubricV2 = parseSubjectRubricYaml(rubricYaml);
+    expect(parsedRubricV2.subjectName).toBe('Cálculo I');
+    expect(parsedRubricV2.termPeriod).toBe('1-2026');
+    expect(parsedRubricV2.competencyElements).toEqual([
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        sectionDesignation: '1',
+        order: 1,
+        name: 'EC1: Evalúa límites algebraicos y continuidad.',
+      },
+    ]);
+    expect(parsedRubricV2.criteria).toHaveLength(1);
+
+    const legacyV1Yaml = [
+      'format: "magnalia.subject-rubric.v1"',
+      'teacherSubjectId: "11111111-1111-4111-8111-111111111111"',
+      'subjectCode: "MAT-101"',
+      'confirmedAt: "2026-12-20T10:00:00.000Z"',
+      'criteria:',
+      '  - id: "22222222-2222-4222-8222-222222222222"',
+      '    groupCode: "GENERAL"',
+      '    order: 1',
+      '    name: "Métodos admitidos"',
+      '    description: "Regla histórica v1."',
+      '    active: true',
+      '',
+    ].join('\n');
+    const parsedLegacyV1 = parseSubjectRubricYaml(legacyV1Yaml);
+    expect(parsedLegacyV1.competencyElements).toEqual([]);
+    expect(parsedLegacyV1.criteria).toHaveLength(1);
   });
 
   it('serves cached R2 artifacts by SHA-256 with zero repeat storage reads and rejects tampered bytes', async () => {

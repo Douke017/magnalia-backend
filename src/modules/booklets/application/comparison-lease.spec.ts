@@ -58,7 +58,12 @@ it.each([
   );
 
   expect(await pipeline.process(lease, () => leaseLost)).toBe(status);
-  expect(compare).toHaveBeenCalledExactlyOnceWith({ referenceEntries, transcription, completePages: true });
+  expect(compare).toHaveBeenCalledExactlyOnceWith({
+    subject: { codigo: 'PR', nombre: 'Prueba' },
+    referenceEntries,
+    transcription,
+    completePages: true,
+  });
   if (leaseLost) {
     expect(finalizeComparison).not.toHaveBeenCalled();
   } else {

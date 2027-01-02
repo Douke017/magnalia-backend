@@ -361,3 +361,45 @@ it('keeps unassigned steps and their observations out of a numbered exercise and
   ]);
   expect(cards[2]?.observations.map((o) => o.paso)).toEqual([4, 5]);
 });
+
+it('keeps aliases in manuscript order and highlights only the exact source of an observation', () => {
+  const cards = buildExerciseCards({
+    ...continuationInput,
+    transcription: [
+      { pasoId:'p1', ejercicioId:'id-3c', ejercicio:'c', pagina:2, paso:1, latex:'x', lectura:'LEGIBLE' },
+      { pasoId:'p2', ejercicioId:'id-3c', ejercicio:'c', pagina:2, paso:2, latex:'y', lectura:'LEGIBLE' },
+      { pasoId:'p3', ejercicioId:'id-3c', ejercicio:'Sin identificar', pagina:2, paso:1, latex:'z', lectura:'LEGIBLE' },
+    ],
+    observations: [
+      { ejercicio:'Sin identificar', pagina:2, paso:1, categoria:'ERROR_SUSTENTADO', detalle:'Verifica el signo.' },
+    ],
+  });
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.label).toBe('Ejercicio 3c');
+  expect(cards[0]?.procedure.map(step => [step.paso,step.tone])).toEqual([
+    [1,null],[2,null],[1,'error'],
+  ]);
+});
+
+it('keeps an ambiguous continuation together without attaching it to a completed exercise', () => {
+  const cards = buildExerciseCards({
+    ...input,
+    reference: ['2', '4', '5'].map(ejercicio => ({ ejercicio, pasos: [] })),
+    transcription: [
+      { ejercicio: '2', pagina: 1, paso: 1, latex: 'x', lectura: 'LEGIBLE' },
+      { ejercicio: '4', pagina: 2, paso: 1, latex: 'y', lectura: 'LEGIBLE' },
+      { ejercicio: '2', pagina: 3, paso: 2, latex: 'a', lectura: 'LEGIBLE', continuityReviewFor: '4' },
+      { ejercicio: '3', pagina: 3, paso: 1, latex: 'b', lectura: 'LEGIBLE', continuityReviewFor: '4' },
+      { ejercicio: '5', pagina: 3, paso: 1, latex: 'z', lectura: 'LEGIBLE' },
+    ],
+    observations: [
+      { ejercicio: '2', pagina: 3, paso: 2, categoria: 'PROCEDIMIENTO_POR_REVISAR', detalle: 'Revisa el inciso.' },
+    ],
+  });
+  expect(cards.map(card => card.label)).toEqual([
+    'Ejercicio 2', 'Ejercicio 4', 'Por revisar · Hoja 3 · Continuidad sin confirmar', 'Ejercicio 5',
+  ]);
+  expect(cards[0]?.observations).toEqual([]);
+  expect(cards[2]?.points).toBeNull();
+  expect(cards[2]?.procedure.map(step => step.tone)).toEqual(['review', null]);
+});

@@ -79,6 +79,7 @@ interface ExerciseJoinRow {
   orden: number;
   clave_ejercicio: string;
   etiqueta_ejercicio: string;
+  enunciado_latex: string;
   grupo_rubrica_codigo: string;
   solucion_objeto_id: string | null;
   solucion_clave: string | null;
@@ -408,10 +409,12 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
     try {
       const header = (await db
         .prepare(
-          `SELECT ex.id, ex.estado_referencia, ex.referencia_version
+          `SELECT ex.id, ex.estado_referencia, ex.referencia_version,
+                  m.codigo AS materia_codigo, m.nombre AS materia_nombre
            FROM examen ex
            INNER JOIN paralelo p ON p.id = ex.paralelo_id
            INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           INNER JOIN materia m ON m.id = dm.materia_id
            WHERE ex.id = ? AND p.id = ? AND dm.docente_id = ?
            LIMIT 1`,
         )
@@ -420,6 +423,8 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             id: string;
             estado_referencia: DbReferenceStatus;
             referencia_version: string | null;
+            materia_codigo: string;
+            materia_nombre: string;
           }
         | undefined;
 
@@ -456,15 +461,19 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
 
       const exercises = (await db
         .prepare(
-          `SELECT id, clave_ejercicio, etiqueta_ejercicio
-           FROM ejercicio
-           WHERE examen_id = ?
-           ORDER BY orden ASC`,
+          `SELECT ej.id, ej.clave_ejercicio, ej.etiqueta_ejercicio, ej.enunciado_latex,
+                  ec.nombre AS elemento_nombre
+           FROM ejercicio ej
+           INNER JOIN elemento_competencia ec ON ec.id = ej.elemento_id
+           WHERE ej.examen_id = ?
+           ORDER BY ej.orden ASC`,
         )
         .all(input.examId)) as Array<{
         id: string;
         clave_ejercicio: string;
         etiqueta_ejercicio: string;
+        enunciado_latex: string;
+        elemento_nombre: string;
       }>;
 
       const target = exercises.find((item) => item.id === input.exerciseId);
@@ -487,10 +496,17 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
         }
       }
 
+      const cleanStatement = target.enunciado_latex.trim();
       return {
         kind: 'ready',
         exerciseKey: target.clave_ejercicio,
         exerciseLabel: target.etiqueta_ejercicio,
+        subjectCode: header.materia_codigo,
+        subjectName: header.materia_nombre,
+        competencyElement: target.elemento_nombre,
+        ...(cleanStatement && cleanStatement !== target.etiqueta_ejercicio
+          ? { statementLatex: cleanStatement }
+          : {}),
       };
     } catch (error) {
       if (isDatabaseTemporarilyUnavailable(error)) {
@@ -841,6 +857,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
                    ej.orden,
                    ej.clave_ejercicio,
                    ej.etiqueta_ejercicio,
+                   ej.enunciado_latex,
                    ej.grupo_rubrica_codigo,
                    ej.solucion_objeto_id,
                    op.clave_almacenamiento AS solucion_clave,
@@ -862,6 +879,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           orden: ej.orden,
           claveEjercicio: ej.clave_ejercicio,
           etiquetaEjercicio: ej.etiqueta_ejercicio,
+          enunciadoLatex: ej.enunciado_latex,
           grupoRubricaCodigo: ej.grupo_rubrica_codigo,
           solucionObjetoId: ej.solucion_objeto_id,
           solucionStorageKey: ej.solucion_clave,
@@ -1550,17 +1568,24 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             `SELECT
                ex.id AS examen_id,
                ee.elemento_id,
+               ec.nombre AS elemento_nombre,
+               m.codigo AS materia_codigo,
+               m.nombre AS materia_nombre,
                ex.objeto_enunciado_id,
                ex.puntaje_total,
                op.clave_almacenamiento,
                op.mime_type,
                op.sha256
              FROM examen ex
+             INNER JOIN paralelo p ON p.id = ex.paralelo_id
+             INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
+             INNER JOIN materia m ON m.id = dm.materia_id
              INNER JOIN (
                SELECT DISTINCT ON (examen_id) examen_id, elemento_id
                FROM examen_elemento
                ORDER BY examen_id, elemento_id
              ) ee ON ee.examen_id = ex.id
+             INNER JOIN elemento_competencia ec ON ec.id = ee.elemento_id
              INNER JOIN objeto_privado op ON op.id = ex.objeto_enunciado_id
              WHERE ex.id = ?
              LIMIT 1`,
@@ -1569,6 +1594,9 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           | {
               examen_id: string;
               elemento_id: string;
+              elemento_nombre: string;
+              materia_codigo: string;
+              materia_nombre: string;
               objeto_enunciado_id: string;
               puntaje_total: number | null;
               clave_almacenamiento: string;
@@ -1585,6 +1613,11 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
           jobId: claimed.id,
           examId: examData.examen_id,
           itemId: examData.elemento_id,
+          subject: {
+            code: examData.materia_codigo,
+            name: examData.materia_nombre,
+          },
+          competencyElement: examData.elemento_nombre,
           statementObjectId: examData.objeto_enunciado_id,
           storageKey: examData.clave_almacenamiento,
           mimeType: examData.mime_type,

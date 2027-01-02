@@ -1,15 +1,28 @@
 import { readFileSync } from 'node:fs';
 
-// Literal paths keep candidate instructions out of production. Load once at module import.
-const sources = {
-  transcripcion: new URL('../context/transcripcion.md', import.meta.url),
-  comparacion: new URL('../context/comparacion.md', import.meta.url),
-};
+const TRANSCRIPTION_SOURCE = new URL(
+  '../context/transcripcion.md',
+  import.meta.url,
+);
 
-export function loadInstruction(role: keyof typeof sources): string {
-  const text = readFileSync(sources[role], 'utf8').trim();
-  if (!text) throw new Error(`Instrucción vacía para ${role}.`);
-  return role === 'transcripcion'
-    ? text.replace(/\r?\n\r?\n/g, ' ')
-    : text.replace(/\r\n/g, '\n');
+const COMPARISON_SOURCES = [
+  new URL('../context/comparacion.md', import.meta.url),
+  new URL('../skills/01-continuidad.md', import.meta.url),
+  new URL('../skills/02-fidelidad.md', import.meta.url),
+  new URL('../skills/03-retroalimentacion.md', import.meta.url),
+] as const;
+
+export type InstructionRole = 'transcripcion' | 'comparacion';
+
+export function loadInstruction(role: InstructionRole): string {
+  const urls =
+    role === 'transcripcion' ? [TRANSCRIPTION_SOURCE] : COMPARISON_SOURCES;
+  const sections = urls.map((url) => {
+    const content = readFileSync(url, 'utf8').replace(/\r\n?/gu, '\n').trim();
+    if (!content) {
+      throw new Error(`Instrucción vacía para ${role}.`);
+    }
+    return content;
+  });
+  return sections.join('\n\n');
 }

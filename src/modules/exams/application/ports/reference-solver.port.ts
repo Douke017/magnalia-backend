@@ -7,6 +7,11 @@ export interface SolveStatementInput {
   readonly bytes: Buffer;
   readonly mimeType: StatementMimeType;
   readonly maximumScore: number | null;
+  readonly subject?: {
+    readonly code: string;
+    readonly name: string;
+  };
+  readonly competencyElement?: string;
 }
 
 export type SolveStatementOutput =

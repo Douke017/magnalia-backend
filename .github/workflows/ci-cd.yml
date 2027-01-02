@@ -56,7 +56,7 @@ jobs:
       - name: Build and verify OpenAPI contract
         run: npm run openapi:check
 
-      - name: Verify packaged instructions and local A/B isolation
+      - name: Verify verification-harness modular instructions and domain policies
         run: npm run harness:check
 
       - name: Run unit and PostgreSQL integration tests

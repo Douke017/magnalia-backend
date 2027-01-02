@@ -1,22 +1,19 @@
 # Verification Harness · Magnalia
 
-Este módulo se ejecuta dentro del backend. El [worker de cuadernillos](../booklets/application/booklet-pipeline.service.ts) le entrega páginas para lectura o datos académicos para comparación. Sus dos adaptadores se registran en [BookletsModule](../booklets/booklets.module.ts). La guía local opcional se conserva en `verification-harness-guide/`, fuera de Git y de la imagen de producción.
+Módulo hexagonal del backend que ejecuta la transcripción ciega por página y la evaluación matemática particionada por familia de ejercicio. El [worker de cuadernillos](../booklets/application/booklet-pipeline.service.ts) consume sus casos de uso e inyecta sus dos adaptadores en [BookletsModule](../booklets/booklets.module.ts).
 
-## Qué recibe el modelo
+## Contexto y habilidades activas en producción
 
-| Momento | Fuente | Dónde se usa |
+| Etapa | Instrucciones compuestas | Adaptador |
 | --- | --- | --- |
-| Lectura de una hoja | [Instrucción de transcripción](context/transcripcion.md) | [Lector de visión](infrastructure/gemini-transcriber.adapter.ts), común a las dos variantes |
-| Comparación A | [Instrucción de comparación](context/comparacion.md) | [Comparador de texto](infrastructure/gemini-booklet-evaluator.adapter.ts), versión del worker |
-| Comparación B | A más el [contexto de revisión](context/revision.md), [continuidad](skills/01-continuidad.md), [fidelidad](skills/02-fidelidad.md) y [retroalimentación](skills/03-retroalimentacion.md) | Solo [prueba local](evaluation/variants.ts), pendiente de evaluación |
+| Transcripción por hoja | [transcripcion.md](context/transcripcion.md) (bloques visuales + coordenadas `box2d`) | [GeminiTranscriberAdapter](infrastructure/gemini-transcriber.adapter.ts) |
+| Comparación por familia | [comparacion.md](context/comparacion.md) + [01-continuidad.md](skills/01-continuidad.md) + [02-fidelidad.md](skills/02-fidelidad.md) + [03-retroalimentacion.md](skills/03-retroalimentacion.md) | [GeminiBookletEvaluatorAdapter](infrastructure/gemini-booklet-evaluator.adapter.ts) |
 
-Los archivos de contexto y las tres habilidades contienen texto que puede recibir un modelo. Mantén las explicaciones de diseño, planes, diagnósticos, material reservado y conversaciones en sus lugares respectivos. El [cargador](infrastructure/load-instruction.ts) conserva el formato histórico del lector y mantiene los párrafos del comparador. La comparación da prioridad a la incertidumbre decisiva antes de juzgar una respuesta legible. La compilación copia exclusivamente los dos archivos activos.
+El [cargador de instrucciones](infrastructure/load-instruction.ts) preserva la estructura de párrafos Markdown (`\n\n`) y ensambla en orden explícito el contexto base y las tres habilidades modulares. Cada familia recibe el contexto compartido de la asignatura (`asignatura` y `rubrica` verificada por `SHA-256` desde Cloudflare R2) al inicio del prefijo para aprovechar la caché implícita del proveedor, seguido de los `elementosCompetencia`, `enunciadoPadre`, `referencia` (con `enunciado`) y `transcripcionEstudiante` exclusivos de esa familia.
 
-## Leer el código
+## Responsabilidades de dominio (`domain/`)
 
-1. El [contrato](application/ports/verification.port.ts) separa lectura, comparación y resultado valorado.
-2. El [ordenamiento](domain/harness-step-ordering.ts) reúne las hojas y mantiene la identidad de los pasos.
-3. La [comparación](application/compare-booklet-results.ts) decide si hay texto legible y valida las observaciones.
-4. La [valoración](domain/result-assessment.ts) valida la evidencia y calcula la propuesta de puntos. El modelo sigue interviniendo en el juicio matemático de esta fase.
-
-Desde la raíz del backend, `npm run build` seguido de `npm run harness:instructions` muestra las instrucciones sin datos del estudiante. `npm run harness:check` verifica el artefacto y la diferencia entre A y B. El protocolo con cuadernillos se encuentra en la copia local de `verification-harness-guide/evaluacion.md`. La prueba solo comprueba los enlaces de la guía cuando la carpeta está presente.
+1. [Normalizador de pasos](domain/step-normalizer.ts): sanea expresiones LaTeX, marcas de cierre y regiones normalizadas `0..1000`.
+2. [Guarda de continuidad](domain/page-continuity-guard.ts): detecta colisiones de numeración al cambiar de página y distingue etapas ordinales consecutivas.
+3. [Particionador por familia](domain/exercise-partitioner.ts): fuente única de verdad para aislar familias de ejercicios tanto en la evaluación concurrente como en las tarjetas del informe PDF Typst.
+4. [Anclaje de observaciones](domain/pipeline-evidence.ts) y [valoración determinista](domain/result-assessment.ts): verifican integridad de citas, lecturas dudosas posteriores y cálculo exacto `NUMERIC(6,2)` sin delegar aritmética al modelo.

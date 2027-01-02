@@ -102,6 +102,8 @@ interface ExerciseSolutionRow {
   orden: number;
   clave_ejercicio: string;
   etiqueta_ejercicio: string;
+  enunciado_latex: string;
+  elemento_nombre: string;
   resultado_esperado_latex: string | null;
   puntaje_maximo: number | null;
   solucion_clave: string | null;
@@ -339,11 +341,14 @@ export async function loadExamReferenceEntries(
          ej.orden,
          ej.clave_ejercicio,
          ej.etiqueta_ejercicio,
+         ej.enunciado_latex,
+         ec.nombre AS elemento_nombre,
          ej.resultado_esperado_latex,
          ej.puntaje_maximo,
          op.clave_almacenamiento AS solucion_clave,
          op.sha256 AS solucion_sha256
        FROM ejercicio ej
+       INNER JOIN elemento_competencia ec ON ec.id = ej.elemento_id
        LEFT JOIN objeto_privado op
          ON op.id = ej.solucion_objeto_id AND op.estado = 'CONFIRMADO'
        WHERE ej.examen_id = ?
@@ -374,18 +379,29 @@ export async function loadExamReferenceEntries(
             puntajeMaximo: row.puntaje_maximo,
           }
         : null;
+    const rawStatement = row.enunciado_latex.trim();
+    const statement =
+      rawStatement &&
+      rawStatement !== steps[0]?.latex.trim() &&
+      rawStatement !== row.etiqueta_ejercicio
+        ? rawStatement
+        : undefined;
+    const competencyElement = row.elemento_nombre.trim() || undefined;
 
     entries.push({
       ejercicioId: row.id,
       ejercicio: row.etiqueta_ejercicio,
       claveEjercicio: row.clave_ejercicio || key,
       clavePadre: parentKey,
+      ...(statement ? { enunciado: statement } : {}),
+      ...(competencyElement ? { elementoCompetencia: competencyElement } : {}),
       pasos: steps,
       criterioResultado: criterion,
     });
 
     exercises.push({
       ejercicio: row.etiqueta_ejercicio,
+      ...(statement ? { enunciado: statement } : {}),
       pasos: steps,
       ...(criterion ? { criterioResultado: criterion } : {}),
     });

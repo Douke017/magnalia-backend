@@ -68,3 +68,35 @@ export interface ResultAssessment {
   readonly items: readonly ResultAssessmentItem[];
   readonly subtotal: { readonly puntos: number; readonly puntajeMaximo: number } | null;
 }
+
+export interface AcademicSubjectContext {
+  readonly codigo: string;
+  readonly nombre: string;
+}
+
+export interface RubricRuleDescriptor {
+  readonly nombre: string;
+  readonly descripcion: string;
+  readonly ejercicios?: readonly string[];
+}
+
+export interface PartitionReferenceStep {
+  readonly numero: number;
+  readonly latex: string;
+}
+
+export interface PartitionReferenceCriterion {
+  readonly resultadoEsperado: string;
+  readonly puntajeMaximo: number | null;
+}
+
+export interface PartitionReferenceEntry {
+  readonly ejercicioId: string;
+  readonly ejercicio: string;
+  readonly claveEjercicio: string;
+  readonly clavePadre: string | null;
+  readonly enunciado?: string;
+  readonly elementoCompetencia?: string;
+  readonly pasos: readonly PartitionReferenceStep[];
+  readonly criterioResultado: PartitionReferenceCriterion | null;
+}

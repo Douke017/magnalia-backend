@@ -8,10 +8,19 @@ export const SUBJECT_RUBRIC_REPOSITORY_PORT = Symbol(
   'SUBJECT_RUBRIC_REPOSITORY_PORT',
 );
 
+export interface SubjectCompetencyElementSnapshot {
+  readonly id: string;
+  readonly sectionDesignation: string;
+  readonly order: number;
+  readonly name: string;
+}
+
 export interface SubjectRubricContext {
   readonly teacherSubjectId: string;
   readonly subjectCode: string;
   readonly subjectName: string;
+  readonly termPeriod?: string | null;
+  readonly competencyElements?: readonly SubjectCompetencyElementSnapshot[];
   readonly rubricObjectId: string | null;
   readonly rubricStorageKey: string | null;
   readonly rubricSha256: string | null;

@@ -32,6 +32,7 @@ export interface StoredExerciseSolutionRecord {
   readonly orden: number;
   readonly claveEjercicio: string;
   readonly etiquetaEjercicio: string;
+  readonly enunciadoLatex?: string;
   readonly grupoRubricaCodigo: string;
   readonly solucionObjetoId: string | null;
   readonly solucionStorageKey: string | null;
@@ -88,6 +89,11 @@ export interface ClaimedReferenceJob {
   readonly jobId: string;
   readonly examId: string;
   readonly itemId: string;
+  readonly subject?: {
+    readonly code: string;
+    readonly name: string;
+  };
+  readonly competencyElement?: string;
   readonly statementObjectId: string;
   readonly storageKey: string;
   readonly mimeType: StatementMimeType;
@@ -123,6 +129,10 @@ export type PrepareConfirmReferenceResult =
       readonly kind: 'ready';
       readonly exerciseKey: string;
       readonly exerciseLabel: string;
+      readonly subjectCode?: string;
+      readonly subjectName?: string;
+      readonly competencyElement?: string;
+      readonly statementLatex?: string;
     }
   | { readonly kind: 'replay' }
   | { readonly kind: 'stale'; readonly versionId: string }

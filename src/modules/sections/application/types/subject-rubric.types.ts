@@ -70,7 +70,7 @@ export interface SavedSubjectRubricResult {
 
 export class StaleRubricImpactError extends Error {
   constructor() {
-    super('Los exámenes afectados cambiaron. Revisa el alcance actualizado antes de confirmar.');
+    super('Los enunciados afectados cambiaron. Revisa el alcance actualizado antes de confirmar.');
   }
 }
 

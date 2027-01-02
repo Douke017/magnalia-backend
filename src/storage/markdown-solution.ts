@@ -6,13 +6,24 @@ export interface MarkdownSolutionStep {
 export interface MarkdownExerciseSolution {
   readonly exerciseLabel: string;
   readonly exerciseKey: string;
+  readonly subjectCode?: string;
+  readonly subjectName?: string;
+  readonly competencyElement?: string;
+  readonly statementLatex?: string;
   readonly steps: readonly MarkdownSolutionStep[];
 }
 
-function selectFence(steps: readonly MarkdownSolutionStep[]): string {
+function selectFence(
+  steps: readonly MarkdownSolutionStep[],
+  extraBlock?: string,
+): string {
   let maxRun = 3;
-  for (const step of steps) {
-    const matches = step.latex.match(/~{3,}/gu);
+  const texts = [
+    ...(extraBlock ? [extraBlock] : []),
+    ...steps.map((step) => step.latex),
+  ];
+  for (const text of texts) {
+    const matches = text.match(/~{3,}/gu);
     if (matches) {
       for (const run of matches) {
         if (run.length >= maxRun) {
@@ -24,17 +35,40 @@ function selectFence(steps: readonly MarkdownSolutionStep[]): string {
   return '~'.repeat(maxRun);
 }
 
+function cleanSingleLine(value: string): string {
+  return value.replaceAll(/[\r\n]+/gu, ' ').trim();
+}
+
 export function serializeExerciseSolutionMarkdown(
   solution: MarkdownExerciseSolution,
 ): string {
-  const fence = selectFence(solution.steps);
+  const cleanStatement = solution.statementLatex?.trim() || undefined;
+  const fence = selectFence(solution.steps, cleanStatement);
   const lines: string[] = [
-    `# Solución de referencia · ${solution.exerciseLabel.replaceAll(/[\r\n]+/gu, ' ').trim()}`,
+    `# Solución de referencia · ${cleanSingleLine(solution.exerciseLabel)}`,
     '',
     `- Clave: \`${solution.exerciseKey.replaceAll(/[`\r\n]+/gu, '').trim()}\``,
-    '',
-    '## Pasos',
   ];
+  if (solution.subjectCode && solution.subjectName) {
+    lines.push(
+      `- Asignatura: ${cleanSingleLine(solution.subjectCode)} · ${cleanSingleLine(solution.subjectName)}`,
+    );
+  }
+  if (solution.competencyElement) {
+    lines.push(
+      `- Elemento de competencia: ${cleanSingleLine(solution.competencyElement)}`,
+    );
+  }
+  if (cleanStatement) {
+    lines.push('');
+    lines.push('## Enunciado');
+    lines.push('');
+    lines.push(`${fence}latex`);
+    lines.push(cleanStatement);
+    lines.push(fence);
+  }
+  lines.push('');
+  lines.push('## Pasos');
 
   for (const step of solution.steps) {
     lines.push('');

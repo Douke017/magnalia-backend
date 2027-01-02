@@ -276,14 +276,14 @@
   inset: (x: 14pt, y: 11pt),
 )[
   #text(size: 13.5pt, weight: "bold", fill: burgundy)[
-    Informe de retroalimentación del examen (estimación orientativa no oficial)
+    Informe de retroalimentación del enunciado (estimación orientativa no oficial)
   ]
   #v(6pt)
   #grid(
     columns: (1fr, 1fr),
     column-gutter: 16pt,
     row-gutter: 4.5pt,
-    [#text(size: 9pt, fill: muted)[*Examen:* ]#text(size: 9.5pt, weight: "semibold")[#data.exam.title]],
+    [#text(size: 9pt, fill: muted)[*Enunciado:* ]#text(size: 9.5pt, weight: "semibold")[#data.exam.title]],
     [#text(size: 9pt, fill: muted)[*Estudiante:* ]#text(size: 9.5pt, weight: "semibold")[#data.student.name]],
     [#text(size: 9pt, fill: muted)[*Materia:* ]#text(size: 9.5pt)[#data.section.subjectCode · #data.section.subjectName]],
     [#text(size: 9pt, fill: muted)[*Correo:* ]#text(size: 9pt)[#data.student.email]],
@@ -318,10 +318,10 @@
     ]
     #if exam-scale == none [
       #linebreak()
-      #text(size: 9pt)[La escala del examen está pendiente.]
+      #text(size: 9pt)[La escala del enunciado está pendiente.]
     ] else if subtotal != none and items.all(item => item.puntos != none) and subtotal.puntajeMaximo != exam-scale [
       #linebreak()
-      #text(size: 9pt)[La suma de máximos por ítem difiere de la escala del examen.]
+      #text(size: 9pt)[La suma de máximos por ítem difiere de la escala del enunciado.]
     ]
     #if exam-scale != none and data.assessment != none and data.assessment.items.any(item => item.puntajeMaximo == none) [
       #v(2pt)

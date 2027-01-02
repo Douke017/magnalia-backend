@@ -403,7 +403,7 @@ export class AcademicSetupController implements OnApplicationShutdown {
   })
   @ApiConflictResponse({
     description:
-      'El elemento tiene exámenes registrados y no puede eliminarse.',
+      'El elemento tiene enunciados registrados y no puede eliminarse.',
     type: CodedApiErrorDto,
   })
   async deleteItem(

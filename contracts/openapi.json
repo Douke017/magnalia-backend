@@ -745,7 +745,7 @@
             }
           },
           "409": {
-            "description": "El elemento tiene exámenes registrados y no puede eliminarse.",
+            "description": "El elemento tiene enunciados registrados y no puede eliminarse.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3194,7 +3194,7 @@
   "info": {
     "title": "Plataforma Docente UCB · API Académica",
     "description": "Contrato HTTP de la primera entrega: ingreso institucional con Google OpenID Connect, sesion revocable por cookie y consulta de paralelos asignados.",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "contact": {}
   },
   "tags": [],
@@ -3911,6 +3911,10 @@
       "EjercicioReferencia": {
         "type": "object",
         "properties": {
+          "enunciado": {
+            "type": "string",
+            "maxLength": 9000
+          },
           "criterioResultado": {
             "type": "object",
             "nullable": true,
@@ -4203,9 +4207,8 @@
           "puntajeMaximo": {
             "type": "number",
             "minimum": 0,
-            "exclusiveMinimum": true,
-            "maximum": 1000,
-            "description": "Escala del examen con exactamente hasta dos decimales."
+            "maximum": 100,
+            "description": "Puntaje máximo con hasta dos decimales. Cero u omisión indican que no hay escala numérica."
           }
         },
         "required": [

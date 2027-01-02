@@ -6,7 +6,7 @@ import {
   type StatementMimeType,
   inspectStatementFile,
 } from '../../../common/validation/file-magic.js';
-import { isScoreMaximum } from '../../../common/validation/score-precision.js';
+import { isScoreValue } from '../../../common/validation/score-precision.js';
 import { isValidUuid } from '../../../common/validation/uuid.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
 import {
@@ -97,7 +97,7 @@ function normalizeTitle(raw: string): string {
   const len = Array.from(trimmed).length;
   if (len < 1 || len > 180) {
     throw new InvalidExamRequestError(
-      'El titulo del examen debe tener entre 1 y 180 caracteres.',
+      'El título del enunciado debe tener entre 1 y 180 caracteres.',
     );
   }
   return trimmed;
@@ -209,7 +209,11 @@ export class ExamsService {
                 puntajeMaximo: item.puntajeMaximo,
               })
             : null;
+        // Older rows copied the first solution step into enunciado_latex.
+        const statement = item.enunciadoLatex?.trim();
         reference.push({
+          ...(statement && statement !== steps[0]?.latex.trim() && statement !== item.etiquetaEjercicio
+            ? { enunciado: statement } : {}),
           ejercicioId: item.ejercicioId,
           ejercicio: item.etiquetaEjercicio,
           claveEjercicio: key,
@@ -295,6 +299,19 @@ export class ExamsService {
     const markdown = serializeExerciseSolutionMarkdown({
       exerciseLabel: preparedCheck.exerciseLabel,
       exerciseKey: preparedCheck.exerciseKey,
+      ...(preparedCheck.subjectCode
+        ? { subjectCode: preparedCheck.subjectCode }
+        : {}),
+      ...(preparedCheck.subjectName
+        ? { subjectName: preparedCheck.subjectName }
+        : {}),
+      ...(preparedCheck.competencyElement
+        ? { competencyElement: preparedCheck.competencyElement }
+        : {}),
+      ...(preparedCheck.statementLatex &&
+      preparedCheck.statementLatex !== input.steps[0]?.latex.trim()
+        ? { statementLatex: preparedCheck.statementLatex }
+        : {}),
       steps: input.steps,
     });
     const artifact = prepareUtf8Artifact(markdown);
@@ -449,12 +466,14 @@ export class ExamsService {
     const itemId = input.itemId.toLowerCase();
     const title = normalizeTitle(input.title);
 
-    if (input.maximumScore !== null && !isScoreMaximum(input.maximumScore)) {
+    if (input.maximumScore !== null && (!isScoreValue(input.maximumScore) || input.maximumScore > 100)) {
       throw new InvalidExamRequestError(
-        'puntajeMaximo debe ser mayor a 0 y menor o igual a 1000, con hasta dos decimales.',
+        'El puntaje máximo debe estar entre 0 y 100, con hasta dos decimales.',
       );
     }
 
+    // A zero maximum requests a qualitative review without a numeric scale.
+    const maximumScore = input.maximumScore === 0 ? null : input.maximumScore;
     const inspected = await inspectStatementFile(
       input.filePath,
       input.declaredMimeType,
@@ -475,7 +494,7 @@ export class ExamsService {
       sectionId: input.sectionId,
       elementoId: itemId,
       titulo: title,
-      puntajeMaximo: input.maximumScore,
+      puntajeMaximo: maximumScore,
       mimeType: inspected.mimeType,
       sizeBytes: inspected.sizeBytes,
       sha256: inspected.sha256,
@@ -550,7 +569,7 @@ export class ExamsService {
         examId,
         jobId,
         title,
-        maximumScore: input.maximumScore,
+        maximumScore,
         maxAttempts: this.config.referenceMaxAttempts,
         nowIso: confirmationNowIso,
       });

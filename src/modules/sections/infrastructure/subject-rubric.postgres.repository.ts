@@ -9,6 +9,7 @@ import type {
   CommitSubjectRubricInput,
   CommitSubjectRubricOutcome,
   ISubjectRubricRepository,
+  SubjectCompetencyElementSnapshot,
   SubjectRubricContext,
 } from '../application/ports/subject-rubric.port.js';
 import { AcademicDependencyUnavailableError } from '../application/types/academic-setup.types.js';
@@ -24,11 +25,19 @@ interface ContextHeaderRow {
   docente_materia_id: string;
   materia_codigo: string;
   materia_nombre: string;
+  semestre_id: string;
+  semestre_periodo: string;
   rubrica_objeto_id: string | null;
   rubrica_clave: string | null;
   rubrica_sha256: string | null;
   rubrica_hash: string | null;
   rubrica_confirmada_en: string | null;
+}
+
+interface SubjectCompetencyRow {
+  id: string;
+  designacion: string;
+  nombre: string;
 }
 
 interface CriterionRow {
@@ -92,6 +101,38 @@ async function loadCriteriaTx(
     descripcion: row.descripcion,
     activo: Boolean(row.activo),
   }));
+}
+
+async function loadSubjectCompetencyElementsTx(
+  db: SqlConnection,
+  teacherSubjectId: string,
+  termId: string,
+): Promise<SubjectCompetencyElementSnapshot[]> {
+  const rows = (await db
+    .prepare(
+      `SELECT
+         ec.id,
+         p.designacion,
+         ec.nombre
+       FROM paralelo p
+       INNER JOIN elemento_competencia ec ON ec.paralelo_id = p.id
+       WHERE p.docente_materia_id = ?
+         AND p.semestre_id = ?
+       ORDER BY p.designacion ASC, ec.creado_en ASC, ec.nombre_norm ASC, ec.id ASC`,
+    )
+    .all(teacherSubjectId, termId)) as SubjectCompetencyRow[];
+
+  const orderBySection = new Map<string, number>();
+  return rows.map((row) => {
+    const nextOrder = (orderBySection.get(row.designacion) ?? 0) + 1;
+    orderBySection.set(row.designacion, nextOrder);
+    return {
+      id: row.id,
+      sectionDesignation: row.designacion,
+      order: nextOrder,
+      name: row.nombre,
+    };
+  });
 }
 
 async function loadSubjectRubricViewTx(
@@ -166,6 +207,8 @@ export class SubjectRubricPostgresRepository
              dm.id AS docente_materia_id,
              m.codigo AS materia_codigo,
              m.nombre AS materia_nombre,
+             s.id AS semestre_id,
+             s.periodo AS semestre_periodo,
              dm.rubrica_objeto_id,
              op.clave_almacenamiento AS rubrica_clave,
              op.sha256 AS rubrica_sha256,
@@ -174,6 +217,7 @@ export class SubjectRubricPostgresRepository
            FROM paralelo p
            INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
            INNER JOIN materia m ON m.id = dm.materia_id
+           INNER JOIN semestre s ON s.id = p.semestre_id
            LEFT JOIN objeto_privado op
              ON op.id = dm.rubrica_objeto_id AND op.estado = 'CONFIRMADO'
            WHERE p.id = ? AND dm.docente_id = ?
@@ -185,15 +229,24 @@ export class SubjectRubricPostgresRepository
         return null;
       }
 
-      const criteria = await loadCriteriaTx(
-        db,
-        header.docente_materia_id,
-        header.rubrica_objeto_id,
-      );
+      const [criteria, competencyElements] = await Promise.all([
+        loadCriteriaTx(
+          db,
+          header.docente_materia_id,
+          header.rubrica_objeto_id,
+        ),
+        loadSubjectCompetencyElementsTx(
+          db,
+          header.docente_materia_id,
+          header.semestre_id,
+        ),
+      ]);
       return {
         teacherSubjectId: header.docente_materia_id,
         subjectCode: header.materia_codigo,
         subjectName: header.materia_nombre,
+        termPeriod: header.semestre_periodo,
+        competencyElements,
         rubricObjectId: header.rubrica_objeto_id,
         rubricStorageKey: header.rubrica_clave,
         rubricSha256: header.rubrica_sha256,

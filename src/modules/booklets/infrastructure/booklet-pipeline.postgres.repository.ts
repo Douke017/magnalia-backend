@@ -7,6 +7,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../../database/database.service.js';
 import type { SqlConnection } from '../../../database/sql-connection.js';
 import { ArtifactCache } from '../../../storage/artifact-cache.js';
+import { ObjectNotFoundError } from '../../../storage/object-storage.port.js';
+import { parseSubjectRubricYaml } from '../../../storage/yaml-document.js';
 import type { ReferenceEntry } from '../../exams/application/types/exams.types.js';
 import {
   UNCERTAIN_READING_MESSAGE,
@@ -61,6 +63,8 @@ function leaseParameters(lease: ClaimedBookletJob, nowIso: string) {
 interface InputRow {
   docente_materia_id: string;
   rubrica_id: string | null;
+  rubrica_clave: string | null;
+  rubrica_sha256: string | null;
   examen_id: string;
   version: number;
   referencia_id: string;
@@ -209,6 +213,8 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
            c.examen_id,
            dm.id AS docente_materia_id,
            COALESCE(e.rubrica_objeto_id, CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END) AS rubrica_id,
+           op_rub.clave_almacenamiento AS rubrica_clave,
+           op_rub.sha256 AS rubrica_sha256,
            c.version,
            e.referencia_version AS referencia_id,
            c.referencia_version_comparada,
@@ -231,6 +237,9 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
          JOIN semestre s ON s.id = p.semestre_id
          JOIN inscripcion i ON i.id = c.inscripcion_id AND i.paralelo_id = p.id
          JOIN persona per ON per.id = i.persona_id
+         LEFT JOIN objeto_privado op_rub
+           ON op_rub.id = COALESCE(e.rubrica_objeto_id, CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END)
+          AND op_rub.estado = 'CONFIRMADO'
          WHERE c.id = ?
            AND e.estado_referencia='CONFIRMADA' AND e.referencia_version IS NOT NULL
            AND (c.referencia_version_comparada IS NULL OR c.referencia_version_comparada=e.referencia_version)`,
@@ -242,6 +251,94 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       );
     }
 
+    const loadConfirmedRubric = async () => {
+      if (!row.rubrica_id) {
+        return [];
+      }
+      const groupRows = await db
+        .prepare<
+          [string],
+          { grupo_rubrica_codigo: string; etiqueta_ejercicio: string }
+        >(
+          `SELECT grupo_rubrica_codigo, etiqueta_ejercicio
+           FROM ejercicio
+           WHERE examen_id = ?
+           ORDER BY orden ASC`,
+        )
+        .all(row.examen_id);
+      const exercisesByGroup = new Map<string, string[]>();
+      for (const item of groupRows) {
+        if (item.grupo_rubrica_codigo === 'GENERAL') {
+          continue;
+        }
+        const list = exercisesByGroup.get(item.grupo_rubrica_codigo) ?? [];
+        list.push(item.etiqueta_ejercicio);
+        exercisesByGroup.set(item.grupo_rubrica_codigo, list);
+      }
+
+      if (row.rubrica_clave && row.rubrica_sha256) {
+        try {
+          const yamlText = await this.artifactCache.getTextBySha256(
+            row.rubrica_clave,
+            row.rubrica_sha256,
+          );
+          const parsedRubric = parseSubjectRubricYaml(yamlText);
+          return [...parsedRubric.criteria]
+            .filter((criterion) => criterion.active)
+            .sort((left, right) => {
+              if (
+                (left.groupCode === 'GENERAL') !==
+                (right.groupCode === 'GENERAL')
+              ) {
+                return left.groupCode === 'GENERAL' ? -1 : 1;
+              }
+              return (
+                left.groupCode.localeCompare(right.groupCode) ||
+                left.order - right.order
+              );
+            })
+            .map((criterion) => ({
+              nombre: criterion.name,
+              descripcion: criterion.description,
+              ejercicios:
+                criterion.groupCode === 'GENERAL'
+                  ? null
+                  : (exercisesByGroup.get(criterion.groupCode) ?? []),
+            }));
+        } catch (error) {
+          if (!(error instanceof ObjectNotFoundError)) {
+            throw error;
+          }
+        }
+      }
+
+      return db
+        .prepare<
+          [string, string],
+          {
+            grupo_codigo: string;
+            nombre: string;
+            descripcion: string;
+          }
+        >(
+          `SELECT cr.grupo_codigo, cr.nombre, cr.descripcion
+           FROM criterio_rubrica cr
+           WHERE cr.docente_materia_id = ? AND cr.rubrica_objeto_id = ? AND cr.activo
+           ORDER BY (cr.grupo_codigo = 'GENERAL') DESC, cr.grupo_codigo, cr.orden`,
+        )
+        .all(row.docente_materia_id, row.rubrica_id)
+        .then((criteriaRows) =>
+          criteriaRows.map((criterion) => ({
+            nombre: criterion.nombre,
+            descripcion: criterion.descripcion,
+            ejercicios:
+              criterion.grupo_codigo === 'GENERAL'
+                ? null
+                : (exercisesByGroup.get(criterion.grupo_codigo) ?? []),
+          })),
+        );
+    };
+
     const [
       rubric,
       { transcription, observations },
@@ -249,21 +346,7 @@ export class BookletPipelinePostgresRepository implements BookletPipelineReposit
       assessment,
       pendingSelectiveRow,
     ] = await Promise.all([
-      row.rubrica_id
-        ? db.prepare<[string, string, string], {
-            nombre:string; descripcion:string; ejercicios: string[] | null;
-          }>(
-            `SELECT cr.nombre, cr.descripcion,
-                CASE WHEN cr.grupo_codigo <> 'GENERAL' THEN ARRAY(
-                  SELECT j.etiqueta_ejercicio FROM ejercicio j
-                  WHERE j.examen_id=? AND j.grupo_rubrica_codigo=cr.grupo_codigo
-                  ORDER BY j.orden
-                ) END AS ejercicios
-             FROM criterio_rubrica cr
-             WHERE cr.docente_materia_id=? AND cr.rubrica_objeto_id=? AND cr.activo
-             ORDER BY (cr.grupo_codigo='GENERAL') DESC, cr.grupo_codigo, cr.orden`,
-          ).all(row.examen_id, row.docente_materia_id, row.rubrica_id)
-        : [],
+      loadConfirmedRubric(),
       loadBookletStepsAndObservations(db, this.artifactCache, bookletId),
       loadExamReferenceEntries(db, this.artifactCache, row.examen_id, row.referencia_id),
       loadBookletAssessment(db, {

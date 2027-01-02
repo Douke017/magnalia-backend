@@ -106,6 +106,10 @@ export class ReferenceWorkerService {
         bytes,
         mimeType: claimed.mimeType,
         maximumScore: claimed.maximumScore,
+        ...(claimed.subject ? { subject: claimed.subject } : {}),
+        ...(claimed.competencyElement
+          ? { competencyElement: claimed.competencyElement }
+          : {}),
       });
 
       if (leaseLost) {
@@ -157,6 +161,16 @@ export class ReferenceWorkerService {
         const markdown = serializeExerciseSolutionMarkdown({
           exerciseLabel: exercise.ejercicio,
           exerciseKey: uniqueKey,
+          ...(claimed.subject
+            ? {
+                subjectCode: claimed.subject.code,
+                subjectName: claimed.subject.name,
+              }
+            : {}),
+          ...(claimed.competencyElement
+            ? { competencyElement: claimed.competencyElement }
+            : {}),
+          ...(exercise.enunciado ? { statementLatex: exercise.enunciado } : {}),
           steps: exercise.pasos,
         });
         const artifact = prepareUtf8Artifact(markdown);
@@ -180,7 +194,7 @@ export class ReferenceWorkerService {
           orden: index + 1,
           claveEjercicio: uniqueKey,
           etiquetaEjercicio: exercise.ejercicio,
-          enunciadoLatex: exercise.pasos[0]?.latex ?? exercise.ejercicio,
+          enunciadoLatex: exercise.enunciado ?? '',
           solucionObjectId,
           resultadoEsperado: normalizedCriterion?.resultadoEsperado ?? null,
           puntajeMaximo: normalizedCriterion?.puntajeMaximo ?? null,

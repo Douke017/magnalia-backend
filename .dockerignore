@@ -7,9 +7,6 @@ dist
 data
 docs
 verification-harness-guide
-src/modules/verification-harness/evaluation
-src/modules/verification-harness/skills
-src/modules/verification-harness/context/revision.md
 tmp
 coverage
 scratch

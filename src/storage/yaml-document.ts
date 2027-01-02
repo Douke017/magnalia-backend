@@ -26,10 +26,20 @@ export interface YamlRubricCriterionRecord {
   readonly active: boolean;
 }
 
+export interface YamlCompetencyElementRecord {
+  readonly id: string;
+  readonly sectionDesignation: string;
+  readonly order: number;
+  readonly name: string;
+}
+
 export interface YamlSubjectRubricDocument {
   readonly teacherSubjectId: string;
   readonly subjectCode: string;
+  readonly subjectName?: string;
+  readonly termPeriod?: string;
   readonly confirmedAt: string;
+  readonly competencyElements?: readonly YamlCompetencyElementRecord[];
   readonly criteria: readonly YamlRubricCriterionRecord[];
 }
 
@@ -243,11 +253,33 @@ export function serializeSubjectRubricYaml(
   doc: YamlSubjectRubricDocument,
 ): string {
   const lines: string[] = [
-    'format: "magnalia.subject-rubric.v1"',
+    'format: "magnalia.subject-context.v2"',
     `teacherSubjectId: ${encodeYamlString(doc.teacherSubjectId)}`,
     `subjectCode: ${encodeYamlString(doc.subjectCode)}`,
-    `confirmedAt: ${encodeYamlString(doc.confirmedAt)}`,
   ];
+  if (doc.subjectName) {
+    lines.push(`subjectName: ${encodeYamlString(doc.subjectName)}`);
+  }
+  if (doc.termPeriod) {
+    lines.push(`termPeriod: ${encodeYamlString(doc.termPeriod)}`);
+  }
+  lines.push(`confirmedAt: ${encodeYamlString(doc.confirmedAt)}`);
+
+  const elements = doc.competencyElements ?? [];
+  if (elements.length === 0) {
+    lines.push('competencyElements: []');
+  } else {
+    lines.push('competencyElements:');
+    for (const element of elements) {
+      lines.push(`  - id: ${encodeYamlString(element.id)}`);
+      lines.push(
+        `    sectionDesignation: ${encodeYamlString(element.sectionDesignation)}`,
+      );
+      lines.push(`    order: ${element.order}`);
+      lines.push(`    name: ${encodeYamlString(element.name)}`);
+    }
+  }
+
   if (doc.criteria.length === 0) {
     lines.push('criteria: []');
     return lines.join('\n') + '\n';
@@ -274,14 +306,24 @@ export function parseSubjectRubricYaml(
   let format = '';
   let teacherSubjectId = '';
   let subjectCode = '';
+  let subjectName: string | undefined;
+  let termPeriod: string | undefined;
   let confirmedAt = '';
+  let activeSection: 'competencyElements' | 'criteria' | null = null;
+  const competencyElements: Array<
+    Record<string, string | number | boolean | null>
+  > = [];
   const criteria: Array<Record<string, string | number | boolean | null>> = [];
   let current: Record<string, string | number | boolean | null> | null = null;
 
   for (const line of rawLines) {
     if (line.startsWith('  - ')) {
       current = {};
-      criteria.push(current);
+      if (activeSection === 'competencyElements') {
+        competencyElements.push(current);
+      } else {
+        criteria.push(current);
+      }
       const [k, v] = splitKeyValue(line.slice(4));
       current[k] = decodeYamlScalar(v);
       continue;
@@ -292,15 +334,32 @@ export function parseSubjectRubricYaml(
       continue;
     }
     const [k, v] = splitKeyValue(line);
+    current = null;
     if (k === 'format') format = String(decodeYamlScalar(v));
     else if (k === 'teacherSubjectId')
       teacherSubjectId = String(decodeYamlScalar(v));
     else if (k === 'subjectCode') subjectCode = String(decodeYamlScalar(v));
-    else if (k === 'confirmedAt') confirmedAt = String(decodeYamlScalar(v));
+    else if (k === 'subjectName') {
+      const parsedName = decodeYamlScalar(v);
+      if (typeof parsedName === 'string' && parsedName.length > 0) {
+        subjectName = parsedName;
+      }
+    } else if (k === 'termPeriod') {
+      const parsedTerm = decodeYamlScalar(v);
+      if (typeof parsedTerm === 'string' && parsedTerm.length > 0) {
+        termPeriod = parsedTerm;
+      }
+    } else if (k === 'confirmedAt') confirmedAt = String(decodeYamlScalar(v));
+    else if (k === 'competencyElements') {
+      activeSection = v === '[]' ? null : 'competencyElements';
+    } else if (k === 'criteria') {
+      activeSection = v === '[]' ? null : 'criteria';
+    }
   }
 
   if (
-    format !== 'magnalia.subject-rubric.v1' ||
+    (format !== 'magnalia.subject-context.v2' &&
+      format !== 'magnalia.subject-rubric.v1') ||
     !teacherSubjectId ||
     !subjectCode ||
     !confirmedAt
@@ -311,7 +370,25 @@ export function parseSubjectRubricYaml(
   return {
     teacherSubjectId,
     subjectCode,
+    ...(subjectName ? { subjectName } : {}),
+    ...(termPeriod ? { termPeriod } : {}),
     confirmedAt,
+    competencyElements: competencyElements.map((item) => {
+      if (
+        typeof item['id'] !== 'string' ||
+        typeof item['sectionDesignation'] !== 'string' ||
+        typeof item['order'] !== 'number' ||
+        typeof item['name'] !== 'string'
+      ) {
+        throw new Error('Elemento de competencia YAML invalido.');
+      }
+      return {
+        id: item['id'],
+        sectionDesignation: item['sectionDesignation'],
+        order: item['order'],
+        name: item['name'],
+      };
+    }),
     criteria: criteria.map((item) => {
       if (
         typeof item['id'] !== 'string' ||

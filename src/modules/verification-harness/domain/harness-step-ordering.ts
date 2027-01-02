@@ -1,13 +1,33 @@
-import {
-  exerciseIdentity,
-  exerciseKeyInReference,
-} from '../../../common/validation/exercise-identity.js';
+import { exerciseKeyInReference } from '../../../common/validation/exercise-identity.js';
 import { createStepCounter } from './booklet-step-identity.js';
 import type {
   Phase1Observation,
   StepRegion,
   TranscribedStep,
 } from './booklet-evaluation.types.js';
+import {
+  detectAmbiguousPagePrefix,
+  isUnidentifiedExerciseLabel,
+  type HarnessReferenceDescriptor,
+  type OrderedHarnessStep,
+  type RawHarnessPage,
+  type RawHarnessPageStep,
+} from './page-continuity-guard.js';
+import {
+  fromStoredClosingMark,
+  normalizeStepLatex,
+  toStoredClosingMark,
+  type StoredClosingMark,
+} from './step-normalizer.js';
+
+export type {
+  HarnessReferenceDescriptor,
+  OrderedHarnessStep,
+  RawHarnessPage,
+  RawHarnessPageStep,
+  StoredClosingMark,
+};
+export { fromStoredClosingMark };
 
 export type HarnessStepState =
   | 'VALIDO'
@@ -17,37 +37,6 @@ export type HarnessStepState =
   | 'METODO_NO_ADMITIDO'
   | 'DUDA_LECTURA'
   | 'NO_VERIFICABLE';
-
-export type StoredClosingMark = 'RESPUESTA' | 'FINAL' | null;
-
-export interface RawHarnessPageStep {
-  readonly pasoId?: string;
-  readonly ejercicioId?: string | null;
-  readonly corregido?: boolean;
-  readonly latexOriginal?: string | null;
-  readonly region?: StepRegion | null;
-  readonly ejercicio: string;
-  readonly latex: string | null;
-  readonly lectura: TranscribedStep['lectura'];
-  readonly marcaCierre?: TranscribedStep['marcaCierre'];
-}
-
-export interface RawHarnessPage {
-  readonly pageNumber: number;
-  readonly steps: readonly RawHarnessPageStep[];
-}
-
-export interface HarnessReferenceDescriptor {
-  readonly ejercicioId: string;
-  readonly claveEjercicio: string;
-  readonly clavePadre: string | null;
-}
-
-export interface OrderedHarnessStep extends TranscribedStep {
-  readonly pageOrder: number;
-  readonly resolvedExerciseId: string | null;
-  readonly storedClosingMark: StoredClosingMark;
-}
 
 export interface PersistedDevelopmentStepRow {
   readonly stepId?: string;
@@ -64,81 +53,6 @@ export interface PersistedDevelopmentStepRow {
   readonly verificationDetail: string | null;
 }
 
-function normalizeStepLatex(
-  reading: TranscribedStep['lectura'],
-  latex: string | null,
-): string | null {
-  if (reading === 'DUDOSA' || latex === null) {
-    return null;
-  }
-  const normalized = latex.replace(/\r\n?/gu, '\n').trim();
-  return normalized.length > 0 ? normalized : null;
-}
-
-function toStoredClosingMark(
-  mark: TranscribedStep['marcaCierre'],
-): StoredClosingMark {
-  if (mark === 'RESPUESTA') {
-    return 'RESPUESTA';
-  }
-  if (mark === 'LIMITE_VISIBLE') {
-    return 'FINAL';
-  }
-  return null;
-}
-
-export function fromStoredClosingMark(
-  mark: string | null,
-): TranscribedStep['marcaCierre'] {
-  if (mark === 'RESPUESTA') {
-    return 'RESPUESTA';
-  }
-  if (mark === 'FINAL') {
-    return 'LIMITE_VISIBLE';
-  }
-  return undefined;
-}
-
-function isUnidentifiedExerciseLabel(label: string): boolean {
-  const { key } = exerciseIdentity(label);
-  return key === 'sin identificar';
-}
-
-// Quarantine only a prefix that repeats closed exercise numbers while
-// another development remains open on the immediately preceding page.
-function suspectPrefix(
-  page: RawHarnessPage,
-  previous: OrderedHarnessStep | undefined,
-  closed: ReadonlySet<string>,
-  reference: readonly HarnessReferenceDescriptor[],
-  keyByExerciseId: ReadonlyMap<string, string>,
-): { length: number; openKey: string } | undefined {
-  if (!previous || previous.pagina + 1 !== page.pageNumber ||
-      previous.marcaCierre || !previous.resolvedExerciseId || !closed.size) return;
-  const openKey = keyByExerciseId.get(previous.resolvedExerciseId);
-  if (!openKey) return;
-  const parent = /^(\d+)/u.exec(openKey)?.[1];
-  if (!parent || closed.has(openKey)) return;
-
-  let length = 0;
-  for (const step of page.steps) {
-    const label = step.ejercicio.trim();
-    if (length && isUnidentifiedExerciseLabel(label)) {
-      length++;
-      continue;
-    }
-    const number = /^(\d+)[.)]?$/u.exec(label)?.[1];
-    if (!number || Number(number) >= Number(parent)) break;
-    const children = reference.filter(item => item.clavePadre === number);
-    const alreadyClosed = children.length
-      ? children.every(child => closed.has(child.claveEjercicio))
-      : closed.has(number);
-    if (!alreadyClosed) break;
-    length++;
-  }
-  return length ? { length, openKey } : undefined;
-}
-
 export function orderStepsForHarness(
   pages: readonly RawHarnessPage[],
   referenceExercises: readonly HarnessReferenceDescriptor[] = [],
@@ -148,17 +62,23 @@ export function orderStepsForHarness(
   const exerciseIdByKey = new Map(
     referenceExercises.map((item) => [item.claveEjercicio, item.ejercicioId]),
   );
-
   const keyByExerciseId = new Map(
     referenceExercises.map((item) => [item.ejercicioId, item.claveEjercicio]),
   );
-  const closed = new Set<string>();
+  const closedKeys = new Set<string>();
   const nextStep = createStepCounter();
   let previousResolvedExerciseId: string | null = null;
   const ordered: OrderedHarnessStep[] = [];
 
   for (const page of sortedPages) {
-    const prefix = suspectPrefix(page, ordered.at(-1), closed, referenceExercises, keyByExerciseId);
+    const ambiguousPrefix = detectAmbiguousPagePrefix({
+      page,
+      previousStep: ordered.at(-1),
+      closedKeys,
+      reference: referenceExercises,
+      keyByExerciseId,
+    });
+
     for (let index = 0; index < page.steps.length; index += 1) {
       const raw = page.steps[index]!;
       const label = raw.ejercicio.trim() || 'Sin identificar';
@@ -168,7 +88,11 @@ export function orderStepsForHarness(
       const stepNumber = nextStep(label);
 
       let resolvedExerciseId: string | null = null;
-      const reviewFor = prefix && index < prefix.length ? prefix.openKey : undefined;
+      const reviewFor =
+        ambiguousPrefix && index < ambiguousPrefix.length
+          ? ambiguousPrefix.openKey
+          : undefined;
+
       if (reviewFor) {
         previousResolvedExerciseId = null;
       } else if (referenceExercises.length > 0) {
@@ -181,22 +105,29 @@ export function orderStepsForHarness(
             : null;
         }
         previousResolvedExerciseId = resolvedExerciseId;
-        // An unlabelled line may itself be the last line of the resolved exercise.
-        const key = resolvedExerciseId && keyByExerciseId.get(resolvedExerciseId);
-        if (key) {
-          if (raw.marcaCierre === 'RESPUESTA' || raw.marcaCierre === 'LIMITE_VISIBLE') {
-            closed.add(key);
+        const resolvedKey =
+          resolvedExerciseId && keyByExerciseId.get(resolvedExerciseId);
+        if (resolvedKey) {
+          if (
+            raw.marcaCierre === 'RESPUESTA' ||
+            raw.marcaCierre === 'LIMITE_VISIBLE'
+          ) {
+            closedKeys.add(resolvedKey);
           } else {
-            closed.delete(key);
+            closedKeys.delete(resolvedKey);
           }
         }
       }
 
       ordered.push({
         ...(raw.pasoId !== undefined ? { pasoId: raw.pasoId } : {}),
-        ...(raw.ejercicioId !== undefined ? { ejercicioId: raw.ejercicioId } : {}),
+        ...(raw.ejercicioId !== undefined
+          ? { ejercicioId: raw.ejercicioId }
+          : {}),
         ...(raw.corregido !== undefined ? { corregido: raw.corregido } : {}),
-        ...(raw.latexOriginal !== undefined ? { latexOriginal: raw.latexOriginal } : {}),
+        ...(raw.latexOriginal !== undefined
+          ? { latexOriginal: raw.latexOriginal }
+          : {}),
         ...(raw.region !== undefined ? { region: raw.region } : {}),
         ejercicio: label,
         pagina: page.pageNumber,
@@ -208,7 +139,8 @@ export function orderStepsForHarness(
           : {}),
         ...(reviewFor ? { continuityReviewFor: reviewFor } : {}),
         pageOrder: index + 1,
-        resolvedExerciseId: raw.ejercicioId !== undefined ? raw.ejercicioId : resolvedExerciseId,
+        resolvedExerciseId:
+          raw.ejercicioId !== undefined ? raw.ejercicioId : resolvedExerciseId,
         storedClosingMark: toStoredClosingMark(raw.marcaCierre),
       });
     }
@@ -226,9 +158,13 @@ export function orderTranscribedStepsForHarness(
     const list = byPage.get(step.pagina) ?? [];
     list.push({
       ...(step.pasoId !== undefined ? { pasoId: step.pasoId } : {}),
-      ...(step.ejercicioId !== undefined ? { ejercicioId: step.ejercicioId } : {}),
+      ...(step.ejercicioId !== undefined
+        ? { ejercicioId: step.ejercicioId }
+        : {}),
       ...(step.corregido !== undefined ? { corregido: step.corregido } : {}),
-      ...(step.latexOriginal !== undefined ? { latexOriginal: step.latexOriginal } : {}),
+      ...(step.latexOriginal !== undefined
+        ? { latexOriginal: step.latexOriginal }
+        : {}),
       ...(step.region !== undefined ? { region: step.region } : {}),
       ejercicio: step.ejercicio,
       latex: step.latex,
@@ -248,12 +184,39 @@ export function orderTranscribedStepsForHarness(
   return orderStepsForHarness(pages, referenceExercises);
 }
 
+export function withReportContinuity(
+  steps: readonly TranscribedStep[],
+  reference: readonly HarnessReferenceDescriptor[],
+): readonly TranscribedStep[] {
+  if (!steps.some((step) => step.pasoId && step.ejercicioId === null)) {
+    return steps;
+  }
+  const hints = new Map<string, string>();
+  for (const step of orderTranscribedStepsForHarness(steps, reference)) {
+    if (step.pasoId && step.ejercicioId === null && step.continuityReviewFor) {
+      hints.set(step.pasoId, step.continuityReviewFor);
+    }
+  }
+  return steps.map((step) => {
+    const hint = step.pasoId && hints.get(step.pasoId);
+    return hint ? { ...step, continuityReviewFor: hint } : step;
+  });
+}
+
 export function prepareComparisonSteps(
   steps: readonly TranscribedStep[],
   reference: readonly HarnessReferenceDescriptor[],
 ): TranscribedStep[] {
   return orderTranscribedStepsForHarness(steps, reference).map(
-    ({ ejercicio, pagina, paso, latex, lectura, marcaCierre, continuityReviewFor }) => ({
+    ({
+      ejercicio,
+      pagina,
+      paso,
+      latex,
+      lectura,
+      marcaCierre,
+      continuityReviewFor,
+    }) => ({
       ...(continuityReviewFor ? { continuityReviewFor } : {}),
       ejercicio,
       pagina,
@@ -333,7 +296,10 @@ export function mergeObservationsIntoHarnessSteps(
         readLatex: step.latex,
         stepState: 'NO_VERIFICABLE',
         errorTypeCode: 'CONTINUIDAD_POR_REVISAR',
-        verificationDetail: matched.find(item => item.categoria === 'PROCEDIMIENTO_POR_REVISAR')?.detalle ?? null,
+        verificationDetail:
+          matched.find(
+            (item) => item.categoria === 'PROCEDIMIENTO_POR_REVISAR',
+          )?.detalle ?? null,
       };
     }
 

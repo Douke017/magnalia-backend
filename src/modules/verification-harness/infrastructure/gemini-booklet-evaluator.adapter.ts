@@ -1,7 +1,10 @@
 import { loadInstruction } from './load-instruction.js';
 import { ModelProviderError } from '../../../common/processing-failure.js';
 import { GoogleGenAI } from '@google/genai';
-import { GEMINI_REQUEST_TIMEOUT_MS, withProviderDeadline } from '../../../common/async/provider-deadline.js';
+import {
+  GEMINI_REQUEST_TIMEOUT_MS,
+  withProviderDeadline,
+} from '../../../common/async/provider-deadline.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { SafeLogger } from '../../../common/logging/safe-logger.js';
 import { APP_CONFIG_KEY, type AppConfig } from '../../../config/app.config.js';
@@ -16,6 +19,7 @@ import {
 import {
   CONTINUITY_REVIEW,
   MAX_ASSESSMENT_REASON_LENGTH,
+  RESULT_ASSESSMENT_STATUSES,
   type Phase1Observation,
 } from '../domain/booklet-evaluation.types.js';
 
@@ -30,7 +34,7 @@ const EVALUATION_SCHEMA = {
           ejercicioId: { type: 'string' },
           estado: {
             type: 'string',
-            enum: ['CORRECTO', 'INCORRECTO', 'INCONCLUSO', 'PENDIENTE'],
+            enum: [...RESULT_ASSESSMENT_STATUSES],
           },
           motivo: { type: 'string' },
           resultadoLeido: { type: ['string', 'null'] },
@@ -44,7 +48,13 @@ const EVALUATION_SCHEMA = {
             required: ['pagina', 'paso'],
           },
         },
-        required: ['ejercicioId', 'estado', 'motivo', 'resultadoLeido', 'evidencia'],
+        required: [
+          'ejercicioId',
+          'estado',
+          'motivo',
+          'resultadoLeido',
+          'evidencia',
+        ],
       },
     },
     observaciones: {
@@ -70,6 +80,97 @@ const EVALUATION_SCHEMA = {
 
 const SYSTEM_INSTRUCTION = loadInstruction('comparacion');
 
+function parseEvidenceRecord(raw: unknown): ModelItemVerdict['evidencia'] {
+  if (raw === null || typeof raw !== 'object') {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  const page = Number(record['pagina']);
+  const step = Number(record['paso']);
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(step) ||
+    step < 1
+  ) {
+    return null;
+  }
+  const exercise =
+    typeof record['ejercicio'] === 'string' && record['ejercicio'].trim()
+      ? record['ejercicio'].trim()
+      : undefined;
+  return {
+    pagina: page,
+    paso: step,
+    ...(exercise ? { ejercicio: exercise } : {}),
+  };
+}
+
+function parseVerdictRecord(item: Record<string, unknown>): ModelItemVerdict {
+  const rawStatus =
+    typeof item['estado'] === 'string'
+      ? item['estado'].trim().toUpperCase()
+      : 'PENDIENTE';
+  const status: ModelItemVerdict['estado'] =
+    rawStatus === 'CORRECTO' ||
+    rawStatus === 'INCORRECTO' ||
+    rawStatus === 'INCONCLUSO' ||
+    rawStatus === 'PENDIENTE'
+      ? rawStatus
+      : 'PENDIENTE';
+
+  const rawReason =
+    typeof item['motivo'] === 'string' ? item['motivo'].trim() : '';
+  if (Array.from(rawReason).length > MAX_ASSESSMENT_REASON_LENGTH) {
+    throw new InvalidBookletResultError(
+      'El comentario de valoración supera la longitud máxima permitida.',
+    );
+  }
+
+  const rawReadResult = item['resultadoLeido'];
+  const readResult =
+    typeof rawReadResult === 'string' && rawReadResult.trim().length > 0
+      ? rawReadResult.trim()
+      : null;
+
+  return {
+    ejercicioId:
+      typeof item['ejercicioId'] === 'string'
+        ? item['ejercicioId'].trim()
+        : '',
+    estado: status,
+    motivo: rawReason,
+    resultadoLeido: readResult,
+    evidencia: parseEvidenceRecord(item['evidencia']),
+  };
+}
+
+function isObservationRecord(item: unknown): item is Record<string, unknown> {
+  if (item === null || typeof item !== 'object') {
+    return false;
+  }
+  const record = item as Record<string, unknown>;
+  return (
+    typeof record['ejercicio'] === 'string' &&
+    typeof record['pagina'] === 'number' &&
+    typeof record['paso'] === 'number' &&
+    typeof record['categoria'] === 'string' &&
+    typeof record['detalle'] === 'string'
+  );
+}
+
+function parseObservationRecord(
+  item: Record<string, unknown>,
+): Phase1Observation {
+  return {
+    ejercicio: (item['ejercicio'] as string).trim(),
+    pagina: item['pagina'] as number,
+    paso: item['paso'] as number,
+    categoria: item['categoria'] as Phase1Observation['categoria'],
+    detalle: (item['detalle'] as string).trim(),
+  };
+}
+
 @Injectable()
 export class GeminiBookletEvaluatorAdapter implements BookletComparator {
   private readonly model: string;
@@ -83,23 +184,51 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
     this.apiKey = config.geminiApiKey;
   }
 
-  static requestFor(input: ComparisonInput, model: string, thinkingLevel?: AppConfig['geminiComparatorThinkingLevel']) {
+  static requestFor(
+    input: ComparisonInput,
+    model: string,
+    thinkingLevel?: AppConfig['geminiComparatorThinkingLevel'],
+  ) {
     const parentKeys = parentExerciseKeys(input.referenceEntries);
     const scoreableReference = input.referenceEntries.filter(
       (entry) => !parentKeys.has(entry.claveEjercicio),
     );
 
-    if (scoreableReference.length === 0 || input.transcription.length === 0) return null;
+    if (scoreableReference.length === 0 || input.transcription.length === 0) {
+      return null;
+    }
 
     const contextPayload = {
-      ...(input.rubric?.length
-        ? { rubrica: input.rubric.map(({ nombre, descripcion, ejercicios }) => ({
-            nombre, descripcion, ...(ejercicios?.length ? { ejercicios } : {}),
-          })) }
+      ...(input.subject
+        ? {
+            asignatura: {
+              codigo: input.subject.codigo,
+              nombre: input.subject.nombre,
+            },
+          }
         : {}),
+      ...(input.rubric?.length
+        ? {
+            rubrica: input.rubric.map(
+              ({ nombre, descripcion, ejercicios }) => ({
+                nombre,
+                descripcion,
+                ...(ejercicios?.length ? { ejercicios } : {}),
+              }),
+            ),
+          }
+        : {}),
+      ...(input.competencyElements?.length
+        ? { elementosCompetencia: [...input.competencyElements] }
+        : {}),
+      ...(input.parentPrompt ? { enunciadoPadre: input.parentPrompt } : {}),
       referencia: scoreableReference.map((entry) => ({
         ejercicioId: entry.ejercicioId,
         ejercicio: entry.ejercicio,
+        ...(entry.enunciado ? { enunciado: entry.enunciado } : {}),
+        ...(entry.elementoCompetencia
+          ? { elementoCompetencia: entry.elementoCompetencia }
+          : {}),
         resultadoEsperado: entry.criterioResultado?.resultadoEsperado ?? null,
         puntajeMaximo: entry.criterioResultado?.puntajeMaximo ?? null,
         pasosReferencia: entry.pasos,
@@ -119,7 +248,9 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
     return {
       model,
       store: false as const,
-      ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+      ...(thinkingLevel
+        ? { generation_config: { thinking_level: thinkingLevel } }
+        : {}),
       system_instruction: SYSTEM_INSTRUCTION,
       input: [
         {
@@ -136,7 +267,11 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
   }
 
   async compare(input: ComparisonInput): Promise<ComparisonResult> {
-    const request = GeminiBookletEvaluatorAdapter.requestFor(input, this.model, this.thinkingLevel);
+    const request = GeminiBookletEvaluatorAdapter.requestFor(
+      input,
+      this.model,
+      this.thinkingLevel,
+    );
     if (!request) {
       return {
         model: this.model,
@@ -151,14 +286,25 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
 
     this.client ??= new GoogleGenAI({
       apiKey: this.apiKey,
-      ...(this.model === 'gemini-3-flash-preview' ? { apiVersion: 'v1beta' } : {}),
+      ...(this.model === 'gemini-3-flash-preview'
+        ? { apiVersion: 'v1beta' }
+        : {}),
     });
 
     let outputText: string | null | undefined;
     let responseModel = this.model;
     try {
-      const response = await withProviderDeadline(GEMINI_REQUEST_TIMEOUT_MS, (signal) => this.client!.interactions.create(request, { timeout_ms: GEMINI_REQUEST_TIMEOUT_MS, fetchOptions: { signal } }));
-      if (response.status !== 'completed') throw new ModelProviderError();
+      const response = await withProviderDeadline(
+        GEMINI_REQUEST_TIMEOUT_MS,
+        (signal) =>
+          this.client!.interactions.create(request, {
+            timeout_ms: GEMINI_REQUEST_TIMEOUT_MS,
+            fetchOptions: { signal },
+          }),
+      );
+      if (response.status !== 'completed') {
+        throw new ModelProviderError();
+      }
       outputText = response.output_text;
       responseModel = response.model?.trim() || this.model;
     } catch (error) {
@@ -167,13 +313,18 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
         event: 'evaluator_provider_failed',
         reason: error instanceof Error ? error.name : 'unknown_error',
       });
-      throw error instanceof ModelProviderError ? error : new ModelProviderError(error);
+      throw error instanceof ModelProviderError
+        ? error
+        : new ModelProviderError(error);
     }
 
     return GeminiBookletEvaluatorAdapter.parse(outputText, responseModel);
   }
 
-  static parse(outputText: string | null | undefined, responseModel: string): ComparisonResult {
+  static parse(
+    outputText: string | null | undefined,
+    responseModel: string,
+  ): ComparisonResult {
     try {
       const parsed = JSON.parse(outputText ?? '') as {
         veredictos?: unknown;
@@ -189,75 +340,16 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
         );
       }
 
-      const verdicts: ModelItemVerdict[] = parsed.veredictos
+      const verdicts = parsed.veredictos
         .filter(
           (item): item is Record<string, unknown> =>
             item !== null && typeof item === 'object',
         )
-        .map((item) => {
-          const rawStatus =
-            typeof item.estado === 'string' ? item.estado.trim().toUpperCase() : 'PENDIENTE';
-          const status =
-            rawStatus === 'CORRECTO' ||
-            rawStatus === 'INCORRECTO' ||
-            rawStatus === 'INCONCLUSO' ||
-            rawStatus === 'PENDIENTE'
-              ? rawStatus
-              : 'PENDIENTE';
-          const rawEv =
-            item.evidencia !== null && typeof item.evidencia === 'object'
-              ? (item.evidencia as Record<string, unknown>)
-              : null;
-          const evPage = rawEv ? Number(rawEv.pagina) : NaN;
-          const evStep = rawEv ? Number(rawEv.paso) : NaN;
-          const ev =
-            rawEv && Number.isInteger(evPage) && evPage >= 1 && Number.isInteger(evStep) && evStep >= 1
-              ? {
-                  pagina: evPage,
-                  paso: evStep,
-                  ...(typeof rawEv.ejercicio === 'string' && rawEv.ejercicio.trim()
-                    ? { ejercicio: rawEv.ejercicio.trim() }
-                    : {}),
-                }
-              : null;
-          const rawMotivo = typeof item.motivo === 'string' ? item.motivo.trim() : '';
-          if (Array.from(rawMotivo).length > MAX_ASSESSMENT_REASON_LENGTH) {
-            throw new InvalidBookletResultError(
-              'El comentario de valoración supera la longitud máxima permitida.',
-            );
-          }
-          return {
-            ejercicioId:
-              typeof item.ejercicioId === 'string' ? item.ejercicioId.trim() : '',
-            estado: status,
-            motivo: rawMotivo,
-            resultadoLeido:
-              typeof item.resultadoLeido === 'string' &&
-              item.resultadoLeido.trim().length > 0
-                ? item.resultadoLeido.trim()
-                : null,
-            evidencia: ev,
-          };
-        });
+        .map(parseVerdictRecord);
 
-      const observations: Phase1Observation[] = parsed.observaciones
-        .filter(
-          (item): item is Record<string, unknown> =>
-            item !== null &&
-            typeof item === 'object' &&
-            typeof (item as Record<string, unknown>).ejercicio === 'string' &&
-            typeof (item as Record<string, unknown>).pagina === 'number' &&
-            typeof (item as Record<string, unknown>).paso === 'number' &&
-            typeof (item as Record<string, unknown>).categoria === 'string' &&
-            typeof (item as Record<string, unknown>).detalle === 'string',
-        )
-        .map((item) => ({
-          ejercicio: (item.ejercicio as string).trim(),
-          pagina: item.pagina as number,
-          paso: item.paso as number,
-          categoria: item.categoria as Phase1Observation['categoria'],
-          detalle: (item.detalle as string).trim(),
-        }));
+      const observations = parsed.observaciones
+        .filter(isObservationRecord)
+        .map(parseObservationRecord);
 
       return {
         model: responseModel,

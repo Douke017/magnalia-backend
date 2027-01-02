@@ -78,6 +78,64 @@ describe('GeminiBookletEvaluatorAdapter', () => {
     expect(calls[0][0].system_instruction).toContain('Nunca calcules puntos');
   });
 
+  it('places shared subject and rubric context at the prefix and includes competency elements and prompts', () => {
+    const request = GeminiBookletEvaluatorAdapter.requestFor(
+      {
+        subject: { codigo: 'MAT-103', nombre: 'Álgebra Lineal' },
+        rubric: [{ nombre: 'Métodos admitidos', descripcion: 'Usar reducción por filas.' }],
+        competencyElements: ['EC1: Resuelve sistemas lineales.'],
+        parentPrompt: 'Considere el sistema paramétrico:',
+        completePages: true,
+        referenceEntries: [
+          {
+            ejercicioId: 'ex-1a',
+            ejercicio: '1a',
+            claveEjercicio: '1a',
+            clavePadre: '1',
+            enunciado: 'Resolver para k = 2.',
+            elementoCompetencia: 'EC1: Resuelve sistemas lineales.',
+            pasos: [{ numero: 1, latex: 'x = 4' }],
+            criterioResultado: { resultadoEsperado: 'x = 4', puntajeMaximo: 5 },
+          },
+        ],
+        transcription: [
+          { ejercicio: '1a', pagina: 1, paso: 1, latex: 'x = 4', lectura: 'LEGIBLE' },
+        ],
+      },
+      'gemini-4-hydrogen',
+      'high',
+    );
+
+    expect(request).not.toBeNull();
+    const payload = JSON.parse(
+      request!.input[0].text.split('\n')[1]!,
+    ) as Record<string, unknown>;
+    expect(Object.keys(payload)).toEqual([
+      'asignatura',
+      'rubrica',
+      'elementosCompetencia',
+      'enunciadoPadre',
+      'referencia',
+      'hojasCompletas',
+      'transcripcionEstudiante',
+    ]);
+    expect(payload['asignatura']).toEqual({
+      codigo: 'MAT-103',
+      nombre: 'Álgebra Lineal',
+    });
+    expect(payload['referencia']).toEqual([
+      {
+        ejercicioId: 'ex-1a',
+        ejercicio: '1a',
+        enunciado: 'Resolver para k = 2.',
+        elementoCompetencia: 'EC1: Resuelve sistemas lineales.',
+        resultadoEsperado: 'x = 4',
+        puntajeMaximo: 5,
+        pasosReferencia: [{ numero: 1, latex: 'x = 4' }],
+      },
+    ]);
+  });
+
   it('preserves full feedback comments across 499, 500, 501, and long accented LaTeX reasons while explicitly rejecting over-limit outputs', () => {
     const longReason =
       'Reconocemos el planteamiento correcto de la matriz aumentada inicial y las operaciones elementales de reducción por filas aplicadas con precisión sobre los pivotes. ' +

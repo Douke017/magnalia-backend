@@ -175,6 +175,7 @@ export class SubjectRubricService {
       throw new AcademicResourceNotFoundError('Paralelo no encontrado.');
     }
 
+    let resolvedCriteria = context.criteria;
     if (
       context.rubricObjectId &&
       context.rubricStorageKey &&
@@ -185,7 +186,17 @@ export class SubjectRubricService {
           context.rubricStorageKey,
           context.rubricSha256,
         );
-        parseSubjectRubricYaml(yamlText);
+        const parsedDocument = parseSubjectRubricYaml(yamlText);
+        if (parsedDocument.criteria.length > 0) {
+          resolvedCriteria = parsedDocument.criteria.map((criterion) => ({
+            id: criterion.id,
+            grupoCodigo: criterion.groupCode,
+            orden: criterion.order,
+            nombre: criterion.name,
+            descripcion: criterion.description,
+            activo: criterion.active,
+          }));
+        }
       } catch (error) {
         if (
           error instanceof ObjectStorageUnavailableError ||
@@ -209,7 +220,7 @@ export class SubjectRubricService {
         context.confirmedAt !== null && context.rubricObjectId !== null,
       confirmadaEn: context.confirmedAt,
       rubricaHash: context.rubricHash,
-      criterios: context.criteria,
+      criterios: resolvedCriteria,
     };
   }
 
@@ -319,7 +330,12 @@ export class SubjectRubricService {
     const yamlText = serializeSubjectRubricYaml({
       teacherSubjectId: context.teacherSubjectId,
       subjectCode: context.subjectCode,
+      subjectName: context.subjectName,
+      ...(context.termPeriod ? { termPeriod: context.termPeriod } : {}),
       confirmedAt: nowIso,
+      ...(context.competencyElements
+        ? { competencyElements: context.competencyElements }
+        : {}),
       criteria: versionCriteria.map((item) => ({
         id: item.id,
         groupCode: item.grupoCodigo,
