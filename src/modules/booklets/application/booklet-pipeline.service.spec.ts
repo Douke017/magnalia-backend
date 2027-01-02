@@ -92,48 +92,58 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
       markBookletJobForReview: markBookletJobForReviewMock,
     } as unknown as BookletsRepositoryPort;
 
+    const comparisonInput = {
+      referenceId: '44444444-4444-4444-8444-444444444444',
+      completePages: true,
+      rubric: [
+        {
+          nombre: 'Planteamiento general',
+          descripcion: 'Justifica los pasos algebraicos.',
+        },
+      ],
+      referenceEntries: [
+        {
+          ejercicioId: '55555555-5555-4555-8555-555555555555',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x = 4' }],
+          criterioResultado: { resultadoEsperado: 'x = 4', puntajeMaximo: 10 },
+        },
+      ],
+      report: {
+        version: 1,
+        exam: { title: 'Parcial 1', maximumScore: 10 },
+        student: { name: 'Estudiante', email: 'est@ucb.edu.bo' },
+        section: {
+          designation: 'Paralelo 1',
+          subjectCode: 'MAT-101',
+          subjectName: 'Cálculo I',
+          termPeriod: '1-2026',
+        },
+        elementName: 'Límites',
+        completePages: true,
+        estimatedScore: 10,
+        reference: [],
+        transcription: [
+          { pagina: 1, paso: 1, ejercicio: '1', latex: 'x = 4', lectura: 'LEGIBLE' },
+        ],
+        observations: [],
+        assessment: null,
+        issues: [],
+      },
+    };
     const repository = {
       pendingPages: pendingPagesMock,
       saveCheckpoint: saveCheckpointMock,
-      getInput: vi.fn().mockResolvedValue({
-        referenceId: '44444444-4444-4444-8444-444444444444',
-        completePages: true,
-        rubric: [],
-        referenceEntries: [
-          {
-            ejercicioId: '55555555-5555-4555-8555-555555555555',
-            ejercicio: '1',
-            claveEjercicio: '1',
-            clavePadre: null,
-            pasos: [{ numero: 1, latex: 'x = 4' }],
-            criterioResultado: { resultadoEsperado: 'x = 4', puntajeMaximo: 10 },
-          },
-        ],
-        report: {
-          version: 1,
-          exam: { title: 'Parcial 1', maximumScore: 10 },
-          student: { name: 'Estudiante', email: 'est@ucb.edu.bo' },
-          section: {
-            designation: 'Paralelo 1',
-            subjectCode: 'MAT-101',
-            subjectName: 'Cálculo I',
-            termPeriod: '1-2026',
-          },
-          elementName: 'Límites',
-          completePages: true,
-          estimatedScore: 10,
-          reference: [],
-          transcription: [
-            { pagina: 1, paso: 1, ejercicio: '1', latex: 'x = 4', lectura: 'LEGIBLE' },
-          ],
-          observations: [],
-          assessment: null,
-          issues: [],
-        },
+      getInput: vi.fn().mockResolvedValue(comparisonInput),
+      getReportInput: vi.fn().mockResolvedValue({
+        referenceEntries: comparisonInput.referenceEntries,
+        report: comparisonInput.report,
       }),
       finalizeComparison: finalizeComparisonMock,
       finalizeReport: finalizeReportMock,
-    } as unknown as BookletPipelineRepository;
+    } satisfies BookletPipelineRepository;
 
     const objects = {
       getObjectBytes: getObjectBytesMock,
@@ -428,5 +438,57 @@ describe('BookletPipelineService stage execution, lease loss, and uncertain read
       { pagina: 1, paso: 2, ejercicio: '1a', latex: 'x = 4', lectura: 'LEGIBLE' },
     ]);
     expect(callArg.rubric?.map((r) => r.nombre)).toEqual(['General', 'Solo 1a']);
+  });
+
+  it('generates PDF via getReportInput without reading the subject rubric', async () => {
+    const sut = buildSut();
+    const getInputSpy = vi.fn().mockRejectedValue(new Error('Rubric storage offline'));
+    const getReportInputSpy = vi.fn().mockResolvedValue({
+      referenceEntries: [
+        {
+          ejercicioId: '55555555-5555-4555-8555-555555555555',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x = 4' }],
+          criterioResultado: { resultadoEsperado: 'x = 4', puntajeMaximo: 10 },
+        },
+      ],
+      report: {
+        version: 1,
+        exam: { title: 'Parcial 1', maximumScore: 10 },
+        student: { name: 'Estudiante', email: 'est@ucb.edu.bo' },
+        section: {
+          designation: 'Paralelo 1',
+          subjectCode: 'MAT-101',
+          subjectName: 'Cálculo I',
+          termPeriod: '1-2026',
+        },
+        completePages: true,
+        estimatedScore: 10,
+        reference: [],
+        transcription: [
+          { pagina: 1, paso: 1, ejercicio: '1', latex: 'x = 4', lectura: 'LEGIBLE' },
+        ],
+        observations: [],
+        assessment: null,
+        issues: [],
+      },
+    });
+
+    Object.assign(sut.service, {
+      repository: {
+        getInput: getInputSpy,
+        getReportInput: getReportInputSpy,
+        finalizeReport: sut.finalizeReportMock,
+      },
+    });
+
+    await expect(
+      sut.service.process(createBaseLease('GENERANDO_PDF'), () => false),
+    ).resolves.toBe('CONSOLIDADO');
+    expect(getReportInputSpy).toHaveBeenCalledTimes(1);
+    expect(getInputSpy).not.toHaveBeenCalled();
+    expect(sut.finalizeReportMock).toHaveBeenCalledTimes(1);
   });
 });

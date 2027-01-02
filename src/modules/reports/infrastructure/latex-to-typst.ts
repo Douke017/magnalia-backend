@@ -102,6 +102,7 @@ const SYMBOLS = new Map(
     exists: '∃',
     nexists: '∄',
     infty: '∞',
+    checkmark: '✓',
     sum: '∑',
     prod: '∏',
     int: '∫',
@@ -111,6 +112,8 @@ const SYMBOLS = new Map(
     partial: '∂',
     nabla: '∇',
     to: '→',
+    odot: '⊙',
+    downarrow: '↓',
     nearrow: '↗',
     searrow: '↘',
     rightarrow: '→',
@@ -545,6 +548,11 @@ class LatexParser {
         const index = this.readOptionalBracket(depth + 1);
         const value = this.readArgument(depth + 1);
         return index ? { kind: 'root', value, index } : { kind: 'root', value };
+      }
+      case 'phantom': {
+        const padding = this.readGroupLiteral();
+        if (!/^[+\-0-9a-zA-Z^ ]{1,32}$/u.test(padding)) throw new SyntaxError();
+        return { kind: 'text', value: ' '.repeat(padding.length) };
       }
       case 'text':
       case 'textbf':

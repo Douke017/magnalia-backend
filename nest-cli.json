@@ -8,6 +8,7 @@
       "modules/reports/infrastructure/review-report.typ",
       "modules/verification-harness/context/transcripcion.md",
       "modules/verification-harness/context/comparacion.md",
+      "modules/verification-harness/context/relectura-radicales.md",
       "modules/verification-harness/skills/*.md"
     ]
   }

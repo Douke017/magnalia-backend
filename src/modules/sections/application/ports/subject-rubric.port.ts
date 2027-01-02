@@ -19,6 +19,7 @@ export interface SubjectRubricContext {
   readonly teacherSubjectId: string;
   readonly subjectCode: string;
   readonly subjectName: string;
+  readonly termId?: string | null;
   readonly termPeriod?: string | null;
   readonly competencyElements?: readonly SubjectCompetencyElementSnapshot[];
   readonly rubricObjectId: string | null;
@@ -35,6 +36,8 @@ export interface CommitSubjectRubricInput {
   readonly idempotencyKey: string;
   readonly requestFingerprint: string;
   readonly sectionId: string;
+  readonly expectedTermId?: string | null;
+  readonly expectedCompetencySnapshotHash?: string;
   readonly expectedImpactHash?: string;
   readonly expectedBaseHash: string | null;
   readonly objectId: string;

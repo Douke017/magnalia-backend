@@ -9,6 +9,13 @@ export interface SafeLogPayload {
   modelName?: string;
   code?: string;
   exitCode?: number;
+  durationMs?: number;
+  aborted?: boolean;
+  inputTokens?: number | null;
+  cachedTokens?: number | null;
+  outputTokens?: number | null;
+  thoughtTokens?: number | null;
+  totalTokens?: number | null;
 }
 
 export class SafeLogger {
@@ -30,8 +37,8 @@ export class SafeLogger {
   private static buildEntry(
     level: 'info' | 'warn' | 'error',
     payload: SafeLogPayload,
-  ): Record<string, string | number> {
-    const entry: Record<string, string | number> = {
+  ): Record<string, string | number | boolean | null> {
+    const entry: Record<string, string | number | boolean | null> = {
       timestamp: new Date().toISOString(),
       level,
       operation: payload.operation,
@@ -51,7 +58,19 @@ export class SafeLogger {
       entry['provider'] = payload.provider;
     }
 
-    for (const field of ['errorName', 'modelName', 'code', 'exitCode'] as const) {
+    for (const field of [
+      'errorName',
+      'modelName',
+      'code',
+      'exitCode',
+      'durationMs',
+      'aborted',
+      'inputTokens',
+      'cachedTokens',
+      'outputTokens',
+      'thoughtTokens',
+      'totalTokens',
+    ] as const) {
       const value = payload[field];
       if (value !== undefined) entry[field] = value;
     }

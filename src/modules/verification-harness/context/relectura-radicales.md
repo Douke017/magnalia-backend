@@ -1,0 +1,1 @@
+Esta imagen es un recorte de renglones manuscritos. Copia los renglones matemáticos completos, uno por paso. Verifica los exponentes por la tinta que se ve por encima de cada base y dentro de la barra del radical. No propagues símbolos entre renglones.

@@ -110,7 +110,21 @@ export function buildExerciseCards(
     return card;
   };
 
+  // A shared heading has no assessment item of its own. Place it once
+  // in reading order, even if only the children exist in the reference.
+  const sharedFamilies = new Set(
+    routing.orderedTranscription.flatMap((step) =>
+      step.ownershipKind === 'FAMILY_SHARED' && step.resolvedFamilyKey
+        ? [step.resolvedFamilyKey]
+        : [],
+    ),
+  );
   for (const item of assessmentItems) {
+    const family = exerciseIdentity(item.ejercicio).parentKey;
+    if (family && sharedFamilies.delete(family)) {
+      const heading = ensureCard(family);
+      heading.label = formatExerciseLabel(family) + ' · Planteamiento común';
+    }
     const card = ensureCard(item.ejercicio);
     card.label = formatExerciseLabel(item.ejercicio);
     card.status = item.revisadoPorDocente ? 'DOCENTE' : item.estado;

@@ -1,13 +1,10 @@
-import { exerciseKeyInReference } from '../../../common/validation/exercise-identity.js';
-import { createStepCounter } from './booklet-step-identity.js';
+import { createStepCounter, stepAnchorKey } from './booklet-step-identity.js';
 import type {
   Phase1Observation,
   StepRegion,
   TranscribedStep,
 } from './booklet-evaluation.types.js';
 import {
-  detectAmbiguousPagePrefix,
-  isUnidentifiedExerciseLabel,
   type HarnessReferenceDescriptor,
   type OrderedHarnessStep,
   type RawHarnessPage,
@@ -19,6 +16,7 @@ import {
   toStoredClosingMark,
   type StoredClosingMark,
 } from './step-normalizer.js';
+import { resolveTranscriptionOwnership } from './step-ownership.js';
 
 export type {
   HarnessReferenceDescriptor,
@@ -41,6 +39,7 @@ export type HarnessStepState =
 export interface PersistedDevelopmentStepRow {
   readonly stepId?: string;
   readonly exerciseId: string | null;
+  readonly sharedFamilyKey?: string;
   readonly exerciseLabel: string;
   readonly pageNumber: number;
   readonly pageOrder: number;
@@ -53,32 +52,14 @@ export interface PersistedDevelopmentStepRow {
   readonly verificationDetail: string | null;
 }
 
-export function orderStepsForHarness(
+function normalizePages(
   pages: readonly RawHarnessPage[],
-  referenceExercises: readonly HarnessReferenceDescriptor[] = [],
 ): OrderedHarnessStep[] {
   const sortedPages = [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
-  const referenceKeys = referenceExercises.map((item) => item.claveEjercicio);
-  const exerciseIdByKey = new Map(
-    referenceExercises.map((item) => [item.claveEjercicio, item.ejercicioId]),
-  );
-  const keyByExerciseId = new Map(
-    referenceExercises.map((item) => [item.ejercicioId, item.claveEjercicio]),
-  );
-  const closedKeys = new Set<string>();
   const nextStep = createStepCounter();
-  let previousResolvedExerciseId: string | null = null;
   const ordered: OrderedHarnessStep[] = [];
 
   for (const page of sortedPages) {
-    const ambiguousPrefix = detectAmbiguousPagePrefix({
-      page,
-      previousStep: ordered.at(-1),
-      closedKeys,
-      reference: referenceExercises,
-      keyByExerciseId,
-    });
-
     for (let index = 0; index < page.steps.length; index += 1) {
       const raw = page.steps[index]!;
       const label = raw.ejercicio.trim() || 'Sin identificar';
@@ -86,38 +67,6 @@ export function orderStepsForHarness(
       const effectiveReading: TranscribedStep['lectura'] =
         normalizedLatex === null ? 'DUDOSA' : raw.lectura;
       const stepNumber = nextStep(label);
-
-      let resolvedExerciseId: string | null = null;
-      const reviewFor =
-        ambiguousPrefix && index < ambiguousPrefix.length
-          ? ambiguousPrefix.openKey
-          : undefined;
-
-      if (reviewFor) {
-        previousResolvedExerciseId = null;
-      } else if (referenceExercises.length > 0) {
-        if (isUnidentifiedExerciseLabel(label)) {
-          resolvedExerciseId = previousResolvedExerciseId;
-        } else {
-          const matchedKey = exerciseKeyInReference(label, referenceKeys);
-          resolvedExerciseId = matchedKey
-            ? (exerciseIdByKey.get(matchedKey) ?? null)
-            : null;
-        }
-        previousResolvedExerciseId = resolvedExerciseId;
-        const resolvedKey =
-          resolvedExerciseId && keyByExerciseId.get(resolvedExerciseId);
-        if (resolvedKey) {
-          if (
-            raw.marcaCierre === 'RESPUESTA' ||
-            raw.marcaCierre === 'LIMITE_VISIBLE'
-          ) {
-            closedKeys.add(resolvedKey);
-          } else {
-            closedKeys.delete(resolvedKey);
-          }
-        }
-      }
 
       ordered.push({
         ...(raw.pasoId !== undefined ? { pasoId: raw.pasoId } : {}),
@@ -129,6 +78,7 @@ export function orderStepsForHarness(
           ? { latexOriginal: raw.latexOriginal }
           : {}),
         ...(raw.region !== undefined ? { region: raw.region } : {}),
+        ...(raw.sharedFamilyKey ? { ownershipKind: 'FAMILY_SHARED' as const, resolvedFamilyKey: raw.sharedFamilyKey } : {}),
         ejercicio: label,
         pagina: page.pageNumber,
         paso: stepNumber,
@@ -137,10 +87,8 @@ export function orderStepsForHarness(
         ...(raw.marcaCierre !== undefined
           ? { marcaCierre: raw.marcaCierre }
           : {}),
-        ...(reviewFor ? { continuityReviewFor: reviewFor } : {}),
         pageOrder: index + 1,
-        resolvedExerciseId:
-          raw.ejercicioId !== undefined ? raw.ejercicioId : resolvedExerciseId,
+        resolvedExerciseId: raw.ejercicioId ?? null,
         storedClosingMark: toStoredClosingMark(raw.marcaCierre),
       });
     }
@@ -149,10 +97,20 @@ export function orderStepsForHarness(
   return ordered;
 }
 
-export function orderTranscribedStepsForHarness(
-  transcription: readonly TranscribedStep[],
+export function orderStepsForHarness(
+  pages: readonly RawHarnessPage[],
   referenceExercises: readonly HarnessReferenceDescriptor[] = [],
 ): OrderedHarnessStep[] {
+  const ordered = normalizePages(pages);
+  if (!referenceExercises.length) return ordered;
+  return resolveTranscriptionOwnership(ordered, referenceExercises).map((step, index) => ({
+    ...ordered[index]!,
+    resolvedExerciseId: step.resolvedExerciseId,
+    ...(step.continuityReviewFor ? { continuityReviewFor: step.continuityReviewFor } : {}),
+  }));
+}
+
+function groupTranscriptionPages(transcription: readonly TranscribedStep[]): RawHarnessPage[] {
   const byPage = new Map<number, RawHarnessPageStep[]>();
   for (const step of transcription) {
     const list = byPage.get(step.pagina) ?? [];
@@ -166,6 +124,8 @@ export function orderTranscribedStepsForHarness(
         ? { latexOriginal: step.latexOriginal }
         : {}),
       ...(step.region !== undefined ? { region: step.region } : {}),
+      ...(step.ownershipKind === 'FAMILY_SHARED' && step.resolvedFamilyKey
+        ? { sharedFamilyKey: step.resolvedFamilyKey } : {}),
       ejercicio: step.ejercicio,
       latex: step.latex,
       lectura: step.lectura,
@@ -181,7 +141,21 @@ export function orderTranscribedStepsForHarness(
       steps,
     }),
   );
-  return orderStepsForHarness(pages, referenceExercises);
+  return pages;
+}
+
+export function orderTranscribedStepsForHarness(
+  transcription: readonly TranscribedStep[],
+  referenceExercises: readonly HarnessReferenceDescriptor[] = [],
+): OrderedHarnessStep[] {
+  return orderStepsForHarness(groupTranscriptionPages(transcription), referenceExercises);
+}
+
+// Comparison resolves ownership once, in the partition plan, before any filtering.
+export function normalizeComparisonSteps(
+  transcription: readonly TranscribedStep[],
+): readonly TranscribedStep[] {
+  return normalizePages(groupTranscriptionPages(transcription));
 }
 
 export function withReportContinuity(
@@ -228,14 +202,6 @@ export function prepareComparisonSteps(
   );
 }
 
-function stepObservationKey(
-  exercise: string,
-  page: number,
-  step: number,
-): string {
-  return JSON.stringify([exercise, page, step]);
-}
-
 function observationPriority(
   category: Phase1Observation['categoria'],
 ): number {
@@ -250,30 +216,32 @@ function observationPriority(
 }
 
 export function mergeObservationsIntoHarnessSteps(
-  orderedSteps: readonly OrderedHarnessStep[],
+  orderedSteps: readonly Omit<OrderedHarnessStep, 'storedClosingMark'>[],
   observations: readonly Phase1Observation[],
 ): PersistedDevelopmentStepRow[] {
   const observationsByAnchor = new Map<string, Phase1Observation[]>();
   for (const obs of observations) {
-    const key = stepObservationKey(obs.ejercicio, obs.pagina, obs.paso);
+    const key = stepAnchorKey(obs);
     const list = observationsByAnchor.get(key) ?? [];
     list.push(obs);
     observationsByAnchor.set(key, list);
   }
 
   return orderedSteps.map((step): PersistedDevelopmentStepRow => {
-    const key = stepObservationKey(step.ejercicio, step.pagina, step.paso);
+    const key = stepAnchorKey(step);
     const matched = observationsByAnchor.get(key) ?? [];
 
     const baseFields = {
       ...(step.pasoId !== undefined ? { stepId: step.pasoId } : {}),
       exerciseId: step.resolvedExerciseId,
+      ...(step.ownershipKind === 'FAMILY_SHARED' && step.resolvedFamilyKey && !step.resolvedExerciseId
+        ? { sharedFamilyKey: step.resolvedFamilyKey } : {}),
       exerciseLabel: step.ejercicio,
       pageNumber: step.pagina,
       pageOrder: step.pageOrder,
       stepNumber: step.paso,
       region: step.region ?? null,
-      storedClosingMark: step.storedClosingMark,
+      storedClosingMark: toStoredClosingMark(step.marcaCierre),
     } as const;
 
     if (step.lectura === 'DUDOSA' || step.latex === null) {
@@ -297,9 +265,7 @@ export function mergeObservationsIntoHarnessSteps(
         stepState: 'NO_VERIFICABLE',
         errorTypeCode: 'CONTINUIDAD_POR_REVISAR',
         verificationDetail:
-          matched.find(
-            (item) => item.categoria === 'PROCEDIMIENTO_POR_REVISAR',
-          )?.detalle ?? null,
+          [...new Set(matched.map(item => item.detalle.trim()).filter(Boolean))].join(' ') || null,
       };
     }
 

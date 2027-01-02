@@ -168,6 +168,27 @@ describe('Typst CLI compiler', () => {
   });
 
   const pdfToText = process.env['TEST_PDFTOTEXT_BIN'];
+  it.runIf(Boolean(typst && pdfToText))('prints layout commands without exposing padding as a term', async () => {
+    const expressions = [
+      '\\begin{array}{l|r}x & y \\\\ \\cline{2-2}\\phantom{-987x^2}z&\\downarrow\\end{array}',
+      "\\text{\\textquestiondown Cu\\'{a}l funci\\u00f3n? }\\therefore x\\dots",
+      '\\odot \\Rightarrow y',
+    ];
+    const output = await new TypstCliCompilerAdapter(typst, 30_000, tempRoot).generate({
+      ...input,
+      transcription: expressions.map((latex, i) => ({
+        ejercicio: '1', pagina: 1, paso: i + 1, latex, lectura: 'LEGIBLE' as const,
+      })),
+    });
+    const text = execFileSync(pdfToText!, ['-layout', '-', '-'], {
+      input: output.pdfBytes, encoding: 'utf8',
+    });
+    expect(text).not.toMatch(/Fórmula pendiente|987|phantom/u);
+    expect(text).toContain('¿Cuál función?');
+    expect(text).toContain('↓');
+    expect(text).toContain('⊙');
+  });
+
   it.runIf(Boolean(typst && pdfToText))('prints quotes, numbered cases and underlined division rows', async () => {
     const expressions = [
       String.raw`\text{Usar \"una\" se\~nal}\quad x^2`,
@@ -402,4 +423,18 @@ it('keeps an ambiguous continuation together without attaching it to a completed
   expect(cards[0]?.observations).toEqual([]);
   expect(cards[2]?.points).toBeNull();
   expect(cards[2]?.procedure.map(step => step.tone)).toEqual(['review', null]);
+});
+
+it('places persisted common work before the first child without awarding it points', () => {
+  const cards = buildExerciseCards({
+    ...continuationInput,
+    transcription: [
+      { pasoId:'p0', ejercicioId:null, ownershipKind:'FAMILY_SHARED', resolvedFamilyKey:'3', ejercicio:'3', pagina:1, paso:1, latex:'x', lectura:'LEGIBLE' },
+      { pasoId:'p1', ejercicioId:'id-3c', ejercicio:'c', pagina:1, paso:2, latex:'y', lectura:'LEGIBLE' },
+    ],
+    observations: [],
+  });
+  expect(cards.map(card => card.label)).toEqual(['Ejercicio 3 · Planteamiento común', 'Ejercicio 3c']);
+  expect(cards[0]).toMatchObject({unassignedReview:false, points:null, maximum:null, status:null, procedure:[{paso:1}]});
+  expect(cards[1]?.procedure).toMatchObject([{paso:2}]);
 });

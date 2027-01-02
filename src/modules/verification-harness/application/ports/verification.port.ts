@@ -1,3 +1,4 @@
+import type { OwnershipResolvedStep } from '../../domain/step-ownership.js';
 import type { PageMimeType } from '../../../../common/validation/file-magic.js';
 import type { ReferenceEntry } from '../../../exams/application/types/exams.types.js';
 import type {
@@ -46,6 +47,7 @@ export interface ComparisonInput {
   readonly referenceEntries: readonly ReferenceEntry[];
   readonly transcription: readonly TranscribedStep[];
   readonly completePages: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export interface ComparisonResult {
@@ -55,10 +57,12 @@ export interface ComparisonResult {
 }
 
 export interface ScoredComparisonResult {
+  readonly resolvedSteps: readonly OwnershipResolvedStep[];
   readonly model: string | null;
   readonly observations: readonly Phase1Observation[];
   readonly estimatedScore: number | null;
   readonly assessment: ResultAssessment;
+  readonly cancelled?: boolean;
 }
 
 export interface BookletComparator {

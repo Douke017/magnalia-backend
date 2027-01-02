@@ -8,8 +8,13 @@ import {
   indexTranscriptionEvidence,
 } from './transcription-evidence.js';
 import {
+  resolveParentKeysForReference,
+  type OwnershipResolvedStep,
+} from './step-ownership.js';
+import {
   MAX_ASSESSMENT_REASON_LENGTH,
   RESULT_ASSESSMENT_STATUSES,
+  type Phase1Observation,
   type ResultAssessment,
   type ResultAssessmentItem,
   type TranscribedStep,
@@ -37,6 +42,9 @@ export interface AssessmentVerdict {
 
 const VALID_STATUSES = new Set<string>(RESULT_ASSESSMENT_STATUSES);
 
+const UNCOVERED_RUBRIC_REASON =
+  'No hay criterios activos de la rúbrica aplicables a este ejercicio. Activa al menos un criterio general o del grupo correspondiente en la rúbrica de la asignatura.';
+
 function sanitizeReasonText(
   raw: string | null | undefined,
   fallback: string,
@@ -54,7 +62,7 @@ function normalizeComparableResult(text: string | null): string {
   return (cleanReadResult(text) ?? '').normalize('NFC').replace(/\s+/gu, ' ');
 }
 
-function buildStepAnchor(step: TranscribedStep) {
+function buildStepAnchor(step: Pick<TranscribedStep, 'pagina' | 'paso' | 'ejercicio'>) {
   return { pagina: step.pagina, paso: step.paso, ejercicio: step.ejercicio };
 }
 
@@ -110,12 +118,18 @@ function indexVerdictsAndConflicts(
 function evaluateScoreableEntry(
   entry: AssessmentReferenceItem,
   context: {
-    readonly transcription: readonly TranscribedStep[];
+    readonly resolvedSteps: readonly OwnershipResolvedStep[];
     readonly completePages: boolean;
     readonly verdictById: ReadonlyMap<string, AssessmentVerdict>;
     readonly conflictingExerciseIds: ReadonlySet<string>;
-    readonly resolveKey: (label: string | undefined) => string | undefined;
-    readonly findEvidence: ReturnType<typeof indexTranscriptionEvidence>;
+    readonly uncoveredExerciseIds: ReadonlySet<string>;
+    readonly errorAnchors: ReadonlySet<number>;
+    readonly blockingObservationAnchors: ReadonlySet<number>;
+    readonly findEvidence: (anchor: {
+      readonly pagina: number;
+      readonly paso: number;
+      readonly ejercicio?: string;
+    }) => OwnershipResolvedStep | undefined;
   },
 ): ResultAssessmentItem {
   const criterion = entry.criterioResultado;
@@ -126,18 +140,26 @@ function evaluateScoreableEntry(
     );
   }
 
+  if (context.uncoveredExerciseIds.has(entry.ejercicioId)) {
+    return buildPendingItem(entry, UNCOVERED_RUBRIC_REASON);
+  }
+
   const verdict = context.verdictById.get(entry.ejercicioId);
-  const uncertainBlock = context.transcription.find(
+  const uncertainBlock = context.resolvedSteps.find(
     (step) => step.continuityReviewFor === entry.claveEjercicio,
   );
-  const preliminarCited = verdict?.evidencia
+  const rawCitedStep = verdict?.evidencia
     ? context.findEvidence(verdict.evidencia)
     : undefined;
 
-  if (uncertainBlock || preliminarCited?.continuityReviewFor) {
-    const target = preliminarCited?.continuityReviewFor
-      ? preliminarCited
-      : uncertainBlock!;
+  if (
+    uncertainBlock ||
+    rawCitedStep?.continuityReviewFor === entry.claveEjercicio
+  ) {
+    const target =
+      rawCitedStep?.continuityReviewFor === entry.claveEjercicio
+        ? rawCitedStep
+        : uncertainBlock!;
     const pendingReason =
       verdict?.estado === 'PENDIENTE' &&
       !context.conflictingExerciseIds.has(entry.ejercicioId)
@@ -146,7 +168,7 @@ function evaluateScoreableEntry(
     return buildPendingItem(
       entry,
       pendingReason ||
-        `Revisa el inicio de la hoja ${target.pagina}. La numeración se repite y no permite atribuir el desarrollo con certeza.`,
+        `Revisa el inicio de la hoja ${target.pagina}. No se puede atribuir el desarrollo con certeza.`,
       buildStepAnchor(target),
     );
   }
@@ -165,16 +187,13 @@ function evaluateScoreableEntry(
     );
   }
 
-  const entryKey = entry.claveEjercicio;
-  const citedKey = context.resolveKey(verdict.evidencia?.ejercicio);
-  const allowsCitedExercise =
-    citedKey === entryKey ||
-    (entry.clavePadre !== null && citedKey === entry.clavePadre) ||
-    citedKey === 'sin identificar';
   const citedStep =
-    verdict.evidencia && allowsCitedExercise
-      ? context.findEvidence(verdict.evidencia)
+    rawCitedStep?.ownershipKind === 'ITEM' &&
+    !rawCitedStep.continuityReviewFor &&
+    rawCitedStep.resolvedExerciseId === entry.ejercicioId
+      ? rawCitedStep
       : undefined;
+
   const normalizedEvidence = citedStep ? buildStepAnchor(citedStep) : null;
   const stepReadResult =
     citedStep?.lectura === 'LEGIBLE' ? cleanReadResult(citedStep.latex) : null;
@@ -189,16 +208,16 @@ function evaluateScoreableEntry(
         'El resultado requiere revisión docente.',
       ),
       normalizedEvidence,
-      readResult,
+      stepReadResult ? readResult : null,
     );
   }
 
   if (!citedStep) {
     return buildPendingItem(
       entry,
-      'La valoración no pudo anclarse a un paso existente de la transcripción; requiere revisión docente.',
+      'La valoración no pudo anclarse a un paso atribuible de este ejercicio; requiere revisión docente.',
       null,
-      stepReadResult,
+      null,
     );
   }
 
@@ -211,25 +230,59 @@ function evaluateScoreableEntry(
     );
   }
 
-  const laterSameItemSteps = context.transcription
-    .filter(
-      (step) =>
-        !step.continuityReviewFor &&
-        context.resolveKey(step.ejercicio) === entryKey &&
-        (step.pagina > citedStep.pagina ||
-          (step.pagina === citedStep.pagina && step.paso > citedStep.paso)),
-    )
-    .sort((a, b) => a.pagina - b.pagina || a.paso - b.paso);
-  const finalStep = laterSameItemSteps.at(-1);
   if (
-    finalStep &&
-    (finalStep.lectura === 'DUDOSA' || finalStep.latex === null)
+    verdict.estado === 'CORRECTO' &&
+    context.errorAnchors.has(citedStep.physicalIndex)
   ) {
     return buildPendingItem(
       entry,
-      'Hay una lectura dudosa posterior que puede cambiar el resultado.',
-      buildStepAnchor(finalStep),
+      'La respuesta citada como correcta también tiene un error señalado. Revisa el resultado.',
+      normalizedEvidence,
+      stepReadResult,
     );
+  }
+
+  const laterSameItemSteps = context.resolvedSteps.filter(
+    (step) =>
+      !step.continuityReviewFor &&
+      step.ownershipKind === 'ITEM' &&
+      step.resolvedExerciseId === entry.ejercicioId &&
+      step.physicalIndex > citedStep.physicalIndex,
+  );
+
+  const laterDoubtfulStep = [...laterSameItemSteps]
+    .reverse()
+    .find((step) => step.lectura === 'DUDOSA' || step.latex === null);
+  if (laterDoubtfulStep) {
+    return buildPendingItem(
+      entry,
+      'Hay una lectura dudosa posterior que puede cambiar el resultado.',
+      buildStepAnchor(laterDoubtfulStep),
+    );
+  }
+
+  const laterExplicitClosing = [...laterSameItemSteps]
+    .reverse()
+    .find((step) => step.marcaCierre === 'RESPUESTA');
+  if (laterExplicitClosing) {
+    return buildPendingItem(
+      entry,
+      'Existe una respuesta posterior marcada como cierre en el mismo ejercicio; requiere revisión docente para confirmar el resultado vigente.',
+      buildStepAnchor(laterExplicitClosing),
+    );
+  }
+
+  if (verdict.estado === 'CORRECTO') {
+    const laterFlaggedStep = laterSameItemSteps.find((step) =>
+      context.blockingObservationAnchors.has(step.physicalIndex),
+    );
+    if (laterFlaggedStep) {
+      return buildPendingItem(
+        entry,
+        'Existe una observación de revisión posterior al paso citado en el mismo ejercicio.',
+        buildStepAnchor(laterFlaggedStep),
+      );
+    }
   }
 
   if (verdict.estado !== 'INCONCLUSO' && !readResult) {
@@ -322,34 +375,57 @@ function computeAssessmentTotals(
 
 export function assessBookletResults(input: {
   readonly reference: readonly AssessmentReferenceItem[];
-  readonly transcription: readonly TranscribedStep[];
+  readonly resolvedSteps: readonly OwnershipResolvedStep[];
   readonly verdicts: readonly AssessmentVerdict[];
+  readonly observations?: readonly Phase1Observation[];
+  readonly uncoveredExerciseIds?: ReadonlySet<string>;
   readonly referenceId: string;
   readonly version: number;
   readonly maximum: number | null;
   readonly completePages: boolean;
 }): { readonly assessment: ResultAssessment; readonly total: number | null } {
-  const referenceKeys = input.reference.map((entry) => entry.claveEjercicio);
+  const parentKeys = resolveParentKeysForReference(input.reference);
+  const referenceKeys = [
+    ...new Set([
+      ...input.reference.map((entry) => entry.claveEjercicio),
+      ...parentKeys,
+    ]),
+  ];
+  const { resolvedSteps } = input;
   const resolveKey = (label: string | undefined) =>
     evidenceExerciseKey(label, referenceKeys);
-  const findEvidence = indexTranscriptionEvidence(
-    input.transcription,
-    referenceKeys,
-  );
+  const findEvidence = indexTranscriptionEvidence(resolvedSteps, referenceKeys);
+
   const { verdictById, conflictingExerciseIds } = indexVerdictsAndConflicts(
     input.verdicts,
     resolveKey,
   );
+  const uncoveredExerciseIds =
+    input.uncoveredExerciseIds ?? new Set<string>();
+  const errorAnchors = new Set<number>();
+  const blockingObservationAnchors = new Set<number>();
+  for (const observation of input.observations ?? []) {
+    const key = findEvidence(observation)?.physicalIndex;
+    if (key === undefined) continue;
+    if (observation.categoria === 'ERROR_SUSTENTADO') {
+      errorAnchors.add(key);
+      blockingObservationAnchors.add(key);
+    } else if (observation.categoria === 'PROCEDIMIENTO_POR_REVISAR') {
+      blockingObservationAnchors.add(key);
+    }
+  }
 
   const items = input.reference
     .filter((entry) => entry.evaluable)
     .map((entry) =>
       evaluateScoreableEntry(entry, {
-        transcription: input.transcription,
+        resolvedSteps,
         completePages: input.completePages,
         verdictById,
         conflictingExerciseIds,
-        resolveKey,
+        uncoveredExerciseIds,
+        errorAnchors,
+        blockingObservationAnchors,
         findEvidence,
       }),
     );

@@ -1,5 +1,8 @@
+import { combineObservations } from '../domain/pipeline-evidence.js';
+import { reviewFeedback } from '../domain/review-feedback.js';
 import {
-  partitionBookletByExerciseFamily,
+  coveredPartition,
+  planBookletFamilyPartitions,
   type ExerciseFamilyPartition,
 } from '../domain/exercise-partitioner.js';
 import type { ReferenceEntry } from '../../exams/application/types/exams.types.js';
@@ -13,8 +16,7 @@ import {
   type ScoredComparisonResult,
 } from './ports/verification.port.js';
 import {
-  uncertainReadingObservations,
-  validateComparison,
+  validatePartitionComparison,
 } from './pipeline-validation.js';
 import { assessBookletResults } from './result-assessment.js';
 
@@ -25,13 +27,14 @@ export interface CompareBookletResultsInput extends ComparisonInput {
   readonly version: number;
   readonly maximumScore: number | null;
   readonly targetExerciseId?: string;
+  readonly requireRubricCoverage?: boolean;
   readonly concurrency?: number;
   readonly shouldStop?: () => boolean;
 }
 
 function buildPartitionComparisonInput(
   partition: ExerciseFamilyPartition<ReferenceEntry>,
-  shared: Pick<ComparisonInput, 'subject' | 'completePages'>,
+  shared: Pick<ComparisonInput, 'subject' | 'completePages' | 'signal'>,
 ): ComparisonInput {
   return {
     ...(shared.subject ? { subject: shared.subject } : {}),
@@ -43,37 +46,48 @@ function buildPartitionComparisonInput(
     referenceEntries: partition.referenceEntries,
     transcription: partition.transcription,
     completePages: shared.completePages,
+    ...(shared.signal ? { signal: shared.signal } : {}),
   };
 }
 
 async function runBoundedPartitions<TInput, TOutput>(
   items: readonly TInput[],
   concurrency: number,
-  shouldStop: (() => boolean) | undefined,
+  isCancelled: () => boolean,
   workerFn: (item: TInput) => Promise<TOutput>,
-): Promise<TOutput[]> {
+): Promise<{ readonly evaluations: readonly TOutput[]; readonly cancelled: boolean }> {
   if (items.length === 0) {
-    return [];
+    return { evaluations: [], cancelled: isCancelled() };
   }
+  if (isCancelled()) {
+    return { evaluations: [], cancelled: true };
+  }
+
   const results: Array<TOutput | undefined> = Array.from({
     length: items.length,
   });
   let nextIndex = 0;
+  let stopped = false;
   let firstFailure: { error: unknown } | undefined;
 
   const consume = async () => {
     while (firstFailure === undefined) {
-      const current = nextIndex;
-      if (current >= items.length) {
+      if (isCancelled()) {
+        stopped = true;
         return;
       }
-      if (current > 0 && shouldStop?.()) {
+      const current = nextIndex;
+      if (current >= items.length) {
         return;
       }
       nextIndex += 1;
       try {
         results[current] = await workerFn(items[current]!);
       } catch (error) {
+        if (isCancelled()) {
+          stopped = true;
+          return;
+        }
         firstFailure ??= { error };
       }
     }
@@ -81,10 +95,17 @@ async function runBoundedPartitions<TInput, TOutput>(
 
   const slotCount = Math.max(1, Math.min(concurrency, items.length));
   await Promise.all(Array.from({ length: slotCount }, consume));
-  if (firstFailure !== undefined) {
+  if (isCancelled()) {
+    stopped = true;
+  }
+  if (firstFailure !== undefined && !stopped) {
     throw firstFailure.error;
   }
-  return results.filter((entry): entry is TOutput => entry !== undefined);
+
+  return {
+    evaluations: results.filter((entry): entry is TOutput => entry !== undefined),
+    cancelled: stopped,
+  };
 }
 
 export async function compareBookletResults(
@@ -101,36 +122,89 @@ export async function compareBookletResults(
     version,
     maximumScore,
     targetExerciseId,
+    requireRubricCoverage = false,
     concurrency = DEFAULT_COMPARISON_CONCURRENCY,
     shouldStop,
+    signal,
   } = input;
 
-  const partitions = partitionBookletByExerciseFamily({
+  const isCancelled = () => Boolean(shouldStop?.() || signal?.aborted);
+
+  const plan = planBookletFamilyPartitions({
     referenceEntries,
     transcription,
-    ...(rubric ? { rubric } : {}),
+    ...(rubric !== undefined ? { rubric } : {}),
     ...(targetExerciseId !== undefined ? { targetExerciseId } : {}),
   });
 
-  const legiblePartitions = partitions.filter(
-    (partition) => partition.hasLegibleSteps,
-  );
-
-  const partitionEvaluations = await runBoundedPartitions(
-    legiblePartitions,
-    concurrency,
-    shouldStop,
-    async (partition): Promise<ComparisonResult> => {
-      const response = await comparator.compare(
-        buildPartitionComparisonInput(partition, { subject, completePages }),
-      );
-      if (!response) {
-        throw new InvalidBookletResultError();
+  const enforceRubricCoverage = requireRubricCoverage || rubric !== undefined;
+  const uncoveredExerciseIds = new Set<string>();
+  if (enforceRubricCoverage) {
+    for (const partition of plan.partitions) {
+      for (const scoreable of partition.scoreableEntries) {
+        if (!partition.coveredLabels.has(scoreable.ejercicio)) {
+          uncoveredExerciseIds.add(scoreable.ejercicioId);
+        }
       }
-      validateComparison(response, partition.transcription);
-      return response;
-    },
-  );
+    }
+  }
+
+  const effectiveOwnedSteps = plan.resolvedSteps;
+  const effectiveReference =
+    targetExerciseId !== undefined && plan.partitions[0]
+      ? plan.partitions[0].referenceEntries
+      : referenceEntries;
+  const effectiveMaximum =
+    targetExerciseId !== undefined && plan.partitions[0]
+      ? (plan.partitions[0].scoreableEntries[0]?.criterioResultado
+          ?.puntajeMaximo ?? null)
+      : maximumScore;
+
+  const assessmentInput = {
+    reference: effectiveReference,
+    resolvedSteps: effectiveOwnedSteps,
+    uncoveredExerciseIds,
+    referenceId,
+    version,
+    maximum: effectiveMaximum,
+    completePages,
+  };
+  const cancelledResult = (): ScoredComparisonResult => ({
+    model: null,
+    observations: [],
+    resolvedSteps: effectiveOwnedSteps,
+    estimatedScore: null,
+    assessment: assessBookletResults({ ...assessmentInput, verdicts: [] }).assessment,
+    cancelled: true,
+  });
+  if (isCancelled()) return cancelledResult();
+
+  const eligible = enforceRubricCoverage
+    ? plan.partitions.filter(partition => partition.rubricCoverage === 'COVERED').map(coveredPartition)
+    : plan.partitions;
+  const evaluablePartitions = eligible.filter(partition => partition.hasLegibleSteps);
+
+  const { evaluations: partitionEvaluations, cancelled } =
+    await runBoundedPartitions(
+      evaluablePartitions,
+      concurrency,
+      isCancelled,
+      async (partition): Promise<ComparisonResult> => {
+        const response = await comparator.compare(
+          buildPartitionComparisonInput(partition, {
+            subject,
+            completePages,
+            signal,
+          }),
+        );
+        if (!response) {
+          throw new InvalidBookletResultError();
+        }
+        return validatePartitionComparison(response, partition);
+      },
+    );
+
+  if (cancelled) return cancelledResult();
 
   const resolvedModel =
     partitionEvaluations
@@ -138,48 +212,25 @@ export async function compareBookletResults(
       .find((name) => name.length > 0) ?? null;
 
   const combinedVerdicts: ModelItemVerdict[] = [];
-  const combinedRawObservations: Phase1Observation[] = [];
+  const combinedModelObservations: Phase1Observation[] = [];
   for (const evaluation of partitionEvaluations) {
     combinedVerdicts.push(...evaluation.verdicts);
-    combinedRawObservations.push(...evaluation.observations);
+    combinedModelObservations.push(...evaluation.observations);
   }
 
-  const effectiveTranscription =
-    targetExerciseId !== undefined && partitions[0]
-      ? partitions[0].transcription
-      : transcription;
-  const effectiveReference =
-    targetExerciseId !== undefined && partitions[0]
-      ? partitions[0].referenceEntries
-      : referenceEntries;
-  const effectiveMaximum =
-    targetExerciseId !== undefined && partitions[0]
-      ? (partitions[0].scoreableEntries[0]?.criterioResultado?.puntajeMaximo ??
-        null)
-      : maximumScore;
-
-  const observations =
-    resolvedModel !== null
-      ? validateComparison(
-          { model: resolvedModel, observations: combinedRawObservations },
-          effectiveTranscription,
-        ).observations
-      : uncertainReadingObservations(effectiveTranscription);
+  const observations = combineObservations(effectiveOwnedSteps, combinedModelObservations);
 
   const { assessment, total } = assessBookletResults({
-    reference: effectiveReference,
-    transcription: effectiveTranscription,
+    ...assessmentInput,
     verdicts: combinedVerdicts,
-    referenceId,
-    version,
-    maximum: effectiveMaximum,
-    completePages,
+    observations,
   });
 
   return {
+    resolvedSteps: effectiveOwnedSteps,
     model: resolvedModel,
-    observations,
-    assessment,
+    observations: reviewFeedback(observations, effectiveOwnedSteps, assessment, referenceEntries),
     estimatedScore: total,
+    assessment,
   };
 }

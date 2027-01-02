@@ -32,7 +32,7 @@ describe('booklet pipeline validation', () => {
       .toThrow(InvalidBookletResultError);
   });
 
-  it('keeps exact or unique anchors and derives the doubt from the transcribed step', () => {
+  it('keeps exact or unambiguous alias anchors, rejects contradictory labels, and derives the doubt from the transcribed step', () => {
     const transcription: TranscribedStep[] = [
       { ejercicio: '3a', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=1' },
       { ejercicio: '3b', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=2' },
@@ -46,8 +46,10 @@ describe('booklet pipeline validation', () => {
       proposed,
       { ...proposed, ejercicio: 'sin rótulo' },
       { ...proposed, ejercicio: 'otro rótulo', pagina: 2, paso: 2 },
+      { ...proposed, ejercicio: '99', pagina: 2, paso: 2 },
+      { ...proposed, ejercicio: '3 (a)', pagina: 2, paso: 2 },
       { ...proposed, ejercicio: '3a', pagina: 2, paso: 3 },
-    ] }, transcription);
+    ] }, transcription, ['3a', '3b']);
 
     expect(result.observations).toMatchObject([
       { ejercicio: '3a', pagina: 2, paso: 3, categoria: 'DUDA_DE_LECTURA' },

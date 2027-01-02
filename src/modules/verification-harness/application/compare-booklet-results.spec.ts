@@ -230,5 +230,226 @@ it('stops scheduling remaining family partitions when shouldStop signals lease l
   );
 
   expect(compare).toHaveBeenCalledTimes(1);
-  expect(result.model).toBe('gemini-4-hydrogen');
+  expect(result.cancelled).toBe(true);
+  expect(result.model).toBeNull();
+});
+
+it('does not invoke the comparator at all when cancellation is already active before starting', async () => {
+  const compare = vi.fn<BookletComparator['compare']>();
+  const result = await compareBookletResults(
+    { compare },
+    {
+      ...input,
+      shouldStop: () => true,
+    },
+  );
+  expect(compare).not.toHaveBeenCalled();
+  expect(result.cancelled).toBe(true);
+  expect(result.estimatedScore).toBeNull();
+});
+
+it('prevents a single unidentified line from triggering comparator calls or awarding double points across exercises', async () => {
+  const compare = vi.fn<BookletComparator['compare']>();
+  const result = await compareBookletResults(
+    { compare },
+    {
+      referenceId: 'ref-unidentified',
+      version: 1,
+      maximumScore: 10,
+      completePages: true,
+      referenceEntries: [
+        {
+          ejercicioId: 'ex-1',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x=5' }],
+          criterioResultado: { resultadoEsperado: 'x=5', puntajeMaximo: 5 },
+        },
+        {
+          ejercicioId: 'ex-2',
+          ejercicio: '2',
+          claveEjercicio: '2',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x=5' }],
+          criterioResultado: { resultadoEsperado: 'x=5', puntajeMaximo: 5 },
+        },
+      ],
+      transcription: [
+        {
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 1,
+          lectura: 'LEGIBLE',
+          latex: 'x=5',
+        },
+      ],
+    },
+  );
+
+  expect(compare).not.toHaveBeenCalled();
+  expect(result.estimatedScore).toBeNull();
+  expect(result.assessment.subtotal).toBeNull();
+  expect(result.assessment.items.map((i) => [i.estado, i.puntos])).toEqual([
+    ['PENDIENTE', null],
+    ['PENDIENTE', null],
+  ]);
+});
+
+it('isolates verdicts and observations strictly within each family and rejects contradictory labels like 99', async () => {
+  const compare = vi.fn<BookletComparator['compare']>(async (partitionInput) => {
+    const firstId = partitionInput.referenceEntries[0]?.ejercicioId;
+    if (firstId === 'ex-1') {
+      return {
+        model: 'gemini-4-hydrogen',
+        verdicts: [
+          {
+            ejercicioId: 'ex-1',
+            estado: 'CORRECTO',
+            motivo: 'Válido.',
+            resultadoLeido: 'x=1',
+            evidencia: { ejercicio: '1', pagina: 1, paso: 1 },
+          },
+          {
+            ejercicioId: 'ex-2',
+            estado: 'CORRECTO',
+            motivo: 'Intruso de otra familia.',
+            resultadoLeido: 'y=2',
+            evidencia: { ejercicio: '2', pagina: 2, paso: 1 },
+          },
+        ],
+        observations: [
+          {
+            ejercicio: '2',
+            pagina: 2,
+            paso: 1,
+            categoria: 'ERROR_SUSTENTADO',
+            detalle: 'Observación ajena a la familia 1.',
+          },
+          {
+            ejercicio: '99',
+            pagina: 1,
+            paso: 1,
+            categoria: 'ERROR_SUSTENTADO',
+            detalle: 'Etiqueta contradictoria en misma página y paso.',
+          },
+        ],
+      };
+    }
+    return {
+      model: 'gemini-4-hydrogen',
+      verdicts: [
+        {
+          ejercicioId: 'ex-2',
+          estado: 'CORRECTO',
+          motivo: 'Intenta citar continuación de familia 1.',
+          resultadoLeido: 'x=1',
+          evidencia: { ejercicio: 'Sin identificar', pagina: 1, paso: 1 },
+        },
+      ],
+      observations: [],
+    };
+  });
+
+  const result = await compareBookletResults(
+    { compare },
+    {
+      referenceId: 'ref-isolation',
+      version: 1,
+      maximumScore: 10,
+      completePages: true,
+      referenceEntries: [
+        {
+          ejercicioId: 'ex-1',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x=1' }],
+          criterioResultado: { resultadoEsperado: 'x=1', puntajeMaximo: 5 },
+        },
+        {
+          ejercicioId: 'ex-2',
+          ejercicio: '2',
+          claveEjercicio: '2',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'y=2' }],
+          criterioResultado: { resultadoEsperado: 'y=2', puntajeMaximo: 5 },
+        },
+      ],
+      transcription: [
+        { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=1' },
+        { ejercicio: 'Sin identificar', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=1' },
+        { ejercicio: '2', pagina: 2, paso: 1, lectura: 'LEGIBLE', latex: 'y=0' },
+      ],
+    },
+  );
+
+  expect(result.estimatedScore).toBeNull();
+  expect(result.observations).toEqual([]);
+  expect(result.assessment.items.map((i) => [i.ejercicio, i.estado, i.puntos])).toEqual([
+    ['1', 'CORRECTO', 5],
+    ['2', 'PENDIENTE', null],
+  ]);
+});
+
+it('skips comparator calls and leaves items PENDIENTE when rubric has zero applicable rules for a family', async () => {
+  const compare = vi.fn<BookletComparator['compare']>();
+  const result = await compareBookletResults(
+    { compare },
+    {
+      ...input,
+      requireRubricCoverage: true,
+      rubric: [
+        {
+          nombre: 'Solo Límites',
+          descripcion: 'Regla sin ejercicios vinculados.',
+          alcance: 'SPECIFIC',
+          ejercicios: [],
+        },
+      ],
+    },
+  );
+
+  expect(compare).not.toHaveBeenCalled();
+  expect(result.estimatedScore).toBeNull();
+  expect(result.assessment.items[0]).toMatchObject({
+    estado: 'PENDIENTE',
+    puntos: null,
+  });
+  expect(result.assessment.items[0]?.motivo).toContain('rúbrica');
+});
+
+it('softens the category and retains the original diagnosis when a later answer makes a verdict unsafe', async () => {
+  const anchor = { ejercicio: '3a', pagina: 1, paso: 1 };
+  const result = await compareBookletResults({
+    compare: async () => ({
+      model: 'test',
+      observations: [{ ...anchor, categoria: 'ERROR_SUSTENTADO', detalle: 'Cambiaste el signo.' }],
+      verdicts: [{ ejercicioId: 'exercise-3a', estado: 'INCORRECTO', motivo: 'Signo erróneo.',
+        resultadoLeido: 'x=1', evidencia: anchor }],
+    }),
+  }, { ...input, transcription: [
+    { ...anchor, lectura: 'LEGIBLE', latex: 'x=1', marcaCierre: 'RESPUESTA' },
+    { ...anchor, paso: 2, lectura: 'LEGIBLE', latex: 'x=-1', marcaCierre: 'RESPUESTA' },
+  ] });
+  expect(result.assessment.items[0]).toMatchObject({ estado: 'PENDIENTE', puntos: null });
+  expect(result.observations).toEqual([
+    { ...anchor, categoria: 'PROCEDIMIENTO_POR_REVISAR', detalle: 'Cambiaste el signo.' },
+  ]);
+});
+
+it('flags an unknown subheading once and never assigns it to the missing sibling', async () => {
+  const compare = vi.fn<BookletComparator['compare']>();
+  const result = await compareBookletResults({ compare }, {
+    ...input,
+    transcription: [
+      { ejercicio: 'd', pagina: 2, paso: 1, lectura: 'LEGIBLE', latex: 'y + 1' },
+      { ejercicio: 'd', pagina: 2, paso: 2, lectura: 'LEGIBLE', latex: 'y=2' },
+    ],
+  });
+  expect(compare).not.toHaveBeenCalled();
+  expect(result.assessment.items[0]).toMatchObject({ estado: 'PENDIENTE', puntos: null });
+  expect(result.observations).toMatchObject([
+    { ejercicio: 'd', pagina: 2, paso: 1, categoria: 'PROCEDIMIENTO_POR_REVISAR' },
+  ]);
 });

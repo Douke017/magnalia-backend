@@ -178,10 +178,20 @@ function renderInlineSymbolsInProse(value: string): string {
     );
 }
 
+// Decode only printable Spanish characters. Never turn an escape into TeX syntax.
+function displaySpanishText(source: string): string {
+  return source.replace(/\\\\|\\textquestiondown\b\s?|\\u(00[\da-fA-F]{2})/gu,
+    (raw: string, code?: string) => {
+      if (!code) return raw.startsWith('\\textquestiondown') ? '¿' : raw;
+      const char = String.fromCharCode(parseInt(code, 16));
+      return /^[áéíóúüñ¿¡]$/iu.test(char) ? char : raw;
+    });
+}
+
 // Interpret display escapes without rewriting the stored source or editor offsets.
 // Consume row breaks as a pair. In Spanish \" can also delimit quoted text.
 function displayEscapes(source: string): string {
-  const withSmartQuotes = source.replace(/``([^`'\n]{1,120})''/gu, '“$1”');
+  const withSmartQuotes = displaySpanishText(source).replace(/``([^`'\n]{1,120})''/gu, '“$1”');
   return withSmartQuotes.replace(
     /\\\\|(?<=\p{L}{2})\\"([aeoAEO])(?=\p{L})|(?<!\p{L})\\"([^"\\{}]*)\\"|\\textcircled\s*\{\s*(0|[1-9]|1\d|20)\s*\}|\\(['"~^`])(?:\{([aeiouAEIOUnN]|\\i)\}|([aeiouAEIOUnN]|\\i\b))|\\"/gu,
     (

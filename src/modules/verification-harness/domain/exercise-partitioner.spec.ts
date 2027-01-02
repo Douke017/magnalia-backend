@@ -3,7 +3,10 @@ import type {
   PartitionReferenceEntry,
   TranscribedStep,
 } from './booklet-evaluation.types.js';
-import { partitionBookletByExerciseFamily } from './exercise-partitioner.js';
+import {
+  partitionBookletByExerciseFamily,
+  planBookletFamilyPartitions,
+} from './exercise-partitioner.js';
 
 const FAMILY_REFERENCE: readonly PartitionReferenceEntry[] = [
   {
@@ -167,5 +170,105 @@ describe('partitionBookletByExerciseFamily', () => {
     expect(selectivePartitions[0]?.transcription).toEqual([
       { ejercicio: '3a', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x = 4, y = 1/2' },
     ]);
+  });
+
+  it('never broadcasts leading unidentified steps across families nor absorbs them backward into a later exercise', () => {
+    const twoExercises: readonly PartitionReferenceEntry[] = [
+      FAMILY_REFERENCE[0]!,
+      FAMILY_REFERENCE[4]!,
+    ];
+
+    const loneUnidentified = planBookletFamilyPartitions({
+      referenceEntries: twoExercises,
+      transcription: [
+        {
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 1,
+          lectura: 'LEGIBLE',
+          latex: 'x = 5',
+        },
+      ],
+    });
+    expect(loneUnidentified.unassignedSteps).toHaveLength(1);
+    expect(
+      loneUnidentified.partitions.map((p) => [
+        p.familyKey,
+        p.transcription.length,
+        p.hasLegibleSteps,
+      ]),
+    ).toEqual([
+      ['1', 0, false],
+      ['4', 0, false],
+    ]);
+
+    const leadingBeforeSecond = planBookletFamilyPartitions({
+      referenceEntries: twoExercises,
+      transcription: [
+        {
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 1,
+          lectura: 'LEGIBLE',
+          latex: 'borrador = 0',
+        },
+        {
+          ejercicio: '4',
+          pagina: 1,
+          paso: 1,
+          lectura: 'LEGIBLE',
+          latex: 'h(20) = 7/2',
+        },
+        {
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 2,
+          lectura: 'LEGIBLE',
+          latex: 'Continua en x = 20',
+        },
+      ],
+    });
+    expect(leadingBeforeSecond.unassignedSteps.map((s) => s.latex)).toEqual([
+      'borrador = 0',
+    ]);
+    expect(leadingBeforeSecond.partitions[0]?.transcription).toHaveLength(0);
+    expect(
+      leadingBeforeSecond.partitions[1]?.transcription.map((s) => s.latex),
+    ).toEqual(['h(20) = 7/2', 'Continua en x = 20']);
+  });
+
+  it('never promotes an unmatched specific rubric rule to general and strips external exercise labels', () => {
+    const partitions = partitionBookletByExerciseFamily({
+      referenceEntries: [FAMILY_REFERENCE[0]!, FAMILY_REFERENCE[4]!],
+      transcription: [
+        { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=1' },
+      ],
+      rubric: [
+        {
+          nombre: 'Solo Límites sin destino',
+          descripcion: 'No tiene ejercicios asociados.',
+          alcance: 'SPECIFIC',
+          ejercicios: [],
+        },
+        {
+          nombre: 'Compartido 1 y 99',
+          descripcion: 'Aplica a 1.',
+          alcance: 'SPECIFIC',
+          ejercicios: ['1', '99'],
+        },
+      ],
+    });
+
+    expect(partitions[0]?.rubricCoverage).toBe('COVERED');
+    expect(partitions[0]?.rubric).toEqual([
+      {
+        nombre: 'Compartido 1 y 99',
+        descripcion: 'Aplica a 1.',
+        alcance: 'SPECIFIC',
+        ejercicios: ['1'],
+      },
+    ]);
+    expect(partitions[1]?.rubricCoverage).toBe('UNCOVERED');
+    expect(partitions[1]?.rubric).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { computeCompetencySnapshotHash } from '../application/competency-snapshot.js';
 import { rubricImpactHash } from '../application/rubric-impact.js';
 import { Injectable } from '@nestjs/common';
 import {
@@ -25,13 +26,16 @@ interface ContextHeaderRow {
   docente_materia_id: string;
   materia_codigo: string;
   materia_nombre: string;
-  semestre_id: string;
-  semestre_periodo: string;
   rubrica_objeto_id: string | null;
   rubrica_clave: string | null;
   rubrica_sha256: string | null;
   rubrica_hash: string | null;
   rubrica_confirmada_en: string | null;
+}
+
+interface ActiveTermRow {
+  id: string;
+  periodo: string;
 }
 
 interface SubjectCompetencyRow {
@@ -207,8 +211,6 @@ export class SubjectRubricPostgresRepository
              dm.id AS docente_materia_id,
              m.codigo AS materia_codigo,
              m.nombre AS materia_nombre,
-             s.id AS semestre_id,
-             s.periodo AS semestre_periodo,
              dm.rubrica_objeto_id,
              op.clave_almacenamiento AS rubrica_clave,
              op.sha256 AS rubrica_sha256,
@@ -217,7 +219,6 @@ export class SubjectRubricPostgresRepository
            FROM paralelo p
            INNER JOIN docente_materia dm ON dm.id = p.docente_materia_id
            INNER JOIN materia m ON m.id = dm.materia_id
-           INNER JOIN semestre s ON s.id = p.semestre_id
            LEFT JOIN objeto_privado op
              ON op.id = dm.rubrica_objeto_id AND op.estado = 'CONFIRMADO'
            WHERE p.id = ? AND dm.docente_id = ?
@@ -229,23 +230,32 @@ export class SubjectRubricPostgresRepository
         return null;
       }
 
+      const activeTerm = (await db
+        .prepare(
+          'SELECT id, periodo FROM semestre WHERE vigente = TRUE LIMIT 1',
+        )
+        .get()) as ActiveTermRow | undefined;
+
       const [criteria, competencyElements] = await Promise.all([
         loadCriteriaTx(
           db,
           header.docente_materia_id,
           header.rubrica_objeto_id,
         ),
-        loadSubjectCompetencyElementsTx(
-          db,
-          header.docente_materia_id,
-          header.semestre_id,
-        ),
+        activeTerm
+          ? loadSubjectCompetencyElementsTx(
+              db,
+              header.docente_materia_id,
+              activeTerm.id,
+            )
+          : Promise.resolve([]),
       ]);
       return {
         teacherSubjectId: header.docente_materia_id,
         subjectCode: header.materia_codigo,
         subjectName: header.materia_nombre,
-        termPeriod: header.semestre_periodo,
+        termId: activeTerm?.id ?? null,
+        termPeriod: activeTerm?.periodo ?? null,
         competencyElements,
         rubricObjectId: header.rubrica_objeto_id,
         rubricStorageKey: header.rubrica_clave,
@@ -542,6 +552,34 @@ export class SubjectRubricPostgresRepository
         if (input.expectedImpactHash) {
           const latest = await this.previewImpactBySection(input.teacherId, input.sectionId);
           if (!latest || rubricImpactHash(latest) !== input.expectedImpactHash) {
+            return { kind: 'impact_changed' };
+          }
+        }
+
+        if (input.expectedCompetencySnapshotHash !== undefined) {
+          const latestTerm = (await db
+            .prepare(
+              'SELECT id, periodo FROM semestre WHERE vigente = TRUE LIMIT 1',
+            )
+            .get()) as ActiveTermRow | undefined;
+          const latestTermId = latestTerm?.id ?? null;
+          if (
+            input.expectedTermId !== undefined &&
+            latestTermId !== input.expectedTermId
+          ) {
+            return { kind: 'impact_changed' };
+          }
+          const latestElements = latestTerm
+            ? await loadSubjectCompetencyElementsTx(
+                db,
+                input.teacherSubjectId,
+                latestTerm.id,
+              )
+            : [];
+          if (
+            computeCompetencySnapshotHash(latestTermId, latestElements) !==
+            input.expectedCompetencySnapshotHash
+          ) {
             return { kind: 'impact_changed' };
           }
         }

@@ -65,3 +65,26 @@ it('renders quoted variable names, smart TeX quotes, umlaut accent typos, cancel
     expect(rendered).not.toContain('Fórmula pendiente');
   }
 });
+
+it('renders manuscript layout without printing phantom terms or losing text', () => {
+  const source = '\\begin{array}{l|r}x & y \\\\ \\cline{2-2}\\phantom{-7x^2}z & \\downarrow\\end{array}';
+  const body = JSON.stringify(latexToReportContent(source));
+  expect(body).toContain('↓');
+  expect(body).toContain('horizontal');
+  expect(body).not.toMatch(/phantom|7|pendiente/u);
+  const prose = latexToReportContent("\\text{\\textquestiondown Cu\\'{a}l funci\\u00f3n? } x");
+  expect(JSON.stringify(prose)).toContain('¿Cuál función?');
+});
+
+it('preserves the circled dot in report math', () => {
+  expect(JSON.stringify(latexToReportContent('\\odot \\Rightarrow y'))).toContain('⊙');
+});
+
+it.each([
+  '3-\\ \\boxed{\\frac{7}{2} = \\frac{7}{2}} \\checkmark Existe, cumple',
+  '1-\\ f(-3) = -3a + b \\quad \\checkmark Existe',
+])('preserves a handwritten check mark in %s', (source) => {
+  const content = latexToReportContent(source);
+  expect(JSON.stringify(content)).toContain('✓');
+  expect(JSON.stringify(content)).not.toContain('pendiente de representación');
+});

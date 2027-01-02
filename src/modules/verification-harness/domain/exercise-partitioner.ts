@@ -9,6 +9,16 @@ import type {
   TranscribedStep,
 } from './booklet-evaluation.types.js';
 import { isUnidentifiedExerciseLabel } from './page-continuity-guard.js';
+import {
+  resolveApplicableRubricForFamily,
+  type FamilyRubricCoverageState,
+} from './rubric-applicability.js';
+import {
+  resolveParentKeysForReference,
+  resolveTranscriptionOwnership,
+  type OwnershipReferenceDescriptor,
+  type OwnershipResolvedStep,
+} from './step-ownership.js';
 
 export interface ExerciseFamilyPartition<
   TEntry extends PartitionReferenceEntry = PartitionReferenceEntry,
@@ -19,34 +29,19 @@ export interface ExerciseFamilyPartition<
   readonly referenceEntries: readonly TEntry[];
   readonly scoreableEntries: readonly TEntry[];
   readonly rubric: readonly RubricRuleDescriptor[];
+  readonly coveredLabels: ReadonlySet<string>;
+  readonly rubricCoverage: FamilyRubricCoverageState;
   readonly transcription: readonly TranscribedStep[];
+  readonly ownedSteps: readonly OwnershipResolvedStep[];
   readonly hasLegibleSteps: boolean;
 }
 
-function resolveParentExerciseKeys(
-  entries: readonly PartitionReferenceEntry[],
-): Set<string> {
-  return new Set(
-    entries.flatMap((entry) =>
-      entry.clavePadre === null ? [] : [entry.clavePadre],
-    ),
-  );
-}
-
-function filterApplicableRubric(
-  rubric: readonly RubricRuleDescriptor[] | undefined,
-  familyEntries: readonly PartitionReferenceEntry[],
-): readonly RubricRuleDescriptor[] {
-  if (!rubric || rubric.length === 0) {
-    return [];
-  }
-  const familyLabels = new Set(familyEntries.map((entry) => entry.ejercicio));
-  return rubric.filter(
-    (rule) =>
-      !rule.ejercicios ||
-      rule.ejercicios.length === 0 ||
-      rule.ejercicios.some((label) => familyLabels.has(label)),
-  );
+export interface BookletFamilyPartitionPlan<
+  TEntry extends PartitionReferenceEntry = PartitionReferenceEntry,
+> {
+  readonly partitions: readonly ExerciseFamilyPartition<TEntry>[];
+  readonly resolvedSteps: readonly OwnershipResolvedStep[];
+  readonly unassignedSteps: readonly OwnershipResolvedStep[];
 }
 
 function collectCompetencyElements(
@@ -62,42 +57,56 @@ function collectCompetencyElements(
   return [...unique];
 }
 
-function stripPersistenceFields(step: TranscribedStep): TranscribedStep {
-  const {
-    ejercicio,
-    pagina,
-    paso,
-    latex,
-    lectura,
-    marcaCierre,
-    continuityReviewFor,
-  } = step;
+function toComparatorStep(step: OwnershipResolvedStep): TranscribedStep {
   return {
-    ...(continuityReviewFor ? { continuityReviewFor } : {}),
-    ejercicio,
-    pagina,
-    paso,
-    latex,
-    lectura,
-    ...(marcaCierre !== undefined ? { marcaCierre } : {}),
+    ...(step.ownershipKind === 'FAMILY_SHARED'
+      ? { ownershipKind: step.ownershipKind }
+      : {}),
+    ...(step.continuityReviewFor
+      ? { continuityReviewFor: step.continuityReviewFor }
+      : {}),
+    ejercicio: step.ejercicio,
+    pagina: step.pagina,
+    paso: step.paso,
+    latex: step.latex,
+    lectura: step.lectura,
+    ...(step.marcaCierre !== undefined ? { marcaCierre: step.marcaCierre } : {}),
   };
 }
 
-export function partitionBookletByExerciseFamily<
+function hasAttributableLegibleSteps(
+  steps: readonly OwnershipResolvedStep[],
+): boolean {
+  return steps.some(
+    (step) =>
+      step.lectura === 'LEGIBLE' &&
+      !step.continuityReviewFor &&
+      step.ownershipKind === 'ITEM',
+  );
+}
+
+export function planBookletFamilyPartitions<
   TEntry extends PartitionReferenceEntry,
 >(input: {
   readonly referenceEntries: readonly TEntry[];
   readonly transcription: readonly TranscribedStep[];
   readonly rubric?: readonly RubricRuleDescriptor[];
   readonly targetExerciseId?: string;
-}): readonly ExerciseFamilyPartition<TEntry>[] {
+}): BookletFamilyPartitionPlan<TEntry> {
   const { referenceEntries, transcription, rubric, targetExerciseId } = input;
+  const resolvedSteps = resolveTranscriptionOwnership(
+    transcription,
+    referenceEntries,
+  );
   if (referenceEntries.length === 0) {
-    return [];
+    return {
+      partitions: [],
+      resolvedSteps,
+      unassignedSteps: resolvedSteps,
+    };
   }
 
-  const parentKeys = resolveParentExerciseKeys(referenceEntries);
-  const referenceKeys = referenceEntries.map((entry) => entry.claveEjercicio);
+  const parentKeys = resolveParentKeysForReference(referenceEntries);
   const entryById = new Map(
     referenceEntries.map((entry) => [entry.ejercicioId, entry]),
   );
@@ -107,6 +116,7 @@ export function partitionBookletByExerciseFamily<
     if (!targetEntry) {
       throw new Error('No se encontró el ejercicio de la lectura editada.');
     }
+    const familyKey = targetEntry.clavePadre ?? targetEntry.claveEjercicio;
     const parentEntry = targetEntry.clavePadre
       ? referenceEntries.find(
           (entry) => entry.claveEjercicio === targetEntry.clavePadre,
@@ -118,124 +128,63 @@ export function partitionBookletByExerciseFamily<
         : []),
       targetEntry,
     ];
-    let currentResolvedId: string | null = null;
-    const scopedSteps: TranscribedStep[] = [];
-    for (const step of transcription) {
-      if (step.continuityReviewFor) {
-        currentResolvedId = null;
-        if (step.continuityReviewFor === targetEntry.claveEjercicio) {
-          scopedSteps.push(stripPersistenceFields(step));
-        }
-        continue;
-      }
-      let resolvedId: string | null = null;
-      if (step.ejercicioId !== undefined) {
-        resolvedId = step.ejercicioId;
-      } else if (isUnidentifiedExerciseLabel(step.ejercicio)) {
-        resolvedId = currentResolvedId;
-      } else {
-        const matchedKey = exerciseKeyInReference(step.ejercicio, referenceKeys);
-        resolvedId =
-          referenceEntries.find((entry) => entry.claveEjercicio === matchedKey)
-            ?.ejercicioId ?? null;
-      }
-      currentResolvedId = resolvedId;
-      if (resolvedId === targetExerciseId) {
-        scopedSteps.push(stripPersistenceFields(step));
-      }
-    }
+    const scopedOwnedSteps = resolvedSteps.filter(
+      (step) =>
+        (step.ownershipKind === 'ITEM' &&
+          step.resolvedExerciseId === targetExerciseId) ||
+        (step.ownershipKind === 'FAMILY_SHARED' &&
+          step.resolvedFamilyKey === familyKey) ||
+        step.continuityReviewFor === targetEntry.claveEjercicio,
+    );
+    const resolvedRubric = resolveApplicableRubricForFamily(
+      rubric,
+      [targetEntry],
+    );
 
-    return [
-      {
-        familyKey: targetEntry.clavePadre ?? targetEntry.claveEjercicio,
-        ...(parentEntry?.enunciado ? { parentPrompt: parentEntry.enunciado } : {}),
-        competencyElements: collectCompetencyElements(scopedEntries),
-        referenceEntries: scopedEntries,
-        scoreableEntries: [targetEntry],
-        rubric: filterApplicableRubric(rubric, scopedEntries),
-        transcription: scopedSteps,
-        hasLegibleSteps: scopedSteps.some((step) => step.lectura === 'LEGIBLE'),
-      },
-    ];
+    const partition: ExerciseFamilyPartition<TEntry> = {
+      familyKey,
+      ...(parentEntry?.enunciado ? { parentPrompt: parentEntry.enunciado } : {}),
+      competencyElements: collectCompetencyElements(scopedEntries),
+      referenceEntries: scopedEntries,
+      scoreableEntries: [targetEntry],
+      rubric: resolvedRubric.rules,
+      coveredLabels: resolvedRubric.coveredLabels,
+      rubricCoverage: resolvedRubric.state,
+      transcription: scopedOwnedSteps.map(toComparatorStep),
+      ownedSteps: scopedOwnedSteps,
+      hasLegibleSteps: hasAttributableLegibleSteps(scopedOwnedSteps),
+    };
+
+    return {
+      partitions: [partition],
+      resolvedSteps: scopedOwnedSteps,
+      unassignedSteps: resolvedSteps.filter(
+        (step) =>
+          step.ownershipKind === 'UNASSIGNED_REVIEW' &&
+          !step.continuityReviewFor,
+      ),
+    };
   }
 
   const entriesByFamily = new Map<string, TEntry[]>();
-  const familyByReferenceKey = new Map<string, string>();
   for (const entry of referenceEntries) {
     const familyKey = entry.clavePadre ?? entry.claveEjercicio;
     const bucket = entriesByFamily.get(familyKey) ?? [];
     bucket.push(entry);
     entriesByFamily.set(familyKey, bucket);
-    familyByReferenceKey.set(entry.claveEjercicio, familyKey);
-    familyByReferenceKey.set(familyKey, familyKey);
   }
 
-  const stepsByFamily = new Map<string, TranscribedStep[]>();
+  const stepsByFamily = new Map<string, OwnershipResolvedStep[]>();
   for (const familyKey of entriesByFamily.keys()) {
     stepsByFamily.set(familyKey, []);
   }
 
-  let activeFamilyKey: string | null = null;
-  let leadingUnidentified: TranscribedStep[] = [];
-
-  for (const step of transcription) {
-    if (step.continuityReviewFor) {
-      activeFamilyKey = null;
-      const targetFamily = familyByReferenceKey.get(step.continuityReviewFor);
-      if (targetFamily) {
-        stepsByFamily.get(targetFamily)?.push(step);
-      }
-      continue;
-    }
-
-    if (step.ejercicioId) {
-      const persistedEntry = entryById.get(step.ejercicioId);
-      const persistedFamily = persistedEntry
-        ? (persistedEntry.clavePadre ?? persistedEntry.claveEjercicio)
-        : null;
-      activeFamilyKey = persistedFamily;
-      if (persistedFamily) {
-        if (leadingUnidentified.length > 0) {
-          stepsByFamily.get(persistedFamily)?.push(...leadingUnidentified);
-          leadingUnidentified = [];
-        }
-        stepsByFamily.get(persistedFamily)?.push(step);
-      }
-      continue;
-    }
-
-    if (isUnidentifiedExerciseLabel(step.ejercicio)) {
-      if (activeFamilyKey !== null) {
-        stepsByFamily.get(activeFamilyKey)?.push(step);
-      } else {
-        leadingUnidentified.push(step);
-      }
-      continue;
-    }
-
-    const identity = exerciseIdentity(step.ejercicio);
-    const matchedReferenceKey = !identity.ambiguous
-      ? exerciseKeyInReference(step.ejercicio, referenceKeys)
-      : undefined;
-    const resolvedFamily =
-      (matchedReferenceKey && familyByReferenceKey.get(matchedReferenceKey)) ??
-      (identity.parentKey && familyByReferenceKey.get(identity.parentKey)) ??
-      familyByReferenceKey.get(identity.key) ??
-      null;
-
-    activeFamilyKey = resolvedFamily;
-    if (resolvedFamily !== null) {
-      if (leadingUnidentified.length > 0) {
-        stepsByFamily.get(resolvedFamily)?.push(...leadingUnidentified);
-        leadingUnidentified = [];
-      }
-      stepsByFamily.get(resolvedFamily)?.push(step);
-    }
-  }
-
-  if (leadingUnidentified.length > 0) {
-    for (const bucket of stepsByFamily.values()) {
-      bucket.push(...leadingUnidentified);
+  const unassignedSteps: OwnershipResolvedStep[] = [];
+  for (const step of resolvedSteps) {
+    if (step.resolvedFamilyKey && stepsByFamily.has(step.resolvedFamilyKey)) {
+      stepsByFamily.get(step.resolvedFamilyKey)!.push(step);
+    } else {
+      unassignedSteps.push(step);
     }
   }
 
@@ -252,20 +201,70 @@ export function partitionBookletByExerciseFamily<
         entry.claveEjercicio === familyKey &&
         parentKeys.has(entry.claveEjercicio),
     );
-    const familySteps = stepsByFamily.get(familyKey) ?? [];
+    const familyOwnedSteps = stepsByFamily.get(familyKey) ?? [];
+    const resolvedRubric = resolveApplicableRubricForFamily(
+      rubric,
+      scoreableEntries,
+    );
+
     partitions.push({
       familyKey,
       ...(parentEntry?.enunciado ? { parentPrompt: parentEntry.enunciado } : {}),
       competencyElements: collectCompetencyElements(familyEntries),
       referenceEntries: familyEntries,
       scoreableEntries,
-      rubric: filterApplicableRubric(rubric, familyEntries),
-      transcription: familySteps,
-      hasLegibleSteps: familySteps.some((step) => step.lectura === 'LEGIBLE'),
+      rubric: resolvedRubric.rules,
+      coveredLabels: resolvedRubric.coveredLabels,
+      rubricCoverage: resolvedRubric.state,
+      transcription: familyOwnedSteps.map(toComparatorStep),
+      ownedSteps: familyOwnedSteps,
+      hasLegibleSteps: hasAttributableLegibleSteps(familyOwnedSteps),
     });
   }
 
-  return partitions;
+  return {
+    partitions,
+    resolvedSteps,
+    unassignedSteps,
+  };
+}
+
+// Limit the model and its validation to covered items. Keep the full plan
+// for the grade, so every uncovered item remains visible with a pending reason.
+export function coveredPartition<TEntry extends PartitionReferenceEntry>(
+  partition: ExerciseFamilyPartition<TEntry>,
+): ExerciseFamilyPartition<TEntry> {
+  const excluded = new Set(partition.scoreableEntries
+    .filter(entry => !partition.coveredLabels.has(entry.ejercicio))
+    .map(entry => entry.ejercicioId));
+  if (!excluded.size) return partition;
+
+  const allowed = (entry: TEntry) => !excluded.has(entry.ejercicioId);
+  const referenceEntries = partition.referenceEntries.filter(allowed);
+  const scoreableEntries = partition.scoreableEntries.filter(allowed);
+  const ownedSteps = partition.ownedSteps.filter(step => step.continuityReviewFor
+    ? scoreableEntries.some(entry => entry.claveEjercicio === step.continuityReviewFor)
+    : !step.resolvedExerciseId || !excluded.has(step.resolvedExerciseId));
+  return {
+    ...partition,
+    referenceEntries,
+    scoreableEntries,
+    competencyElements: collectCompetencyElements(referenceEntries),
+    ownedSteps,
+    transcription: ownedSteps.map(toComparatorStep),
+    hasLegibleSteps: hasAttributableLegibleSteps(ownedSteps),
+  };
+}
+
+export function partitionBookletByExerciseFamily<
+  TEntry extends PartitionReferenceEntry,
+>(input: {
+  readonly referenceEntries: readonly TEntry[];
+  readonly transcription: readonly TranscribedStep[];
+  readonly rubric?: readonly RubricRuleDescriptor[];
+  readonly targetExerciseId?: string;
+}): readonly ExerciseFamilyPartition<TEntry>[] {
+  return planBookletFamilyPartitions(input).partitions;
 }
 
 export interface StepLocationSource {
@@ -298,54 +297,80 @@ export function createReportStepRoutingIndex(input: {
   >[];
   readonly transcription: readonly TranscribedStep[];
 }): ReportStepRoutingIndex {
-  const referenceKeys = [
-    ...new Set(
-      [
-        ...input.referenceLabels,
-        ...input.assessmentItems.map((item) => item.ejercicio),
-      ].map((label) => exerciseIdentity(label).key),
-    ),
-  ];
+  const referenceDescriptors: OwnershipReferenceDescriptor[] = [];
+  const seenKeys = new Set<string>();
+  const keyById = new Map<string, string>();
 
+  for (const item of input.assessmentItems) {
+    const identity = exerciseIdentity(item.ejercicio);
+    keyById.set(item.ejercicioId, identity.key);
+    if (!seenKeys.has(identity.key)) {
+      seenKeys.add(identity.key);
+      referenceDescriptors.push({
+        ejercicioId: item.ejercicioId,
+        claveEjercicio: identity.key,
+        clavePadre: identity.parentKey,
+      });
+    }
+  }
+  for (const label of input.referenceLabels) {
+    const identity = exerciseIdentity(label);
+    if (!seenKeys.has(identity.key)) {
+      seenKeys.add(identity.key);
+      referenceDescriptors.push({
+        ejercicioId: `ref:${identity.key}`,
+        claveEjercicio: identity.key,
+        clavePadre: identity.parentKey,
+      });
+    }
+    keyById.set(`ref:${identity.key}`, identity.key);
+  }
+
+  const referenceKeys = referenceDescriptors.map((item) => item.claveEjercicio);
   const anchorKey = ({ pagina, paso }: StepLocationSource) =>
     `${pagina}:${paso}`;
   const locationKey = (label: string, source: StepLocationSource) =>
     JSON.stringify([label, source.pagina, source.paso]);
 
-  const itemKeysById = new Map(
-    input.assessmentItems.map((item) => [
-      item.ejercicioId,
-      exerciseIdentity(item.ejercicio).key,
-    ]),
-  );
-  const linkedByLocation = new Map<string, string>();
-  const continuityByLocation = new Map<string, string>();
+  const hasConfirmedAssessmentOrLinks =
+    input.assessmentItems.length > 0 ||
+    input.transcription.some((step) => step.ejercicioId !== undefined);
 
-  for (const step of input.transcription) {
-    const resolvedKey =
-      step.ejercicioId !== null && step.ejercicioId !== undefined
-        ? itemKeysById.get(step.ejercicioId)
-        : undefined;
+  const resolvedSteps = resolveTranscriptionOwnership(
+    input.transcription,
+    hasConfirmedAssessmentOrLinks ? referenceDescriptors : [],
+  );
+
+  const resolvedKeyByLocation = new Map<string, string>();
+  const continuityByLocation = new Map<string, string>();
+  const unassignedLocations = new Set<string>();
+
+  for (const step of resolvedSteps) {
     const loc = locationKey(step.ejercicio, step);
-    if (resolvedKey) {
-      linkedByLocation.set(loc, resolvedKey);
-    }
     if (step.continuityReviewFor) {
       continuityByLocation.set(loc, step.continuityReviewFor);
+      unassignedLocations.add(loc);
+      continue;
+    }
+    if (step.pasoId && step.ejercicioId === null && step.ownershipKind !== 'FAMILY_SHARED') {
+      unassignedLocations.add(loc);
+      continue;
+    }
+    if (step.ownershipKind === 'ITEM' && step.resolvedExerciseId) {
+      const key = keyById.get(step.resolvedExerciseId);
+      if (key) {
+        resolvedKeyByLocation.set(loc, key);
+      }
+    } else if (
+      step.ownershipKind === 'FAMILY_SHARED' &&
+      step.resolvedFamilyKey
+    ) {
+      resolvedKeyByLocation.set(loc, step.resolvedFamilyKey);
     }
   }
 
-  const unassignedLocations = new Set(
-    input.transcription
-      .filter(
-        (step) =>
-          Boolean(step.continuityReviewFor) ||
-          (Boolean(step.pasoId) && step.ejercicioId === null),
-      )
-      .map((step) => locationKey(step.ejercicio, step)),
-  );
-
-  const continuationAnchors = new Map<string, string | null>();
+  // Fallback only for standalone unpersisted report fixtures where an assessment item explicitly anchored an unlabelled step.
+  const evidenceLinkedByAnchor = new Map<string, string | null>();
   for (const item of input.assessmentItems) {
     const evidence = item.evidencia;
     if (
@@ -354,7 +379,7 @@ export function createReportStepRoutingIndex(input: {
     ) {
       continue;
     }
-    const matches = input.transcription.filter(
+    const matches = resolvedSteps.filter(
       (step) =>
         anchorKey(step) === anchorKey(evidence) &&
         isUnidentifiedExerciseLabel(step.ejercicio),
@@ -364,76 +389,34 @@ export function createReportStepRoutingIndex(input: {
     }
     const key = exerciseKeyInReference(item.ejercicio, referenceKeys);
     const pos = anchorKey(evidence);
-    const previous = continuationAnchors.get(pos);
-    continuationAnchors.set(
+    const previous = evidenceLinkedByAnchor.get(pos);
+    evidenceLinkedByAnchor.set(
       pos,
       previous === undefined || previous === key ? key : null,
     );
   }
 
-  const orderedTranscription = [...input.transcription].sort(
-    (left, right) => left.pagina - right.pagina,
-  );
-  const continuationsByAnchor = new Map<string, string>();
-  let unlabelledRun: TranscribedStep[] = [];
-  const flushUnlabelledRun = () => {
-    const linkedKeys = new Set(
-      unlabelledRun.flatMap((step) => {
-        const key = continuationAnchors.get(anchorKey(step));
-        return key === undefined ? [] : [key];
-      }),
-    );
-    const soleKey = linkedKeys.values().next().value;
-    if (linkedKeys.size === 1 && soleKey) {
-      for (const step of unlabelledRun) {
-        continuationsByAnchor.set(anchorKey(step), soleKey);
-      }
-    }
-    unlabelledRun = [];
-  };
-
-  for (const step of orderedTranscription) {
-    const previous = unlabelledRun.at(-1);
-    if (
-      previous &&
-      (step.pagina !== previous.pagina ||
-        step.paso !== previous.paso + 1 ||
-        previous.marcaCierre === 'LIMITE_VISIBLE')
-    ) {
-      flushUnlabelledRun();
-    }
-    if (
-      isUnidentifiedExerciseLabel(step.ejercicio) &&
-      !unassignedLocations.has(locationKey(step.ejercicio, step))
-    ) {
-      unlabelledRun.push(step);
-    } else {
-      flushUnlabelledRun();
-    }
-  }
-  flushUnlabelledRun();
-
   return {
     referenceKeys,
-    orderedTranscription,
+    orderedTranscription: resolvedSteps,
     locationKey,
     resolveTarget(
       rawLabel: string,
       source?: StepLocationSource,
     ): ResolvedReportCardTarget {
       const loc = source ? locationKey(rawLabel, source) : undefined;
-      const labelKey =
-        (loc ? linkedByLocation.get(loc) : undefined) ??
-        exerciseKeyInReference(rawLabel, referenceKeys);
       const needsReview = Boolean(loc && unassignedLocations.has(loc));
       const boundary = loc ? continuityByLocation.get(loc) : undefined;
+      const ownershipKey = loc ? resolvedKeyByLocation.get(loc) : undefined;
+      const labelKey =
+        ownershipKey ?? exerciseKeyInReference(rawLabel, referenceKeys);
       const cardKey =
         source && boundary
           ? JSON.stringify(['continuity', source.pagina, boundary])
           : needsReview && source
             ? JSON.stringify(['review', source.pagina, rawLabel])
             : (source && labelKey === 'sin identificar'
-                ? continuationsByAnchor.get(anchorKey(source))
+                ? evidenceLinkedByAnchor.get(anchorKey(source))
                 : null) ?? labelKey;
       const displayKeyOrLabel = referenceKeys.includes(cardKey)
         ? cardKey

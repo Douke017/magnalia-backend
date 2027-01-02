@@ -133,6 +133,8 @@ export type PrepareConfirmReferenceResult =
       readonly subjectName?: string;
       readonly competencyElement?: string;
       readonly statementLatex?: string;
+      readonly currentSolutionStorageKey?: string | null;
+      readonly currentSolutionSha256?: string | null;
     }
   | { readonly kind: 'replay' }
   | { readonly kind: 'stale'; readonly versionId: string }
@@ -194,6 +196,7 @@ export interface ExamsRepositoryPort {
     readonly baseVersionId: string;
     readonly newVersionId: string;
     readonly solutionObjectId: string;
+    readonly normalizedStatementLatex?: string;
     readonly key: string;
     readonly fingerprint: string;
     readonly criterion?: ResultCriterion | null;

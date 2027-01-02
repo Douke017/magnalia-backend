@@ -205,4 +205,107 @@ describe('GeminiBookletEvaluatorAdapter', () => {
       ),
     ).toThrow(InvalidBookletResultError);
   });
+
+  it('logs non-PII token and implicit cache telemetry and aborts immediately when signal is aborted', async () => {
+    const infoSpy = vi.spyOn(
+      (await import('../../../common/logging/safe-logger.js')).SafeLogger,
+      'info',
+    );
+    const adapter = new GeminiBookletEvaluatorAdapter({
+      geminiComparatorModel: 'gemini-3.1-pro-preview',
+      geminiComparatorThinkingLevel: 'medium',
+      geminiApiKey: 'test-key',
+    } as ConstructorParameters<typeof GeminiBookletEvaluatorAdapter>[0]);
+
+    const createMock = vi.fn().mockResolvedValue({
+      status: 'completed',
+      model: 'gemini-3.1-pro-preview',
+      output_text: JSON.stringify({ veredictos: [], observaciones: [] }),
+      usage: {
+        total_input_tokens: 1840,
+        total_cached_tokens: 1210,
+        total_output_tokens: 145,
+        total_thought_tokens: 320,
+        total_tokens: 2305,
+      },
+    });
+    Object.assign(adapter, {
+      client: { interactions: { create: createMock } },
+    });
+
+    await adapter.compare({
+      referenceEntries: [
+        {
+          ejercicioId: 'ex1',
+          ejercicio: '1',
+          claveEjercicio: '1',
+          clavePadre: null,
+          pasos: [{ numero: 1, latex: 'x=4' }],
+          criterioResultado: { resultadoEsperado: 'x=4', puntajeMaximo: 5 },
+        },
+      ],
+      transcription: [
+        { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=4' },
+      ],
+      completePages: true,
+    });
+
+    expect(infoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'worker.comparison',
+        event: 'evaluator_provider_completed',
+        inputTokens: 1840,
+        cachedTokens: 1210,
+        outputTokens: 145,
+        thoughtTokens: 320,
+        totalTokens: 2305,
+      }),
+    );
+
+    const abortedController = new AbortController();
+    abortedController.abort();
+    await expect(
+      adapter.compare({
+        referenceEntries: [
+          {
+            ejercicioId: 'ex1',
+            ejercicio: '1',
+            claveEjercicio: '1',
+            clavePadre: null,
+            pasos: [{ numero: 1, latex: 'x=4' }],
+            criterioResultado: { resultadoEsperado: 'x=4', puntajeMaximo: 5 },
+          },
+        ],
+        transcription: [
+          { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=4' },
+        ],
+        completePages: true,
+        signal: abortedController.signal,
+      }),
+    ).rejects.toThrow();
+    expect(createMock).toHaveBeenCalledTimes(1);
+    infoSpy.mockRestore();
+  });
+});
+
+it('labels shared context explicitly even when only one child is being revalidated', () => {
+  const request = GeminiBookletEvaluatorAdapter.requestFor({
+    completePages: true,
+    referenceEntries: [{
+      ejercicioId: 'id-1a', ejercicio: '1a', claveEjercicio: '1a', clavePadre: '1',
+      pasos: [{ numero: 1, latex: 'x=4' }],
+      criterioResultado: { resultadoEsperado: 'x=4', puntajeMaximo: 5 },
+    }],
+    transcription: [
+      { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=4', ownershipKind: 'FAMILY_SHARED' },
+      { ejercicio: '1a', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=8' },
+    ],
+  }, 'local');
+  const payload: unknown = JSON.parse(request!.input[0].text.split('\n')[1]!);
+  expect(payload).toMatchObject({
+    transcripcionEstudiante: [
+      { ejercicio: '1', vinculo: 'CONTEXTO_COMPARTIDO' }, { ejercicio: '1a' },
+    ],
+  });
+  expect(request!.system_instruction).toContain('CONTEXTO_COMPARTIDO');
 });

@@ -18,11 +18,11 @@ async function invalidateAssessment(
 ): Promise<void> {
   const archived = await db.prepare(
     `INSERT INTO historial_valoracion_ejercicio (
-       cuadernillo_id, ejercicio_id, referencia_version, estado_evaluacion,
+       cuadernillo_id, ejercicio_id, referencia_version, rubrica_objeto_id, estado_evaluacion,
        resultado_leido_latex, evidencia_pagina, evidencia_paso, evidencia_ejercicio,
        puntaje_propuesto, fundamento, accion_docente, puntaje_final, motivo_docente, decidido_en
      )
-     SELECT v.cuadernillo_id, v.ejercicio_id, c.referencia_version_comparada, v.estado_evaluacion,
+     SELECT v.cuadernillo_id, v.ejercicio_id, c.referencia_version_comparada, v.rubrica_objeto_id, v.estado_evaluacion,
             v.resultado_leido_latex, v.evidencia_pagina, v.evidencia_paso, v.evidencia_ejercicio,
             v.puntaje_propuesto, v.fundamento, v.accion_docente, v.puntaje_final, v.motivo_docente, v.decidido_en
      FROM valoracion_ejercicio v JOIN cuadernillo c ON c.id = v.cuadernillo_id
@@ -34,6 +34,7 @@ async function invalidateAssessment(
   const pending = await db.prepare(
     `UPDATE valoracion_ejercicio
      SET estado_evaluacion = 'PENDIENTE', puntaje_propuesto = NULL,
+         rubrica_objeto_id = NULL,
          resultado_leido_latex = NULL, evidencia_pagina = NULL,
          evidencia_paso = NULL, evidencia_ejercicio = NULL,
          fundamento = 'Lectura corregida pendiente de comparación.',

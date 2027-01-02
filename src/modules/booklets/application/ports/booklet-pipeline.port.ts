@@ -45,7 +45,14 @@ export interface SelectiveRevalidationTarget {
   readonly pageOrder: number;
 }
 
-export interface BookletPipelineRepository {
+export interface BookletReportReader {
+  getReportInput(bookletId: string): Promise<{
+    referenceEntries: readonly ReferenceEntry[];
+    report: GenerateReportPdfInput;
+  }>;
+}
+
+export interface BookletPipelineRepository extends BookletReportReader {
   pendingPages(bookletId: string): Promise<number[]>;
   reservePageTranscriptionObject?(
     reservation: PageTranscriptionArtifactReservation,

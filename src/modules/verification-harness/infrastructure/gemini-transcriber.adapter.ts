@@ -1,3 +1,6 @@
+import { radicalCrop } from './radical-crop.js';
+import { reviewRadicalReadings } from '../application/review-radical-readings.js';
+import { validatePage } from '../application/pipeline-validation.js';
 import { loadInstruction } from './load-instruction.js';
 import { ModelProviderError } from '../../../common/processing-failure.js';
 import { GoogleGenAI } from '@google/genai';
@@ -68,7 +71,14 @@ function pageRegions(steps: readonly unknown[]): (StepRegion | undefined)[] {
   return regions.map((item) => item && counts.get(item.key) === 1 ? item.region : undefined);
 }
 
+// Do not confuse the adjective in "la función es continua" with a page-turn cue.
+function endsWithContinuation(latex: string | null): boolean {
+  return latex !== null &&
+    /(?:^|\\text\{\s*)(?:continúa|sigue)(?:\s+en\s+(?:la\s+)?(?:otra|siguiente)\s+hoja)?\s*\}?\s*(?:→|\\rightarrow|\\to)?\s*$/iu.test(latex);
+}
+
 const INSTRUCTION = loadInstruction('transcripcion');
+const RADICAL_INSTRUCTION = loadInstruction('relectura-radicales');
 
 @Injectable()
 export class GeminiTranscriberAdapter implements BookletTranscriber {
@@ -83,10 +93,29 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
     this.apiKey = config.geminiApiKey;
   }
 
-  async transcribe({
+  async transcribe(input: Parameters<BookletTranscriber['transcribe']>[0]) {
+    const first = validatePage(await this.readPage(input, INSTRUCTION));
+    const steps = await reviewRadicalReadings(first.steps, async (targets, view) => {
+      const regions = targets.flatMap(step => step.region ? [step.region] : []);
+      const crop = await radicalCrop(input.bytes, regions, view).catch(() => undefined);
+      if (!crop) return undefined;
+      try {
+        const result = await this.readPage({ bytes: crop.bytes, mimeType: 'image/png' },
+          RADICAL_INSTRUCTION);
+        return validatePage(result).steps.map(step => step.region
+          ? { ...step, region: crop.toPage(step.region) } : step);
+      } catch (error) {
+        if (error instanceof ModelProviderError || error instanceof InvalidBookletResultError) return undefined;
+        throw error;
+      }
+    });
+    return { model: first.model, steps };
+  }
+
+  private async readPage({
     bytes,
     mimeType,
-  }: Parameters<BookletTranscriber['transcribe']>[0]) {
+  }: Parameters<BookletTranscriber['transcribe']>[0], instruction: string) {
     if (!this.apiKey)
       throw new ModelProviderError();
     this.client ??= new GoogleGenAI({
@@ -106,7 +135,7 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
               ...(this.thinkingLevel
                 ? { generation_config: { thinking_level: this.thinkingLevel } }
                 : {}),
-              system_instruction: INSTRUCTION,
+              system_instruction: instruction,
               input: [
                 {
                   type: 'image',
@@ -139,8 +168,9 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
       } | null;
       if (!Array.isArray(data?.pasos))
         throw new InvalidBookletResultError();
-      const regions = pageRegions(data.pasos);
-      const sanitizedSteps = data.pasos.map((raw, index): unknown => {
+      const steps = data.pasos;
+      const regions = pageRegions(steps);
+      const sanitizedSteps = steps.map((raw, index): unknown => {
         if (raw === null || typeof raw !== 'object') return raw;
         const step = raw as Record<string, unknown>;
         const reading = step['lectura'];
@@ -149,13 +179,15 @@ export class GeminiTranscriberAdapter implements BookletTranscriber {
         const ending = STEP_CLOSING_MARKS.find(mark => mark === rawEnding);
         const region = regions[index];
         const uncertain = reading === 'DUDOSA' || (reading === 'LEGIBLE' && !rawLatex);
+        const discardBoundary = ending === 'LIMITE_VISIBLE' &&
+          (uncertain || (index === steps.length - 1 && endsWithContinuation(rawLatex)));
         return {
           ejercicio: typeof step['ejercicio'] === 'string' && step['ejercicio'].trim()
             ? step['ejercicio'].trim()
             : 'Sin identificar',
           latex: uncertain ? null : rawLatex,
           lectura: uncertain ? 'DUDOSA' : reading,
-          ...(ending && !(uncertain && ending === 'LIMITE_VISIBLE') ? { marcaCierre: ending } : {}),
+          ...(ending && !discardBoundary ? { marcaCierre: ending } : {}),
           ...(region ? { region } : {}),
         };
       });

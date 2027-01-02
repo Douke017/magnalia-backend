@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { ModelProviderError } from '../../../common/processing-failure.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../../config/app.config.js';
@@ -171,4 +172,67 @@ describe('GeminiTranscriberAdapter', () => {
       store: false,
     });
   });
+});
+
+it('keeps an explicit continuation open without suppressing a real boundary', async () => {
+  const row = { ejercicio: '4', lectura: 'LEGIBLE', marcaCierre: 'LIMITE_VISIBLE' };
+  create.mockResolvedValueOnce({ status: 'completed', output_text: JSON.stringify({ pasos: [
+    { ...row, latex: '\\text{La función es continua}' },
+    { ...row, latex: 'z=3\\quad\\text{Continúa}\\rightarrow' },
+  ] }) });
+  const reader = new GeminiTranscriberAdapter({
+    geminiApiKey: 'test-only', geminiTranscriptionModel: 'local',
+  } as AppConfig);
+  const result = await reader.transcribe({ bytes: Buffer.from('fixture'), mimeType: 'image/png' });
+  expect(result.steps).toEqual([
+    expect.objectContaining({ marcaCierre: 'LIMITE_VISIBLE' }),
+    expect.not.objectContaining({ marcaCierre: 'LIMITE_VISIBLE' }),
+  ]);
+});
+
+it('independently checks repeated powered radicals without sending the initial transcription or the reference', async () => {
+  create.mockClear();
+  const page = (power: string) => ({
+    status: 'completed',
+    output_text: JSON.stringify({ pasos: (power ? [100, 220] : [111, 556]).map((y, index) => ({
+      ejercicio: 'a', lectura: 'LEGIBLE', box2d: [y,50,y+(power ? 90 : 333),920],
+      latex: (index ? '=' : '') + '\\sqrt{1+x' + power + '}-\\sqrt{1-x' + power + '}',
+    })) }),
+  });
+  create.mockResolvedValueOnce(page('^2')).mockResolvedValueOnce(page('')).mockResolvedValueOnce(page(''));
+  const reader = new GeminiTranscriberAdapter({
+    geminiApiKey: 'local', geminiTranscriptionModel: 'local',
+  } as AppConfig);
+  const bytes = await sharp({create: {width: 600, height: 1000, channels: 3, background: 'white'}}).jpeg().toBuffer();
+  const result = await reader.transcribe({bytes, mimeType:'image/jpeg'});
+  expect(create).toHaveBeenCalledTimes(3);
+  for (const [index, width] of [[1,1800],[2,1450]] as const) {
+    const input = create.mock.calls[index]![0].input;
+    expect(input).toHaveLength(1);
+    expect(input[0].mime_type).toBe('image/png');
+    const metadata = await sharp(Buffer.from(input[0].data, 'base64')).metadata();
+    expect(metadata.width).toBe(width);
+    expect(metadata.height).toBeCloseTo(Math.round(width * 270 / 600), 0);
+  }
+  expect(result.steps).toMatchObject([{region:{y:100,alto:90}},{region:{y:220,alto:90}}]);
+  expect(create.mock.calls[1]![0].store).toBe(false);
+  expect(JSON.stringify(result.steps)).not.toContain('^2');
+  expect(JSON.stringify(result.steps)).toContain('sqrt');
+});
+
+it('isolates a failed radical check and never closes the page on doubtful ink', async () => {
+  create.mockClear();
+  create.mockResolvedValueOnce({
+    status:'completed',
+    output_text:JSON.stringify({pasos:[
+      {ejercicio:'a', latex:'z=1', lectura:'LEGIBLE',box2d:[10,50,120,800]},
+      {ejercicio:'a', latex:'\\sqrt{x^2}',lectura:'LEGIBLE',marcaCierre:'LIMITE_VISIBLE',box2d:[820,50,990,820]},
+    ]}),
+  }).mockRejectedValueOnce(new Error('rate limit'));
+  const reader = new GeminiTranscriberAdapter({geminiApiKey:'local',geminiTranscriptionModel:'local'} as AppConfig);
+  const bytes = await sharp({create: {width: 600, height: 1000, channels: 3, background: 'white'}}).png().toBuffer();
+  const result = await reader.transcribe({bytes, mimeType:'image/png'});
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(result.steps).toMatchObject([{latex:'z=1',lectura:'LEGIBLE'}, {latex:null,lectura:'DUDOSA',region:{y:820}}]);
+  expect(result.steps).toEqual([expect.anything(), expect.not.objectContaining({marcaCierre:'LIMITE_VISIBLE'})]);
 });

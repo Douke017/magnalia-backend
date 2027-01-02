@@ -347,7 +347,8 @@ function mapDetailDto(detail: BookletDetail): Phase1BookletDetailDto {
     })),
     transcripcion: detail.transcripcion.map((step) => ({
       pasoId: step.pasoId,
-      ejercicioId: step.ejercicioId,
+      // A shared heading has a label but no scoreable exercise. Reserve explicit null for review.
+      ...(step.ownershipKind === 'FAMILY_SHARED' && !step.ejercicioId ? {} : { ejercicioId: step.ejercicioId }),
       corregido: step.corregido,
       ...(step.latexOriginal !== undefined ? { latexOriginal: step.latexOriginal } : {}),
       ...(step.region !== undefined ? { region: step.region } : {}),

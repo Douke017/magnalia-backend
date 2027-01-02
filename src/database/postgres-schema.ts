@@ -1773,3 +1773,35 @@ CREATE TABLE historial_valoracion_ejercicio (
     REFERENCES valoracion_ejercicio (cuadernillo_id, ejercicio_id) ON DELETE CASCADE
 );
 `;
+
+export const POSTGRES_UPGRADE_008_TO_009 = `
+ALTER TABLE cuadernillo
+  ADD COLUMN rubrica_objeto_comparada_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT;
+ALTER TABLE valoracion_ejercicio
+  ADD COLUMN rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT;
+ALTER TABLE historial_valoracion_ejercicio
+  ADD COLUMN rubrica_objeto_id UUID NULL REFERENCES objeto_privado(id) ON DELETE RESTRICT;
+
+CREATE INDEX idx_cuadernillo_rubrica_comparada_obj
+  ON cuadernillo (rubrica_objeto_comparada_id);
+CREATE INDEX idx_valoracion_rubrica_obj
+  ON valoracion_ejercicio (rubrica_objeto_id);
+CREATE INDEX idx_historial_valoracion_rubrica_obj
+  ON historial_valoracion_ejercicio (rubrica_objeto_id);
+
+CREATE TRIGGER trg_obj_cuadernillo_rubrica_comparada
+  BEFORE INSERT OR UPDATE OF rubrica_objeto_comparada_id ON cuadernillo
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_comparada_id', 'RUBRICA_DOC');
+CREATE TRIGGER trg_obj_valoracion_rubrica
+  BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON valoracion_ejercicio
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
+CREATE TRIGGER trg_obj_historial_valoracion_rubrica
+  BEFORE INSERT OR UPDATE OF rubrica_objeto_id ON historial_valoracion_ejercicio
+  FOR EACH ROW EXECUTE FUNCTION comprobar_proposito_objeto('rubrica_objeto_id', 'RUBRICA_DOC');
+`;
+
+export const POSTGRES_UPGRADE_009_TO_010 = `
+ALTER TABLE paso_desarrollo ADD COLUMN clave_familia_compartida TEXT
+  CHECK (clave_familia_compartida IS NULL OR
+    (ejercicio_id IS NULL AND length(trim(clave_familia_compartida)) > 0));
+`;

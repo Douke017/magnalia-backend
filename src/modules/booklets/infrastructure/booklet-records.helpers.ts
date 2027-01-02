@@ -6,7 +6,10 @@ import {
 } from '../../../common/validation/score-precision.js';
 import type { SqlConnection } from '../../../database/sql-connection.js';
 import type { ArtifactCache } from '../../../storage/artifact-cache.js';
-import { parseExerciseSolutionMarkdown } from '../../../storage/markdown-solution.js';
+import {
+  parseExerciseSolutionDocument,
+  resolveVerifiedExerciseStatement,
+} from '../../../storage/markdown-solution.js';
 import { parsePageTranscriptionYaml } from '../../../storage/yaml-document.js';
 import type {
   ReferenceEntry,
@@ -23,7 +26,6 @@ import type {
 } from '../application/types/booklets.types.js';
 import {
   fromStoredClosingMark,
-  type HarnessReferenceDescriptor,
   type HarnessStepState,
   mergeObservationsIntoHarnessSteps,
   orderStepsForHarness,
@@ -77,6 +79,7 @@ export function projectBookletStatus(
 interface StoredDevelopmentStepRow {
   id: string;
   ejercicio_id: string | null;
+  clave_familia_compartida: string | null;
   etiqueta_ejercicio: string;
   pagina_numero: number;
   orden: number;
@@ -138,7 +141,7 @@ export async function loadBookletStepsAndObservations(
   const stepRows = await db
     .prepare<[string], StoredDevelopmentStepRow>(
       `SELECT
-         id, ejercicio_id, etiqueta_ejercicio,
+         id, ejercicio_id, clave_familia_compartida, etiqueta_ejercicio,
          pagina_numero,
          orden,
          region_x,
@@ -223,6 +226,10 @@ export async function loadBookletStepsAndObservations(
       ({ ejercicio, pagina, paso, latex, lectura, marcaCierre, latexOriginal, region }, index) => ({
         pasoId: stepRows[index]!.id,
         ejercicioId: stepRows[index]!.ejercicio_id,
+        ...(stepRows[index]!.clave_familia_compartida ? {
+          ownershipKind: 'FAMILY_SHARED' as const,
+          resolvedFamilyKey: stepRows[index]!.clave_familia_compartida,
+        } : {}),
         corregido: stepRows[index]!.latex_corregido_docente !== null,
         ...(latexOriginal !== undefined ? { latexOriginal } : {}),
         ...(region !== undefined ? { region } : {}),
@@ -361,13 +368,16 @@ export async function loadExamReferenceEntries(
   const exercises: ReferenceExercise[] = [];
 
   for (const row of rows) {
+    let parsedDocument: ReturnType<typeof parseExerciseSolutionDocument> | null =
+      null;
     let steps: ReferenceEntry['pasos'] = [];
     if (row.solucion_clave && row.solucion_sha256) {
       const markdown = await artifactCache.getTextBySha256(
         row.solucion_clave,
         row.solucion_sha256,
       );
-      steps = [...parseExerciseSolutionMarkdown(markdown)];
+      parsedDocument = parseExerciseSolutionDocument(markdown);
+      steps = [...parsedDocument.steps];
     }
     const { key, parentKey } = identifyReferenceExercise(
       row.etiqueta_ejercicio,
@@ -379,13 +389,11 @@ export async function loadExamReferenceEntries(
             puntajeMaximo: row.puntaje_maximo,
           }
         : null;
-    const rawStatement = row.enunciado_latex.trim();
-    const statement =
-      rawStatement &&
-      rawStatement !== steps[0]?.latex.trim() &&
-      rawStatement !== row.etiqueta_ejercicio
-        ? rawStatement
-        : undefined;
+    const statement = resolveVerifiedExerciseStatement({
+      storedStatementLatex: row.enunciado_latex,
+      exerciseLabel: row.etiqueta_ejercicio,
+      parsedDocument,
+    });
     const competencyElement = row.elemento_nombre.trim() || undefined;
 
     entries.push({
@@ -413,33 +421,25 @@ export async function loadExamReferenceEntries(
 export async function replaceBookletDevelopmentSteps(
   db: SqlConnection,
   bookletId: string,
-  transcription: readonly TranscribedStep[],
-  observations: readonly Phase1Observation[],
-  referenceExercises: readonly HarnessReferenceDescriptor[] = [],
+  input: Pick<ScoredComparisonResult, 'resolvedSteps' | 'observations'> | {
+    readonly transcription: readonly TranscribedStep[];
+    readonly observations: readonly Phase1Observation[];
+  },
 ): Promise<void> {
   await db
     .prepare('DELETE FROM paso_desarrollo WHERE cuadernillo_id = ?')
     .run(bookletId);
 
-  const effectiveSteps: TranscribedStep[] =
-    transcription.length > 0
-      ? [...transcription]
-      : observations.map((obs) => ({
-          ejercicio: obs.ejercicio,
-          pagina: obs.pagina,
-          paso: obs.paso,
-          latex: null,
-          lectura: 'DUDOSA',
-        }));
-
-  if (effectiveSteps.length === 0) {
-    return;
-  }
-
-  const ordered = orderTranscribedStepsForHarness(
-    effectiveSteps,
-    referenceExercises,
-  );
+  // Only a manual review without a comparison needs to reconstruct raw rows.
+  const { observations } = input;
+  const ordered = 'resolvedSteps' in input
+    ? input.resolvedSteps
+    : orderTranscribedStepsForHarness(
+        input.transcription.length > 0 ? input.transcription : observations.map(
+          ({ ejercicio, pagina, paso }) => ({ ejercicio, pagina, paso, latex: null, lectura: 'DUDOSA' }),
+        ),
+      );
+  if (!ordered.length) return;
   const rows = mergeObservationsIntoHarnessSteps(ordered, observations);
 
   const insert = db.prepare(
@@ -447,6 +447,7 @@ export async function replaceBookletDevelopmentSteps(
        id,
        cuadernillo_id,
        ejercicio_id,
+       clave_familia_compartida,
        etiqueta_ejercicio,
        pagina_numero,
        orden,
@@ -459,7 +460,7 @@ export async function replaceBookletDevelopmentSteps(
        estado_paso,
        tipo_error_codigo,
        detalle_verificacion
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   for (const row of rows) {
@@ -467,6 +468,7 @@ export async function replaceBookletDevelopmentSteps(
       randomUUID(),
       bookletId,
       row.exerciseId,
+      row.sharedFamilyKey ?? null,
       row.exerciseLabel,
       row.pageNumber,
       row.pageOrder,
@@ -489,9 +491,8 @@ export async function applySelectiveExerciseRevalidation(
     readonly bookletId: string;
     readonly examMaximum: number | null;
     readonly target: SelectiveRevalidationTarget;
-    readonly transcription: readonly TranscribedStep[];
-    readonly referenceExercises: readonly HarnessReferenceDescriptor[];
     readonly result: ScoredComparisonResult;
+    readonly rubricObjectId?: string | null;
   },
 ): Promise<{
   readonly proposedScore: number | null;
@@ -501,9 +502,8 @@ export async function applySelectiveExerciseRevalidation(
     bookletId,
     examMaximum,
     target,
-    transcription,
-    referenceExercises,
     result,
+    rubricObjectId = null,
   } = input;
 
   const lockedSteps = await db
@@ -524,11 +524,7 @@ export async function applySelectiveExerciseRevalidation(
     )
     .all(bookletId, target.exerciseId);
 
-  const orderedAll = orderTranscribedStepsForHarness(
-    transcription,
-    referenceExercises,
-  );
-  const scopedOrdered = orderedAll.filter(
+  const scopedOrdered = result.resolvedSteps.filter(
     (step) => step.resolvedExerciseId === target.exerciseId,
   );
   const mergedRows = mergeObservationsIntoHarnessSteps(
@@ -589,6 +585,7 @@ export async function applySelectiveExerciseRevalidation(
       .prepare(
         `UPDATE valoracion_ejercicio
          SET estado_evaluacion = ?,
+             rubrica_objeto_id = ?,
              resultado_leido_latex = ?,
              evidencia_pagina = ?,
              evidencia_paso = ?,
@@ -605,6 +602,7 @@ export async function applySelectiveExerciseRevalidation(
       )
       .run(
         revalidatedItem.estado,
+        rubricObjectId,
         revalidatedItem.resultadoLeido,
         revalidatedItem.evidencia?.pagina ?? null,
         revalidatedItem.evidencia?.paso ?? null,
@@ -682,6 +680,7 @@ export async function replaceBookletExerciseAssessments(
   db: SqlConnection,
   bookletId: string,
   assessment: ResultAssessment,
+  rubricObjectId: string | null = null,
 ): Promise<void> {
   await db
     .prepare('DELETE FROM valoracion_ejercicio WHERE cuadernillo_id = ?')
@@ -691,6 +690,7 @@ export async function replaceBookletExerciseAssessments(
     `INSERT INTO valoracion_ejercicio (
        cuadernillo_id,
        ejercicio_id,
+       rubrica_objeto_id,
        estado_evaluacion,
        resultado_leido_latex,
        evidencia_pagina,
@@ -698,13 +698,14 @@ export async function replaceBookletExerciseAssessments(
        evidencia_ejercicio,
        puntaje_propuesto,
        fundamento
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   for (const item of assessment.items) {
     await insert.run(
       bookletId,
       item.ejercicioId,
+      rubricObjectId,
       item.estado,
       item.resultadoLeido,
       item.evidencia?.pagina ?? null,

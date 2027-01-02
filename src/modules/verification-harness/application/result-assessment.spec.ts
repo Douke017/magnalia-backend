@@ -31,6 +31,36 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     completePages: true,
   };
 
+  it('uses the physical step to detect a later review under an equivalent label', () => {
+    const anchor = { ejercicio: '3a', pagina: 1, paso: 1 };
+    const result = assessBookletResults({
+      ...baseInput,
+      reference: [entry('3a', { resultadoEsperado: 'x=2', puntajeMaximo: 20 })],
+      transcription: [
+        { ...anchor, latex: 'x=2', lectura: 'LEGIBLE' },
+        { ...anchor, ejercicio: '3 (a)', paso: 2, latex: 'x=-2', lectura: 'LEGIBLE' },
+      ],
+      verdicts: [{ ejercicioId: 'id-3a', estado: 'CORRECTO', motivo: 'Coincide.', resultadoLeido: 'x=2', evidencia: anchor }],
+      observations: [{ ...anchor, paso: 2, categoria: 'PROCEDIMIENTO_POR_REVISAR', detalle: 'Revisar el signo.' }],
+    });
+    expect(result.assessment.items[0]).toMatchObject({
+      estado: 'PENDIENTE', puntos: null, evidencia: { ejercicio: '3 (a)', paso: 2 },
+    });
+  });
+
+  it('blocks a correct verdict contradicted by an error using an equivalent label', () => {
+    const anchor = { ejercicio: '3a', pagina: 1, paso: 1 };
+    const result = assessBookletResults({
+      ...baseInput,
+      reference: [entry('3a', { resultadoEsperado: 'x=2', puntajeMaximo: 20 })],
+      transcription: [{ ...anchor, ejercicio: '3 (a)', latex: 'x=2', lectura: 'LEGIBLE' }],
+      verdicts: [{ ejercicioId: 'id-3a', estado: 'CORRECTO', motivo: 'Coincide.', resultadoLeido: 'x=2', evidencia: anchor }],
+      observations: [{ ...anchor, categoria: 'ERROR_SUSTENTADO', detalle: 'Signo incorrecto.' }],
+    });
+    expect(result.assessment.items[0]).toMatchObject({ estado: 'PENDIENTE', puntos: null });
+    expect(result.total).toBeNull();
+  });
+
   it('scores all-or-nothing across arbitrary exact-science subjects (Calculus, Linear Algebra, Simplex)', () => {
     const reference = [
       entry('1', {
@@ -279,6 +309,125 @@ describe('Result assessment integrity and all-or-nothing scoring', () => {
     expect(score([answer, doubtful]).assessment.items[0])
       .toMatchObject({ estado: 'PENDIENTE', evidencia: { pagina: 2, paso: 1 } });
     expect(score([answer, { ...doubtful, ejercicio: '3b' }]).total).toBe(2);
+  });
+
+  it('blocks automatic maximum score when a later unidentified continuation or F08-linked step is DUDOSA, or when a later explicit RESPUESTA closing step exists', () => {
+    const twoItemRef = [
+      entry('1', { resultadoEsperado: 'x=5', puntajeMaximo: 5 }),
+      entry('2', { resultadoEsperado: 'y=7', puntajeMaximo: 5 }),
+    ];
+
+    const withUnidentifiedDoubtfulClosing = assessBookletResults({
+      ...baseInput,
+      maximum: 10,
+      reference: twoItemRef,
+      transcription: [
+        { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=5' },
+        {
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 1,
+          lectura: 'DUDOSA',
+          latex: null,
+          marcaCierre: 'RESPUESTA',
+        },
+        { ejercicio: '2', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'y=7' },
+      ],
+      verdicts: [
+        {
+          ejercicioId: 'id-1',
+          estado: 'CORRECTO',
+          motivo: 'Paso 1 coincide.',
+          resultadoLeido: 'x=5',
+          evidencia: { ejercicio: '1', pagina: 1, paso: 1 },
+        },
+        {
+          ejercicioId: 'id-2',
+          estado: 'CORRECTO',
+          motivo: 'Correcto.',
+          resultadoLeido: 'y=7',
+          evidencia: { ejercicio: '2', pagina: 1, paso: 1 },
+        },
+      ],
+    });
+    expect(withUnidentifiedDoubtfulClosing.total).toBeNull();
+    expect(withUnidentifiedDoubtfulClosing.assessment.items[0]).toMatchObject({
+      estado: 'PENDIENTE',
+      puntos: null,
+      evidencia: { ejercicio: 'Sin identificar', pagina: 1, paso: 1 },
+    });
+
+    const withF08LinkedDoubtfulStep = assessBookletResults({
+      ...baseInput,
+      maximum: 5,
+      reference: [twoItemRef[0]!],
+      transcription: [
+        {
+          pasoId: 's1',
+          ejercicioId: 'id-1',
+          ejercicio: '1',
+          pagina: 1,
+          paso: 1,
+          lectura: 'LEGIBLE',
+          latex: 'x=5',
+        },
+        {
+          pasoId: 's2',
+          ejercicioId: 'id-1',
+          ejercicio: 'Sin identificar',
+          pagina: 1,
+          paso: 1,
+          lectura: 'DUDOSA',
+          latex: null,
+        },
+      ],
+      verdicts: [
+        {
+          ejercicioId: 'id-1',
+          estado: 'CORRECTO',
+          motivo: 'Correcto.',
+          resultadoLeido: 'x=5',
+          evidencia: { ejercicio: '1', pagina: 1, paso: 1 },
+        },
+      ],
+    });
+    expect(withF08LinkedDoubtfulStep.total).toBeNull();
+    expect(withF08LinkedDoubtfulStep.assessment.items[0]).toMatchObject({
+      estado: 'PENDIENTE',
+      puntos: null,
+    });
+
+    const withLaterExplicitClosingAnswer = assessBookletResults({
+      ...baseInput,
+      maximum: 5,
+      reference: [twoItemRef[0]!],
+      transcription: [
+        { ejercicio: '1', pagina: 1, paso: 1, lectura: 'LEGIBLE', latex: 'x=5' },
+        {
+          ejercicio: '1',
+          pagina: 1,
+          paso: 2,
+          lectura: 'LEGIBLE',
+          latex: 'x=9',
+          marcaCierre: 'RESPUESTA',
+        },
+      ],
+      verdicts: [
+        {
+          ejercicioId: 'id-1',
+          estado: 'CORRECTO',
+          motivo: 'Citó borrador previo.',
+          resultadoLeido: 'x=5',
+          evidencia: { ejercicio: '1', pagina: 1, paso: 1 },
+        },
+      ],
+    });
+    expect(withLaterExplicitClosingAnswer.total).toBeNull();
+    expect(withLaterExplicitClosingAnswer.assessment.items[0]).toMatchObject({
+      estado: 'PENDIENTE',
+      puntos: null,
+      evidencia: { ejercicio: '1', pagina: 1, paso: 2 },
+    });
   });
 
   it('uses the same exercise aliases and keeps result metadata in evidence only', () => {

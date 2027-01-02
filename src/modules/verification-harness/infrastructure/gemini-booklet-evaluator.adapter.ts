@@ -18,6 +18,7 @@ import {
 } from '../application/ports/verification.port.js';
 import {
   CONTINUITY_REVIEW,
+  SHARED_CONTEXT,
   MAX_ASSESSMENT_REASON_LENGTH,
   RESULT_ASSESSMENT_STATUSES,
   type Phase1Observation,
@@ -239,6 +240,7 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
         pagina: step.pagina,
         paso: step.paso,
         lectura: step.lectura,
+        ...(step.ownershipKind === 'FAMILY_SHARED' ? { vinculo: SHARED_CONTEXT } : {}),
         ...(step.continuityReviewFor ? { vinculo: CONTINUITY_REVIEW } : {}),
         marcaCierre: step.marcaCierre,
         latex: step.latex,
@@ -293,6 +295,7 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
 
     let outputText: string | null | undefined;
     let responseModel = this.model;
+    const startedAt = performance.now();
     try {
       const response = await withProviderDeadline(
         GEMINI_REQUEST_TIMEOUT_MS,
@@ -301,16 +304,31 @@ export class GeminiBookletEvaluatorAdapter implements BookletComparator {
             timeout_ms: GEMINI_REQUEST_TIMEOUT_MS,
             fetchOptions: { signal },
           }),
+        input.signal,
       );
       if (response.status !== 'completed') {
         throw new ModelProviderError();
       }
       outputText = response.output_text;
       responseModel = response.model?.trim() || this.model;
+      const durationMs = Math.round(performance.now() - startedAt);
+      SafeLogger.info({
+        operation: 'worker.comparison',
+        event: 'evaluator_provider_completed',
+        modelName: responseModel,
+        durationMs,
+        inputTokens: response.usage?.total_input_tokens ?? null,
+        cachedTokens: response.usage?.total_cached_tokens ?? null,
+        outputTokens: response.usage?.total_output_tokens ?? null,
+        thoughtTokens: response.usage?.total_thought_tokens ?? null,
+        totalTokens: response.usage?.total_tokens ?? null,
+      });
     } catch (error) {
       SafeLogger.warn({
         operation: 'worker.comparison',
         event: 'evaluator_provider_failed',
+        durationMs: Math.round(performance.now() - startedAt),
+        aborted: Boolean(input.signal?.aborted),
         reason: error instanceof Error ? error.name : 'unknown_error',
       });
       throw error instanceof ModelProviderError

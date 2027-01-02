@@ -14,7 +14,8 @@ import {
   prepareUtf8Artifact,
 } from '../../../storage/artifact-cache.js';
 import {
-  parseExerciseSolutionMarkdown,
+  parseExerciseSolutionDocument,
+  resolveVerifiedExerciseStatement,
   serializeExerciseSolutionMarkdown,
 } from '../../../storage/markdown-solution.js';
 import {
@@ -198,7 +199,8 @@ export class ExamsService {
           item.solucionStorageKey,
           item.solucionSha256,
         );
-        const steps = parseExerciseSolutionMarkdown(markdown);
+        const parsedDocument = parseExerciseSolutionDocument(markdown);
+        const steps = parsedDocument.steps;
         const { key, parentKey } = identifyReferenceExercise(
           item.etiquetaEjercicio,
         );
@@ -209,11 +211,13 @@ export class ExamsService {
                 puntajeMaximo: item.puntajeMaximo,
               })
             : null;
-        // Older rows copied the first solution step into enunciado_latex.
-        const statement = item.enunciadoLatex?.trim();
+        const statement = resolveVerifiedExerciseStatement({
+          storedStatementLatex: item.enunciadoLatex,
+          exerciseLabel: item.etiquetaEjercicio,
+          parsedDocument,
+        });
         reference.push({
-          ...(statement && statement !== steps[0]?.latex.trim() && statement !== item.etiquetaEjercicio
-            ? { enunciado: statement } : {}),
+          ...(statement ? { enunciado: statement } : {}),
           ejercicioId: item.ejercicioId,
           ejercicio: item.etiquetaEjercicio,
           claveEjercicio: key,
@@ -293,6 +297,38 @@ export class ExamsService {
     }
 
     await this.repository.requireCurrentTerm({ sectionId: input.sectionId });
+
+    let currentParsedDocument: ReturnType<typeof parseExerciseSolutionDocument> | null =
+      null;
+    if (
+      preparedCheck.currentSolutionStorageKey &&
+      preparedCheck.currentSolutionSha256
+    ) {
+      try {
+        const currentMarkdown = await this.artifactCache.getTextBySha256(
+          preparedCheck.currentSolutionStorageKey,
+          preparedCheck.currentSolutionSha256,
+        );
+        currentParsedDocument = parseExerciseSolutionDocument(currentMarkdown);
+      } catch (error) {
+        if (
+          error instanceof ObjectStorageUnavailableError ||
+          error instanceof ObjectNotFoundError
+        ) {
+          throw new ExamDependencyUnavailableError(
+            'La solucion desarrollada en almacenamiento privado no esta disponible temporalmente.',
+          );
+        }
+        throw error;
+      }
+    }
+
+    const verifiedStatement = resolveVerifiedExerciseStatement({
+      storedStatementLatex: preparedCheck.statementLatex,
+      exerciseLabel: preparedCheck.exerciseLabel,
+      parsedDocument: currentParsedDocument,
+    });
+
     const solutionObjectId = randomUUID();
     const newVersionId = randomUUID();
     const storageKey = `soluciones/${input.examId}/${input.exerciseId}/${solutionObjectId}.md`;
@@ -308,10 +344,7 @@ export class ExamsService {
       ...(preparedCheck.competencyElement
         ? { competencyElement: preparedCheck.competencyElement }
         : {}),
-      ...(preparedCheck.statementLatex &&
-      preparedCheck.statementLatex !== input.steps[0]?.latex.trim()
-        ? { statementLatex: preparedCheck.statementLatex }
-        : {}),
+      ...(verifiedStatement ? { statementLatex: verifiedStatement } : {}),
       steps: input.steps,
     });
     const artifact = prepareUtf8Artifact(markdown);
@@ -356,6 +389,7 @@ export class ExamsService {
         baseVersionId: input.baseVersionId,
         newVersionId,
         solutionObjectId,
+        normalizedStatementLatex: verifiedStatement ?? '',
         key: input.key,
         fingerprint,
         criterion: input.criterion,

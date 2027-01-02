@@ -7,6 +7,7 @@ import type { StoredClosingMark } from './step-normalizer.js';
 
 export interface RawHarnessPageStep {
   readonly pasoId?: string;
+  readonly sharedFamilyKey?: string;
   readonly ejercicioId?: string | null;
   readonly corregido?: boolean;
   readonly latexOriginal?: string | null;
@@ -44,8 +45,13 @@ export function isUnidentifiedExerciseLabel(label: string): boolean {
   return key === 'sin identificar';
 }
 
+type PreviousStep = Pick<
+  OrderedHarnessStep,
+  'pagina' | 'marcaCierre' | 'latex' | 'resolvedExerciseId'
+>;
+
 function isConsecutiveOrdinalStage(
-  previous: OrderedHarnessStep,
+  previous: PreviousStep,
   firstNextPageLabel: string | undefined,
 ): boolean {
   if (previous.marcaCierre !== 'LIMITE_VISIBLE') {
@@ -74,7 +80,7 @@ function isReferenceFamilyClosed(
 
 export function detectAmbiguousPagePrefix(input: {
   readonly page: RawHarnessPage;
-  readonly previousStep: OrderedHarnessStep | undefined;
+  readonly previousStep: PreviousStep | undefined;
   readonly closedKeys: ReadonlySet<string>;
   readonly reference: readonly HarnessReferenceDescriptor[];
   readonly keyByExerciseId: ReadonlyMap<string, string>;
@@ -111,6 +117,7 @@ export function detectAmbiguousPagePrefix(input: {
 
   let prefixLength = 0;
   for (const step of page.steps) {
+    if (typeof step.ejercicioId === 'string') break;
     const trimmedLabel = step.ejercicio.trim();
     if (prefixLength > 0 && isUnidentifiedExerciseLabel(trimmedLabel)) {
       prefixLength += 1;

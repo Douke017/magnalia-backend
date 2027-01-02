@@ -3,10 +3,12 @@ import {
   POSTGRES_SCHEMA,
   POSTGRES_UPGRADE_005_TO_006,
   POSTGRES_UPGRADE_007_TO_008,
+  POSTGRES_UPGRADE_008_TO_009,
+  POSTGRES_UPGRADE_009_TO_010,
 } from './postgres-schema.js';
 import { POSTGRES_WRITE_LOCK } from './sql-connection.js';
 
-export const POSTGRES_SCHEMA_VERSION = 'postgres-008';
+export const POSTGRES_SCHEMA_VERSION = 'postgres-010';
 const EXTEND_PROCESSING_ISSUES = ['cuadernillo', 'examen']
   .map(
     (table) => `
@@ -43,27 +45,44 @@ export async function migratePostgres(pool: Pool): Promise<boolean> {
     }
 
     const previous = await client.query<{ version: string }>(
-      "SELECT version FROM migraciones_aplicadas WHERE version IN ('postgres-005', 'postgres-006', 'postgres-007') ORDER BY version DESC LIMIT 1",
+      "SELECT version FROM migraciones_aplicadas WHERE version IN ('postgres-005', 'postgres-006', 'postgres-007', 'postgres-008', 'postgres-009') ORDER BY version DESC LIMIT 1",
     );
-    if (!previous.rowCount) {
+    const previousVersion = previous.rows[0]?.version;
+
+    if (!previousVersion) {
       await client.query(POSTGRES_SCHEMA);
-    } else if (previous.rows[0].version === 'postgres-005') {
+    } else if (previousVersion === 'postgres-005') {
       await client.query(POSTGRES_UPGRADE_005_TO_006);
     }
-    if (previous.rows[0]?.version !== 'postgres-007') {
+
+    if (!previousVersion || previousVersion < 'postgres-007') {
       await client.query(EXTEND_PROCESSING_ISSUES);
       await client.query(
         `INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en)
          VALUES ('postgres-007', 'Distinguir semestre, proveedor y fallos internos de procesamiento', NOW())`,
       );
     }
-    await client.query(POSTGRES_UPGRADE_007_TO_008);
 
+    if (!previousVersion || previousVersion < 'postgres-008') {
+      await client.query(POSTGRES_UPGRADE_007_TO_008);
+      await client.query(
+        `INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en)
+         VALUES ('postgres-008', 'Conservar las valoraciones sustituidas al corregir lecturas', NOW())`,
+      );
+    }
+
+    if (previousVersion !== 'postgres-009') {
+      await client.query(POSTGRES_UPGRADE_008_TO_009);
+      await client.query(
+        "INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en) VALUES ('postgres-009', 'Registrar la version de rubrica fijada y aplicada en cada valoracion', NOW())",
+      );
+    }
+    await client.query(POSTGRES_UPGRADE_009_TO_010);
     await client.query(
       'INSERT INTO migraciones_aplicadas (version, nombre, aplicada_en) VALUES ($1, $2, $3)',
       [
         POSTGRES_SCHEMA_VERSION,
-        'Conservar las valoraciones sustituidas al corregir lecturas',
+        'Conservar el contexto compartido de los incisos sin puntuarlo',
         new Date().toISOString(),
       ],
     );

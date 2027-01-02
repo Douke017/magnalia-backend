@@ -73,6 +73,7 @@ export class BookletsWorkerService {
       1_000,
       Math.floor((this.config.workerLeaseSeconds * 1000) / 3),
     );
+    const leaseAbortController = new AbortController();
     let leaseLost = false;
     let renewingLease = false;
     const heartbeatTimer = setInterval(async () => {
@@ -87,6 +88,7 @@ export class BookletsWorkerService {
         );
         if (!renewed) {
           leaseLost = true;
+          leaseAbortController.abort();
           clearInterval(heartbeatTimer);
         }
       } catch {
@@ -106,6 +108,7 @@ export class BookletsWorkerService {
           claimed,
           () => leaseLost,
           this.config.transcriptionConcurrency,
+          leaseAbortController.signal,
         );
         return {
           processed: true,

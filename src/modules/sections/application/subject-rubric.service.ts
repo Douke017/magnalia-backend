@@ -1,3 +1,4 @@
+import { computeCompetencySnapshotHash } from './competency-snapshot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { rubricImpactHash } from './rubric-impact.js';
 import { Inject, Injectable } from '@nestjs/common';
@@ -123,6 +124,16 @@ function normalizeCriteria(
   if (!normalized.some((item) => item.activo)) {
     throw new InvalidAcademicRequestError(
       'La rubrica debe mantener al menos un criterio activo.',
+    );
+  }
+
+  if (
+    !normalized.some(
+      (item) => item.activo && item.grupoCodigo === 'GENERAL',
+    )
+  ) {
+    throw new InvalidAcademicRequestError(
+      'La rubrica debe mantener al menos un criterio general activo para cubrir los ejercicios de la asignatura.',
     );
   }
 
@@ -324,6 +335,13 @@ export class SubjectRubricService {
           }))
         : normalizedCriteria;
 
+    const competencyElements = context.competencyElements ?? [];
+    const expectedTermId = context.termId ?? null;
+    const expectedCompetencySnapshotHash = computeCompetencySnapshotHash(
+      expectedTermId,
+      competencyElements,
+    );
+
     const nowIso = new Date().toISOString();
     const objectId = randomUUID();
     const storageKey = `rubricas/${context.teacherSubjectId}/${objectId}.yaml`;
@@ -333,9 +351,7 @@ export class SubjectRubricService {
       subjectName: context.subjectName,
       ...(context.termPeriod ? { termPeriod: context.termPeriod } : {}),
       confirmedAt: nowIso,
-      ...(context.competencyElements
-        ? { competencyElements: context.competencyElements }
-        : {}),
+      competencyElements,
       criteria: versionCriteria.map((item) => ({
         id: item.id,
         groupCode: item.grupoCodigo,
@@ -383,6 +399,8 @@ export class SubjectRubricService {
         idempotencyKey,
         requestFingerprint,
         sectionId: command.sectionId,
+        expectedTermId,
+        expectedCompetencySnapshotHash,
         expectedImpactHash: command.impactHash,
         expectedBaseHash: baseHash,
         objectId,

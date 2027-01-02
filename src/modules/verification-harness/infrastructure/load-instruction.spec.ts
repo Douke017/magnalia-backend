@@ -7,6 +7,7 @@ import {
 } from '../../../common/constants/app.constants.js';
 import {
   CONTINUITY_REVIEW,
+  SHARED_CONTEXT,
   RESULT_ASSESSMENT_STATUSES,
   STEP_CLOSING_MARKS,
 } from '../domain/booklet-evaluation.types.js';
@@ -39,6 +40,7 @@ describe('loadInstruction modular prompt composition and packaging invariants', 
       ...STEP_READINGS,
       ...STEP_CLOSING_MARKS,
       CONTINUITY_REVIEW,
+      SHARED_CONTEXT,
       'JSON',
     ]);
 
@@ -84,4 +86,15 @@ describe('loadInstruction modular prompt composition and packaging invariants', 
       ),
     ).toBe(false);
   });
+});
+
+it('packages the crop instructions separately from the initial reading and assessment', () => {
+  const initial = loadInstruction('transcripcion');
+  const crop = loadInstruction('relectura-radicales');
+  expect(crop.startsWith(initial + '\n\n')).toBe(true);
+  expect(crop).toContain('recorte de renglones');
+  expect(initial).not.toContain('recorte de renglones');
+  expect(crop).not.toContain('Reglas de valoración');
+  const config = readFileSync(resolve('nest-cli.json'), 'utf8');
+  expect(config).toContain('modules/verification-harness/context/relectura-radicales.md');
 });

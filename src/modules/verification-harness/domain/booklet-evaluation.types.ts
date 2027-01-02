@@ -5,6 +5,7 @@ import type {
 } from '../../../common/constants/app.constants.js';
 
 export const STEP_CLOSING_MARKS = ['RESPUESTA', 'INCONCLUSO', 'LIMITE_VISIBLE'] as const;
+export const SHARED_CONTEXT = 'CONTEXTO_COMPARTIDO' as const;
 export const CONTINUITY_REVIEW = 'POR_REVISAR' as const;
 export const MAX_ASSESSMENT_REASON_LENGTH = 4000;
 
@@ -15,9 +16,22 @@ export interface StepRegion {
   readonly alto: number;
 }
 
+export type StepOwnershipKind =
+  | 'ITEM'
+  | 'FAMILY_SHARED'
+  | 'UNASSIGNED_REVIEW';
+
 export interface TranscribedStep {
   /** Internal page-break conflict, never an assignment. */
   readonly continuityReviewFor?: string;
+  /** Physical 1-based position within the page, monotonic across label resets. */
+  readonly pageOrder?: number;
+  /** Authoritative exercise ID resolved once by the ownership pass. */
+  readonly resolvedExerciseId?: string | null;
+  /** Ownership classification separating item evidence, shared parent setup, and unassigned review. */
+  readonly ownershipKind?: StepOwnershipKind;
+  /** Resolved family key when the step belongs to or targets a known exercise family. */
+  readonly resolvedFamilyKey?: string | null;
   readonly pasoId?: string;
   readonly ejercicioId?: string | null;
   readonly corregido?: boolean;
@@ -74,9 +88,12 @@ export interface AcademicSubjectContext {
   readonly nombre: string;
 }
 
+export type RubricRuleScope = 'GENERAL' | 'SPECIFIC';
+
 export interface RubricRuleDescriptor {
   readonly nombre: string;
   readonly descripcion: string;
+  readonly alcance?: RubricRuleScope;
   readonly ejercicios?: readonly string[];
 }
 

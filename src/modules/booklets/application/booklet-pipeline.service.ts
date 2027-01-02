@@ -15,8 +15,7 @@ import {
   type ReportPdfGeneratorPort,
 } from '../../reports/application/ports/report-pdf-generator.port.js';
 import {
-  orderTranscribedStepsForHarness,
-  prepareComparisonSteps,
+  normalizeComparisonSteps,
   withReportContinuity,
 } from '../../verification-harness/domain/harness-step-ordering.js';
 import { compareBookletResults } from '../../verification-harness/application/compare-booklet-results.js';
@@ -66,11 +65,15 @@ export class BookletPipelineService {
     lease: ClaimedBookletJob,
     lostLease: () => boolean,
     concurrency = 1,
+    signal?: AbortSignal,
   ): Promise<StageResult> {
     switch (lease.stage) {
       case 'TRANSCRIBIENDO':
         return this.transcribe(lease, lostLease, concurrency);
       case 'COMPARANDO': {
+        if (lostLease() || signal?.aborted) {
+          return 'DESCARTADO';
+        }
         const {
           referenceId,
           completePages,
@@ -79,6 +82,9 @@ export class BookletPipelineService {
           selectiveTarget,
           report,
         } = await this.repository.getInput(lease.bookletId, lease);
+        if (lostLease() || signal?.aborted) {
+          return 'DESCARTADO';
+        }
         if (!rubric) {
           throw new Error('No hay una rúbrica confirmada para la comparación.');
         }
@@ -89,16 +95,12 @@ export class BookletPipelineService {
                 nombre: report.section.subjectName,
               }
             : undefined;
-        const orderedSteps = selectiveTarget
-          ? orderTranscribedStepsForHarness(
-              report.transcription,
-              referenceEntries,
-            )
-          : prepareComparisonSteps(report.transcription, referenceEntries);
+        const orderedSteps = normalizeComparisonSteps(report.transcription);
         const result = await compareBookletResults(this.comparator, {
           ...(subject ? { subject } : {}),
           referenceEntries,
-          ...(rubric.length > 0 ? { rubric } : {}),
+          rubric,
+          requireRubricCoverage: true,
           transcription: orderedSteps,
           completePages,
           referenceId,
@@ -109,8 +111,11 @@ export class BookletPipelineService {
             : {}),
           concurrency,
           shouldStop: lostLease,
+          ...(signal ? { signal } : {}),
         });
-        return !lostLease() &&
+        return !result.cancelled &&
+          !lostLease() &&
+          !signal?.aborted &&
           (await this.repository.finalizeComparison(
             lease,
             referenceId,
@@ -122,17 +127,19 @@ export class BookletPipelineService {
           : 'DESCARTADO';
       }
       case 'GENERANDO_PDF': {
-        const { report, referenceEntries } = await this.repository.getInput(lease.bookletId, lease);
+        const { report, referenceEntries } =
+          await this.repository.getReportInput(lease.bookletId);
         const result = await this.pdf!.generate({
           ...report,
           transcription: withReportContinuity(report.transcription, referenceEntries),
         });
-        if (lostLease()) return 'DESCARTADO';
+        if (lostLease() || signal?.aborted) return 'DESCARTADO';
         const objectId = await this.reportStorage!.storeTemporaryReport(
           lease.bookletId,
           result,
         );
         return !lostLease() &&
+          !signal?.aborted &&
           (await this.repository.finalizeReport(
             lease,
             objectId,

@@ -964,6 +964,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                      hojas_completas = ?,
                      estado_proceso = 'EN_COLA',
                      referencia_version_comparada = NULL,
+                     rubrica_objeto_comparada_id = NULL,
                      modelo_comparacion = NULL,
                      puntaje_propuesto = NULL,
                      puntaje_confirmado = NULL,
@@ -1403,6 +1404,28 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
 
       const stage = candidate.stage ?? 'TRANSCRIBIENDO';
       if (stage === 'COMPARANDO') {
+        // The edit archived the old assessment and cleared only its rubric.
+        // Pin the replacement in the claim transaction, including across lease recovery.
+        await db.prepare(
+          `UPDATE valoracion_ejercicio v
+           SET rubrica_objeto_id = COALESCE(
+             e.rubrica_objeto_id,
+             CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END
+           )
+           FROM paso_desarrollo pd
+           JOIN cuadernillo c ON c.id = pd.cuadernillo_id
+           JOIN examen e ON e.id = c.examen_id
+           JOIN paralelo p ON p.id = e.paralelo_id
+           JOIN docente_materia dm ON dm.id = p.docente_materia_id
+           WHERE pd.cuadernillo_id = ?
+             AND pd.tipo_error_codigo = 'REVALIDACION_PENDIENTE'
+             AND v.cuadernillo_id = pd.cuadernillo_id
+             AND v.ejercicio_id = pd.ejercicio_id
+             AND v.rubrica_objeto_id IS NULL
+             AND e.estado_referencia = 'CONFIRMADA'
+             AND e.referencia_version = c.referencia_version_comparada`,
+        ).run(candidate.cuadernillo_id);
+
         await db
           .prepare(
             `UPDATE cuadernillo
@@ -1411,6 +1434,19 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
                FROM examen e
                WHERE e.id = cuadernillo.examen_id
                  AND e.estado_referencia = 'CONFIRMADA'
+             ),
+             rubrica_objeto_comparada_id = COALESCE(
+               cuadernillo.rubrica_objeto_comparada_id,
+               (
+                 SELECT COALESCE(
+                   e.rubrica_objeto_id,
+                   CASE WHEN dm.rubrica_confirmada_en IS NOT NULL THEN dm.rubrica_objeto_id END
+                 )
+                 FROM examen e
+                 JOIN paralelo p ON p.id = e.paralelo_id
+                 JOIN docente_materia dm ON dm.id = p.docente_materia_id
+                 WHERE e.id = cuadernillo.examen_id
+               )
              )
              WHERE id = ?
                AND (
@@ -1708,8 +1744,7 @@ export class BookletsPostgresRepository implements BookletsRepositoryPort {
         await replaceBookletDevelopmentSteps(
           db,
           input.bookletId,
-          input.transcripcion ?? [],
-          input.observaciones ?? [],
+          { transcription: input.transcripcion ?? [], observations: input.observaciones ?? [] },
         );
       }
 

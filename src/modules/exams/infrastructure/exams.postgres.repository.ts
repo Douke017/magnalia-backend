@@ -462,9 +462,13 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
       const exercises = (await db
         .prepare(
           `SELECT ej.id, ej.clave_ejercicio, ej.etiqueta_ejercicio, ej.enunciado_latex,
-                  ec.nombre AS elemento_nombre
+                  ec.nombre AS elemento_nombre,
+                  op.clave_almacenamiento AS solucion_clave,
+                  op.sha256 AS solucion_sha256
            FROM ejercicio ej
            INNER JOIN elemento_competencia ec ON ec.id = ej.elemento_id
+           LEFT JOIN objeto_privado op
+             ON op.id = ej.solucion_objeto_id AND op.estado = 'CONFIRMADO'
            WHERE ej.examen_id = ?
            ORDER BY ej.orden ASC`,
         )
@@ -474,6 +478,8 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
         etiqueta_ejercicio: string;
         enunciado_latex: string;
         elemento_nombre: string;
+        solucion_clave: string | null;
+        solucion_sha256: string | null;
       }>;
 
       const target = exercises.find((item) => item.id === input.exerciseId);
@@ -504,6 +510,8 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
         subjectCode: header.materia_codigo,
         subjectName: header.materia_nombre,
         competencyElement: target.elemento_nombre,
+        currentSolutionStorageKey: target.solucion_clave,
+        currentSolutionSha256: target.solucion_sha256,
         ...(cleanStatement && cleanStatement !== target.etiqueta_ejercicio
           ? { statementLatex: cleanStatement }
           : {}),
@@ -524,6 +532,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
     readonly baseVersionId: string;
     readonly newVersionId: string;
     readonly solutionObjectId: string;
+    readonly normalizedStatementLatex?: string;
     readonly key: string;
     readonly fingerprint: string;
     readonly criterion?: ResultCriterion | null;
@@ -709,6 +718,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             .prepare(
               `UPDATE ejercicio
                SET solucion_objeto_id = ?,
+                   enunciado_latex = COALESCE(?, enunciado_latex),
                    resultado_esperado_latex = ?,
                    puntaje_maximo = ?,
                    confirmado_en = ?
@@ -716,6 +726,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
             )
             .run(
               input.solutionObjectId,
+              input.normalizedStatementLatex ?? null,
               nextExpected,
               nextMax,
               input.nowIso,
@@ -749,6 +760,7 @@ export class ExamsPostgresRepository implements ExamsRepositoryPort {
                RETURNING t.referencia_entidad_id
              )
              UPDATE cuadernillo SET referencia_version_comparada=NULL,
+               rubrica_objeto_comparada_id=NULL,
                estado_proceso='EN_COLA', actualizado_en=?
              WHERE id IN (SELECT referencia_entidad_id FROM interrupted)`,
           ).run(input.nowIso, input.nowIso, input.examId, input.nowIso);

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryObjectStorage } from '../../test/doubles/in-memory-object-storage.js';
 import { ArtifactCache, prepareUtf8Artifact } from './artifact-cache.js';
 import {
+  parseExerciseSolutionDocument,
   parseExerciseSolutionMarkdown,
+  resolveVerifiedExerciseStatement,
   serializeExerciseSolutionMarkdown,
 } from './markdown-solution.js';
 import {
@@ -30,14 +32,56 @@ describe('Cloudflare R2 zero-JSON YAML/Markdown codecs and SHA-256 LRU cache', (
       subjectCode: 'MAT-103',
       subjectName: 'Álgebra Lineal',
       competencyElement: 'EC1: Resuelve sistemas lineales.',
-      statementLatex: '\\text{Resolver el sistema } A x = b.',
+      statementLatex:
+        '\\text{Resolver el sistema } A x = b.\n### Paso 3\n## Pasos\n~~~latex\nx = 0',
       steps,
     });
     expect(md).toContain('# Solución de referencia');
+    expect(md).toContain('- Formato: `magnalia.exercise-solution.v2`');
     expect(md).toContain('- Asignatura: MAT-103 · Álgebra Lineal');
     expect(md).toContain('- Elemento de competencia: EC1: Resuelve sistemas lineales.');
     expect(md).toContain('## Enunciado');
+    const parsedDoc = parseExerciseSolutionDocument(md);
+    expect(parsedDoc.isVersion2Format).toBe(true);
+    expect(parsedDoc.hasStatementSection).toBe(true);
+    expect(parsedDoc.statementLatex).toContain('### Paso 3');
     expect(parseExerciseSolutionMarkdown(md)).toEqual(steps);
+
+    // Authentic v2 statement identical to step 1 is preserved, whereas legacy step-1 copy is suppressed.
+    const sameAsStepMd = serializeExerciseSolutionMarkdown({
+      exerciseLabel: '1',
+      exerciseKey: '1',
+      statementLatex: 'x = 2',
+      steps: [{ numero: 1, latex: 'x = 2' }],
+    });
+    expect(
+      resolveVerifiedExerciseStatement({
+        storedStatementLatex: 'x = 2',
+        exerciseLabel: '1',
+        parsedDocument: parseExerciseSolutionDocument(sameAsStepMd),
+      }),
+    ).toBe('x = 2');
+
+    const legacyMdWithoutFormat = [
+      '# Solución de referencia · 1',
+      '',
+      '- Clave: `1`',
+      '',
+      '## Pasos',
+      '',
+      '### Paso 1',
+      '~~~latex',
+      'x = 2',
+      '~~~',
+      '',
+    ].join('\n');
+    expect(
+      resolveVerifiedExerciseStatement({
+        storedStatementLatex: 'x = 2',
+        exerciseLabel: '1',
+        parsedDocument: parseExerciseSolutionDocument(legacyMdWithoutFormat),
+      }),
+    ).toBeUndefined();
   });
 
   it('round-trips page transcriptions and subject rubrics in strict YAML without JSON', () => {

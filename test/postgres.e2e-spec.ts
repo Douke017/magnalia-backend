@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -19,6 +19,8 @@ import { loadOriginalBookletTranscription } from '../src/modules/booklets/infras
 import { BookletsWorkerService } from '../src/modules/booklets/application/booklets-worker.service.js';
 import {
   BOOKLET_COMPARATOR,
+  BOOKLET_PIPELINE_REPOSITORY,
+  type BookletPipelineRepository,
   BOOKLET_TRANSCRIBER,
 } from '../src/modules/booklets/application/ports/booklet-pipeline.port.js';
 import { REFERENCE_SOLVER_PORT } from '../src/modules/exams/application/ports/reference-solver.port.js';
@@ -166,7 +168,7 @@ describe.runIf(Boolean(postgresUrl))(
              WHERE c.contype = 'f' AND n.nspname = ?`,
           )
           .get(schema);
-        expect(fkStats).toEqual({ fks: 48, unindexed: 0 });
+        expect(fkStats).toEqual({ fks: 51, unindexed: 0 });
 
         const puntajeDomainCount = await sql
           .prepare<[string], { total: number }>(
@@ -749,6 +751,20 @@ describe.runIf(Boolean(postgresUrl))(
           (await agent.get(sectionRoute + '/rubrica').expect(200)).body
             .confirmada,
         ).toBe(false);
+        // Reject confirming a subject rubric without at least one active GENERAL criterion in Phase 1 (Audit Finding 4).
+        const onlySpecificActive = await publish(
+          randomUUID(),
+          {
+            ...initialPayload,
+            criterios: [
+              { ...initialPayload.criterios[0]!, activo: false },
+              { ...initialPayload.criterios[1]!, activo: true },
+            ],
+          },
+          impactAfterReopen.impactoHash,
+        ).expect(400);
+        expect(onlySpecificActive.body.codigo).toBe('SOLICITUD_INVALIDA');
+
         const retryA = () =>
           publish(firstKey, initialPayload, impactAfterReopen.impactoHash);
         const savedRubricOutcome = (await retryA().expect(200)).body;
@@ -1537,8 +1553,8 @@ describe.runIf(Boolean(postgresUrl))(
         });
 
         expect(await sql.prepare(
-          'SELECT puntaje_propuesto, resultado_leido_latex FROM historial_valoracion_ejercicio WHERE cuadernillo_id=?',
-        ).all(bookletId)).toEqual([{ puntaje_propuesto: 2.91, resultado_leido_latex: 'x=2' }]);
+          'SELECT puntaje_propuesto, resultado_leido_latex, rubrica_objeto_id IS NOT NULL AS tiene_rubrica FROM historial_valoracion_ejercicio WHERE cuadernillo_id=?',
+        ).all(bookletId)).toEqual([{ puntaje_propuesto: 2.91, resultado_leido_latex: 'x=2', tiene_rubrica: true }]);
 
         // A missing score and an unreadable step are independent.
         await sql
@@ -2100,6 +2116,15 @@ describe.runIf(Boolean(postgresUrl))(
           })
           .expect(202);
         expect(selectiveEditRes.body.estado).toBe('COMPARANDO');
+        const pipeline = app.get<BookletPipelineRepository>(BOOKLET_PIPELINE_REPOSITORY);
+        // The pending item has no rubric yet, as in a migrated job before its first claim.
+        const pendingInput = await pipeline.getInput(initialSelective.id);
+        expect(pendingInput.selectiveTarget?.stepId).toBe(doubtful1aStep.pasoId);
+        expect(await sql.prepare(
+          'SELECT rubrica_objeto_id FROM valoracion_ejercicio WHERE cuadernillo_id=? AND ejercicio_id=?',
+        ).get(initialSelective.id, pendingInput.selectiveTarget!.exerciseId))
+          .toEqual({ rubrica_objeto_id: null });
+        expect(pendingInput.rubric?.[0]?.nombre).toBe('Planteamiento exacto');
         await agent.get(selectiveBookletPath + '/informe').expect(409);
 
         // Defect 1 regression: reference confirmation must be rejected (409) while selective
@@ -2143,10 +2168,27 @@ describe.runIf(Boolean(postgresUrl))(
           (await agent.get(selectiveExamRoute).expect(200)).body.referenciaVersion,
         ).toBe(examBeforeRefAttempt.referenciaVersion);
 
+        // A retry must keep the first attempt's rubric even if a teacher publishes another one.
+        const firstAttemptRules = comparison.calls.at(-1)!.rubric;
+        expect(firstAttemptRules?.[0]?.nombre).toBe('Planteamiento exacto');
+        const replacementName = 'Regla de reemplazo';
+        const currentImpact = (await agent.get(sectionRoute + '/rubrica/impacto').expect(200)).body;
+        await agent.put(sectionRoute + '/rubrica')
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            rubricaHashBase: recoveredRubric.rubricaHash,
+            impactoHashBase: currentImpact.impactoHash,
+            criterios: [{
+              grupoCodigo: 'GENERAL', orden: 1, nombre: replacementName,
+              descripcion: 'Se exige otro método.', activo: true,
+            }],
+          }).expect(200);
+
         const retrySelectiveRes = await agent
           .post(selectiveBookletPath + '/reintentos')
           .expect(202);
         expect(retrySelectiveRes.body.estado).toBe('COMPARANDO');
+        expect((await pipeline.getInput(initialSelective.id)).rubric).toEqual(pendingInput.rubric);
 
         expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
         expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
@@ -2158,6 +2200,13 @@ describe.runIf(Boolean(postgresUrl))(
         expect(
           comparison.calls.at(-1)!.transcription.map((s) => s.ejercicio),
         ).toEqual(['1a', '1a']);
+
+        expect(comparison.calls.at(-1)!.rubric).toEqual(firstAttemptRules);
+        expect(await sql.prepare(
+          `SELECT count(*)::int AS matches FROM valoracion_ejercicio v
+           JOIN cuadernillo c ON c.id = v.cuadernillo_id
+           WHERE c.id = ? AND v.rubrica_objeto_id = c.rubrica_objeto_comparada_id`,
+        ).get(initialSelective.id)).toEqual({ matches: 2 });
 
         const afterSelective = (
           await agent.get(selectiveBookletPath).expect(200)
@@ -2257,6 +2306,7 @@ describe.runIf(Boolean(postgresUrl))(
           await agent.get(selectiveBookletPath).expect(200)
         ).body;
         expect(queuedAfterSpacingEdit.estado).toBe('COMPARANDO');
+        expect((await pipeline.getInput(initialSelective.id)).rubric?.[0]?.nombre).toBe(replacementName);
         expect(queuedAfterSpacingEdit.puntajeEstimado).toBe(7.45);
         expect(
           queuedAfterSpacingEdit.valoracionPorResultado.items[0],
@@ -2281,6 +2331,8 @@ describe.runIf(Boolean(postgresUrl))(
         };
         expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'FALLIDO' });
         comparison.nextHandler = null;
+        // A new edit starts a new comparison and can adopt the replacement.
+        expect(comparison.calls.at(-1)!.rubric?.[0]?.nombre).toBe(replacementName);
         const failedEdit = (await agent.get(selectiveBookletPath).expect(200)).body;
         expect(failedEdit.puntajeEstimado).toBe(7.45);
         expect(failedEdit.valoracionPorResultado.items[0]).toMatchObject({
@@ -2402,15 +2454,175 @@ describe.runIf(Boolean(postgresUrl))(
             },
           })
           .expect(202);
-        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        const originalGetObjectBytes =
+          objectStorage.getObjectBytes.bind(objectStorage);
+        objectStorage.getObjectBytes = async (key: string) => {
+          if (key.startsWith('rubricas/')) {
+            throw new Error('Simulated rubric storage outage during PDF stage');
+          }
+          return originalGetObjectBytes(key);
+        };
+        try {
+          expect(await worker.processNextJob()).toMatchObject({
+            finalStatus: 'CONSOLIDADO',
+          });
+        } finally {
+          objectStorage.getObjectBytes = originalGetObjectBytes;
+        }
         const cleared = (await agent.get(selectiveBookletPath).expect(200)).body;
         expect(cleared.valoracionPorResultado.items[0].comentarioDocente).toBeUndefined();
         expect(cleared.transcripcion).toEqual(mixed.transcripcion);
         expect(comparison.calls).toHaveLength(beforeClear);
+
+        // Keep the diagnosis of a pending sibling while revalidating a persisted
+        // second-page link whose literal heading still says "Sin identificar".
+        transcriber.pages.set(90, [
+          { ejercicio: '1', latex: 'x+y=11', lectura: 'LEGIBLE' },
+          { ejercicio: '1a', latex: '2+2=5', lectura: 'LEGIBLE' },
+          { ejercicio: '1a', latex: null, lectura: 'DUDOSA' },
+          { ejercicio: '1b', latex: 'y=7', lectura: 'LEGIBLE', marcaCierre: 'RESPUESTA' },
+        ]);
+        transcriber.pages.set(91, [
+          { ejercicio: 'Sin identificar', latex: 'y=9', lectura: 'LEGIBLE' },
+        ]);
+        const markedPage = (marker: number) =>
+          Buffer.concat([selectivePage.subarray(0, 8), Buffer.from([marker])]);
+        const linkedBooklet = await agent
+          .post(selectiveExamRoute + '/cuadernillos')
+          .set('Idempotency-Key', randomUUID())
+          .field('inscripcionId', currentRoster.find(r => r.correo === spare)!.id)
+          .field('hojasCompletas', 'true')
+          .attach('paginas', markedPage(90), 'primera.png')
+          .attach('paginas', markedPage(91), 'segunda.png')
+          .expect(202);
+        const linkedPath = String(linkedBooklet.headers['location']);
+        for (let stage = 0; stage < 3; stage++) {
+          expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        }
+        const linkedBefore = (await agent.get(linkedPath).expect(200)).body;
+        const diagnosis = 'La igualdad aritmética no se cumple en el paso revisado.';
+        const pendingObservation = {
+          ejercicio: '1a', pagina: 1, paso: 1,
+          categoria: 'PROCEDIMIENTO_POR_REVISAR', detalle: diagnosis,
+        };
+        expect(linkedBefore.valoracionPorResultado.items[0].estado).toBe('PENDIENTE');
+        expect(linkedBefore.observaciones).toContainEqual(expect.objectContaining(pendingObservation));
+        const sharedHeader = linkedBefore.transcripcion[0];
+        expect(sharedHeader.ejercicio).toBe('1');
+        expect(sharedHeader).not.toHaveProperty('ejercicioId');
+        expect(await sql.prepare(
+          'SELECT ejercicio_id, clave_familia_compartida FROM paso_desarrollo WHERE id=?',
+        ).get(sharedHeader.pasoId)).toEqual({ ejercicio_id: null, clave_familia_compartida: '1' });
+        expect(linkedBefore.transcripcion[4]).toMatchObject({
+          pagina: 2, ejercicio: 'Sin identificar', ejercicioId: null,
+        });
+        const lastStepId = linkedBefore.transcripcion[4].pasoId;
+        const owner = otherReferenceEntry.ejercicioId;
+        // Reproduce a legacy foreign key without changing the original label.
+        await sql.prepare(
+          'UPDATE paso_desarrollo SET ejercicio_id=?, tipo_error_codigo=NULL, detalle_verificacion=NULL WHERE id=? AND ejercicio_id IS NULL',
+        ).run(owner, lastStepId);
+        await agent.post(linkedPath + '/correcciones').send({
+          actualizadoEnBase: linkedBefore.actualizadoEn,
+          lectura: { pasoId: lastStepId, latex: 'y=7' },
+        }).expect(202);
+        const evidence = { ejercicio: 'Sin identificar', pagina: 2, paso: 1 };
+        comparison.nextHandler = async () => ({
+          model: 'controlled',
+          observations: [],
+          verdicts: [{
+            ejercicioId: owner, estado: 'CORRECTO', motivo: 'Resultado confirmado.',
+            resultadoLeido: 'y=7', evidencia: evidence,
+          }],
+        });
+        try {
+          expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        } finally {
+          comparison.nextHandler = null;
+        }
+        expect(comparison.calls.at(-1)!.transcription).toContainEqual(expect.objectContaining(evidence));
+        expect(comparison.calls.at(-1)!.transcription).toContainEqual(expect.objectContaining({
+          ejercicio: '1', ownershipKind: 'FAMILY_SHARED', latex: 'x+y=11',
+        }));
+        expect(await worker.processNextJob()).toMatchObject({ finalStatus: 'CONSOLIDADO' });
+        const linkedAfter = (await agent.get(linkedPath).expect(200)).body;
+        expect(linkedAfter.valoracionPorResultado.items[1]).toMatchObject({
+          ejercicioId: owner, estado: 'CORRECTO', evidencia: evidence,
+        });
+        expect(linkedAfter.observaciones).toContainEqual(expect.objectContaining(pendingObservation));
+        expect(await sql.prepare('SELECT ejercicio_id FROM paso_desarrollo WHERE id=?').get(lastStepId))
+          .toEqual({ ejercicio_id: owner });
+        const linkedPdf = await agent.get(linkedPath + '/informe').expect(200);
+        if (typstBin && process.env['TEST_PDFTOTEXT_BIN']) {
+          const text = execFileSync(process.env['TEST_PDFTOTEXT_BIN'], ['-', '-'], {
+            input: Buffer.from(linkedPdf.body), encoding: 'utf8',
+          }).replace(/\s+/gu, ' ');
+          expect(text).toContain(diagnosis);
+        }
+
         await attemptSwap1bReference().expect(201);
         const historic = (await agent.get(selectiveBookletPath).expect(200)).body;
         expect(historic.puntajeEstimado).toBe(6.75);
         expect(historic.valoracionPorResultado.items[1].resultadoEsperado).toBeNull();
+
+        // Audit Finding 6: Editing an exercise whose legacy row copied step 1 into enunciado_latex
+        // must not resurrect the old step 1 as an exercise statement.
+        const currentExamDetail = (await agent.get(selectiveExamRoute).expect(200)).body;
+        const targetLegacyEx = currentExamDetail.referencia[1];
+        const legacySolutionKey = `soluciones/${randomUUID()}/legacy-v1.md`;
+        const legacyV1Markdown = [
+          `# Solución de referencia · ${targetLegacyEx.ejercicio}`,
+          '',
+          '- Clave: `1b`',
+          '',
+          '## Pasos',
+          '',
+          '### Paso 1',
+          '~~~latex',
+          'y = 2',
+          '~~~',
+          '',
+        ].join('\n');
+        const legacyV1Bytes = Buffer.from(legacyV1Markdown, 'utf8');
+        const legacyV1Sha = createHash('sha256').update(legacyV1Bytes).digest('hex');
+        await objectStorage.putObjectBytes({
+          key: legacySolutionKey,
+          bytes: legacyV1Bytes,
+          contentType: 'text/markdown',
+        });
+        await sql
+          .prepare(
+            `UPDATE objeto_privado
+             SET clave_almacenamiento = ?, sha256 = ?, tamano_bytes = ?
+             WHERE id = (SELECT solucion_objeto_id FROM ejercicio WHERE id = ?)`,
+          )
+          .run(
+            legacySolutionKey,
+            legacyV1Sha,
+            legacyV1Bytes.byteLength,
+            targetLegacyEx.ejercicioId,
+          );
+        await sql
+          .prepare(`UPDATE ejercicio SET enunciado_latex = 'y = 2' WHERE id = ?`)
+          .run(targetLegacyEx.ejercicioId);
+
+        const afterLegacyEdit = (
+          await agent
+            .post(selectiveExamRoute + '/referencia/confirmaciones')
+            .set('Idempotency-Key', randomUUID())
+            .send({
+              ejercicioId: targetLegacyEx.ejercicioId,
+              referenciaVersionBase: currentExamDetail.referenciaVersion,
+              pasos: [{ numero: 1, latex: 'y = 3' }],
+              criterioResultado: { resultadoEsperado: 'y = 3', puntajeMaximo: 5 },
+            })
+            .expect(201)
+        ).body;
+        const editedLegacyItem = afterLegacyEdit.referencia.find(
+          (item: { ejercicioId: string }) => item.ejercicioId === targetLegacyEx.ejercicioId,
+        );
+        expect(editedLegacyItem.enunciado).toBeUndefined();
+        expect(editedLegacyItem.pasos).toEqual([{ numero: 1, latex: 'y = 3' }]);
         for (const maximum of [0, 100]) {
           const registered = await agent.post(sectionRoute + '/examenes')
             .set('Idempotency-Key', randomUUID())
@@ -2421,6 +2633,60 @@ describe.runIf(Boolean(postgresUrl))(
             .expect(202);
           expect(registered.body.puntajeMaximo).toBe(maximum === 0 ? null : maximum);
         }
+
+        // Audit Finding 5: Saving rubric from an earlier-term section after advancing to 1-2027
+        // must snapshot 1-2027 and zero stale 1-2026 competency elements in the R2 YAML.
+        const nextTermId = randomUUID();
+        await sql
+          .prepare("UPDATE semestre SET vigente = FALSE WHERE vigente = TRUE")
+          .run();
+        await sql
+          .prepare(
+            "INSERT INTO semestre (id, periodo, vigente) VALUES (?, '1-2027', TRUE)",
+          )
+          .run(nextTermId);
+        const impactInTerm2027 = (
+          await agent.get(sectionRoute + '/rubrica/impacto').expect(200)
+        ).body;
+        expect(impactInTerm2027.semestreVigente.periodo).toBe('1-2027');
+        const currentRubricBeforeNextTermSave = (
+          await agent.get(sectionRoute + '/rubrica').expect(200)
+        ).body;
+        await agent
+          .put(sectionRoute + '/rubrica')
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            rubricaHashBase: currentRubricBeforeNextTermSave.rubricaHash,
+            impactoHashBase: impactInTerm2027.impactoHash,
+            criterios: [
+              {
+                grupoCodigo: 'GENERAL',
+                orden: 1,
+                nombre: 'Rigor en 1-2027',
+                descripcion: 'Criterio general vigente en el nuevo semestre.',
+                activo: true,
+              },
+            ],
+          })
+          .expect(200);
+        const latestRubricKeyRow = await sql
+          .prepare<[string], { clave_almacenamiento: string }>(
+            `SELECT op.clave_almacenamiento
+             FROM docente_materia dm
+             JOIN objeto_privado op ON op.id = dm.rubrica_objeto_id
+             WHERE dm.docente_id = ?
+             ORDER BY dm.actualizado_en DESC
+             LIMIT 1`,
+          )
+          .get(teacher);
+        const nextTermYaml = (
+          await objectStorage.getObjectBytes(
+            latestRubricKeyRow!.clave_almacenamiento,
+          )
+        ).toString('utf8');
+        expect(nextTermYaml).toContain('termPeriod: "1-2027"');
+        expect(nextTermYaml).toContain('competencyElements: []');
+
         await agent.post('/api/auth/logout').expect(204);
         await agent.get(path).expect(401);
         await request(app.getHttpServer()).get(examRoute + '/eventos')
